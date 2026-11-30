@@ -55,9 +55,15 @@ void RunIstftTest(int64_t batch, int64_t nFft, int64_t hop, int64_t frames, cons
 {
     // CI 镜像(CANN 9.1.0-beta.1)的 aicpu 包与设备侧驻留环境不配套, istft 链路的 aicpu Cast
     // 算子加载 libcpu_kernels.so 失败(errcode 11002, open so failed), CI 环境暂不可执行;
-    // 本地配套环境(CANN 9.3.0)同代码 4 用例全部通过。CI 镜像修复后删除本跳过恢复执行。
-    GTEST_SKIP() << "istft temporarily skipped: CI image aicpu env incompatible "
-                    "(libcpu_kernels.so open failed, errcode 11002)";
+    // 本地配套环境(CANN 9.3.0)同代码 4 用例全部通过。配套环境可设 ASDSIP_ISTFT_UT_ENABLE=1
+    // 显式恢复执行（issue #589），CI 镜像修复后移除开关恢复无条件执行。
+    // host 侧参数校验/计划构建/期望长度推导的回归由同目录 test_fft_istft_host.cpp 无条件覆盖。
+    const char* istftUtEnable = std::getenv("ASDSIP_ISTFT_UT_ENABLE");
+    if (istftUtEnable == nullptr || std::string(istftUtEnable) != "1") {
+        GTEST_SKIP() << "istft temporarily skipped: CI image aicpu env incompatible "
+                        "(libcpu_kernels.so open failed, errcode 11002); "
+                        "set ASDSIP_ISTFT_UT_ENABLE=1 to run in a compatible env";
+    }
     static std::string destPath = PrepareDataDirOnce(GetIstftOutputDirectory(), "fft/istft", "istft_data");
     std::string dataDir = destPath + "/istft_data";
 
