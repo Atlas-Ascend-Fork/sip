@@ -126,8 +126,8 @@ AspbStatus FFTCoreBSep::InitWMatrix(FFTCoreType coreType, std::vector<int64_t>& 
         float* wMatrixHost = new (std::nothrow) float[size];
         if (wMatrixHost == nullptr) {
             delete wMatrixPtr;
-            ASDSIP_LOG(ERROR) << "wMatrixHost malloc failed: ";
-            throw std::runtime_error("wMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "wMatrixHost malloc failed.";
+            throw std::runtime_error("wMatrixHost malloc failed.");
         }
 
         // wMatrix: w1_real, w1_imag, w2_real, w2_imag...
@@ -189,8 +189,8 @@ AspbStatus FFTCoreBSep::InitTMatrix(FFTCoreType coreType, std::vector<int64_t>& 
         float* tMatrixHost = new (std::nothrow) float[eleNum];
         if (tMatrixHost == nullptr) {
             delete tMatrixPtr;
-            ASDSIP_LOG(ERROR) << "tMatrixHost malloc failed: ";
-            throw std::runtime_error("tMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "tMatrixHost malloc failed.";
+            throw std::runtime_error("tMatrixHost malloc failed.");
         }
 
         int64_t currRadix;

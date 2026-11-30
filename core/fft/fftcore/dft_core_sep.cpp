@@ -80,8 +80,8 @@ AspbStatus DFTCoreSep::InitRotationMatrix()
         float* rotationMatrixHost = new (std::nothrow) float[outSize * inSize];
         if (rotationMatrixHost == nullptr) {
             delete rotationMatrixPtr;
-            ASDSIP_LOG(ERROR) << "rotationMatrixHost malloc failed: ";
-            throw std::runtime_error("rotationMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "rotationMatrixHost malloc failed.";
+            throw std::runtime_error("rotationMatrixHost malloc failed.");
         }
 
         // 变长栈数组（VLA）在 fftN 较大时（用户 fftSize 上界 1<<27）必然栈溢出，
@@ -91,7 +91,7 @@ AspbStatus DFTCoreSep::InitRotationMatrix()
         if (cosTable == nullptr || sinTable == nullptr) {
             delete[] rotationMatrixHost;
             delete rotationMatrixPtr;
-            ASDSIP_LOG(ERROR) << "cos/sin table malloc failed: ";
+            ASDSIP_LOG(ERROR) << "cos/sin table malloc failed.";
             throw std::runtime_error("cos/sin table malloc failed.");
         }
         for (int64_t i = 0; i < fftN; i++) {

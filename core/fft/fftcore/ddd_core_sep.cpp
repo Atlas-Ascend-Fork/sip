@@ -50,8 +50,8 @@ AspbStatus DddCoreSep::InitRotationMatrix(FFTCoreType coreType, int64_t fftN,
             dddRotationMatrixHost = new float[outSize * inSize];
         } catch (std::bad_alloc& e) {
             delete rotationMatrixPtr;
-            ASDSIP_LOG(ERROR) << "dddRotationMatrixHost malloc failed: ";
-            throw std::runtime_error("dddRotationMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "dddRotationMatrixHost malloc failed.";
+            throw std::runtime_error("dddRotationMatrixHost malloc failed.");
         }
 
         std::vector<float> cosTable(static_cast<size_t>(fftN));

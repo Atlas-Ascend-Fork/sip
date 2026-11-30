@@ -209,7 +209,7 @@ AspbStatus InitWMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
         } catch (std::bad_alloc& e) {
             delete wMatrixPtr;
             ASDSIP_LOG(ERROR) << "wMatrixHost alloc failed: " << e.what();
-            throw std::runtime_error("wMatrixHost alloc failed:");
+            throw std::runtime_error("wMatrixHost alloc failed.");
         }
         InitMem(wMatrixHost, 0, wMatrix_.dataSize);
 
@@ -292,7 +292,7 @@ AspbStatus InitTMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
         } catch (std::bad_alloc& e) {
             delete tMatrixPtr;
             ASDSIP_LOG(ERROR) << "tMatrixHost alloc failed: " << e.what();
-            throw std::runtime_error("tMatrixHost alloc failed:.");
+            throw std::runtime_error("tMatrixHost alloc failed.");
         }
         InitMem(tMatrixHost, 0, tMatrix_.dataSize);
 
@@ -353,7 +353,7 @@ AspbStatus InitSMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
         } catch (std::bad_alloc& e) {
             delete sMatrixPtr;
             ASDSIP_LOG(ERROR) << "sMatrixHost alloc failed: " << e.what();
-            throw std::runtime_error("sMatrixHost alloc failed:.");
+            throw std::runtime_error("sMatrixHost alloc failed.");
         }
         InitMem(sMatrixHost, 0, sMatrix_.dataSize);
 
@@ -423,7 +423,7 @@ AspbStatus InitInputOutputIndex(FFTCoreType coreType, int64_t fftN, int parity,
         } catch (std::bad_alloc& e) {
             delete _input_index_ptr;
             ASDSIP_LOG(ERROR) << "_input_index_host alloc failed: " << e.what();
-            throw std::runtime_error("_input_index_host alloc failed:.");
+            throw std::runtime_error("_input_index_host alloc failed.");
         }
         InitMem(_input_index_host, 0, biasc * 4 * sizeof(uint32_t));
 
@@ -568,7 +568,7 @@ AspbStatus InitInputOutputIndex(FFTCoreType coreType, int64_t fftN, int parity,
         } catch (std::bad_alloc& e) {
             delete _output_index_ptr;
             ASDSIP_LOG(ERROR) << "_output_index_host alloc failed: " << e.what();
-            throw std::runtime_error("_output_index_host alloc failed:.");
+            throw std::runtime_error("_output_index_host alloc failed.");
         }
         InitMem(_output_index_host, 0, outIndexSize * sizeof(uint32_t));
 
@@ -631,7 +631,7 @@ AspbStatus InitABTable(FFTCoreType coreType, int64_t fftN, bool forward, int par
             } catch (std::bad_alloc& e) {
                 delete aTablePtr;
                 ASDSIP_LOG(ERROR) << "_a_table_host alloc failed: " << e.what();
-                throw std::runtime_error("_a_table_host alloc failed:.");
+                throw std::runtime_error("_a_table_host alloc failed.");
             }
             InitMem(_a_table_host, 0, sizeof(float) * tableSize * 2);
 
@@ -669,7 +669,7 @@ AspbStatus InitABTable(FFTCoreType coreType, int64_t fftN, bool forward, int par
             } catch (std::bad_alloc& e) {
                 delete _b_table_ptr;
                 ASDSIP_LOG(ERROR) << "_b_table_host alloc failed: " << e.what();
-                throw std::runtime_error("_b_table_host alloc failed:.");
+                throw std::runtime_error("_b_table_host alloc failed.");
             }
             InitMem(_b_table_host, 0, sizeof(float) * tableSize * 2);
 
@@ -864,8 +864,8 @@ AspbStatus InitMixRadixList(FFTCoreType coreType, int64_t fftN, bool forward, st
         int32_t* radixListHost = new (std::nothrow) int32_t[radixListLen];
         if (radixListHost == nullptr) {
             delete radixListPtr;
-            ASDSIP_LOG(ERROR) << "radixListHost alloc failed: ";
-            throw std::runtime_error("radixListHost alloc failed:.");
+            ASDSIP_LOG(ERROR) << "radixListHost alloc failed.";
+            throw std::runtime_error("radixListHost alloc failed.");
         }
         InitMem(radixListHost, 0, sizeof(int32_t) * radixListLen);
 
@@ -907,8 +907,8 @@ AspbStatus InitMixRadixForwardTwiddleMatrix(FFTCoreType coreType, int64_t fftN, 
         float* matrixArrayHost = new (std::nothrow) float[dftMatrixLen];
         if (matrixArrayHost == nullptr) {
             delete dftMatrixArrayPtr;
-            ASDSIP_LOG(ERROR) << "matrixArrayHost alloc failed: ";
-            throw std::runtime_error("matrixArrayHost alloc failed:.");
+            ASDSIP_LOG(ERROR) << "matrixArrayHost alloc failed.";
+            throw std::runtime_error("matrixArrayHost alloc failed.");
         }
         InitMem(matrixArrayHost, 0, dftMatrixLen * sizeof(float));
 
@@ -934,8 +934,8 @@ AspbStatus InitMixRadixForwardTwiddleMatrix(FFTCoreType coreType, int64_t fftN, 
         float* dftMatrixArrayHost = new (std::nothrow) float[dftMatrixLen];
         if (dftMatrixArrayHost == nullptr) {
             delete dftMatrixArrayPtr;
-            ASDSIP_LOG(ERROR) << "dftMatrixArrayHost alloc failed: ";
-            throw std::runtime_error("dftMatrixArrayHost alloc failed:.");
+            ASDSIP_LOG(ERROR) << "dftMatrixArrayHost alloc failed.";
+            throw std::runtime_error("dftMatrixArrayHost alloc failed.");
         }
         InitMem(dftMatrixArrayHost, 0, dftMatrixLen * sizeof(float));
 
@@ -974,8 +974,8 @@ AspbStatus InitMixRadixInverseTwiddleMatrix(FFTCoreType coreType, int64_t fftN, 
         float* dftMatrixArrayInverseHost = new (std::nothrow) float[dftMatrixLen];
         if (dftMatrixArrayInverseHost == nullptr) {
             delete dftMatrixArrayInversePtr;
-            ASDSIP_LOG(ERROR) << "dftMatrixArrayInverseHost malloc failed: ";
-            throw std::runtime_error("dftMatrixArrayInverseHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "dftMatrixArrayInverseHost malloc failed.";
+            throw std::runtime_error("dftMatrixArrayInverseHost malloc failed.");
         }
 
         InitMem(dftMatrixArrayInverseHost, 0, dftMatrixLen * sizeof(float));
@@ -1000,8 +1000,8 @@ AspbStatus InitMixRadixInverseTwiddleMatrix(FFTCoreType coreType, int64_t fftN, 
         float* dftMatrixArrayInverseHost = new (std::nothrow) float[dftMatrixLen];
         if (dftMatrixArrayInverseHost == nullptr) {
             delete dftMatrixArrayInversePtr;
-            ASDSIP_LOG(ERROR) << "dftMatrixArrayInverseHost malloc failed: ";
-            throw std::runtime_error("dftMatrixArrayInverseHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "dftMatrixArrayInverseHost malloc failed.";
+            throw std::runtime_error("dftMatrixArrayInverseHost malloc failed.");
         }
 
         InitMem(dftMatrixArrayInverseHost, 0, dftMatrixLen * sizeof(float));
@@ -1089,7 +1089,7 @@ AspbStatus InitMixRadixTWMatrix(FFTCoreType coreType, int64_t fftN, bool forward
             } catch (std::bad_alloc& e) {
                 delete twMatrixArrayPtr;
                 ASDSIP_LOG(ERROR) << "twMatrixArrayHost alloc failed: " << e.what();
-                throw std::runtime_error("twMatrixArrayHost alloc failed:.");
+                throw std::runtime_error("twMatrixArrayHost alloc failed.");
             }
 
             InitMem(twMatrixArrayHost, 0, twMatrixLen * sizeof(float));
@@ -1590,7 +1590,7 @@ AspbStatus InitPQMatrix(FFTCoreType coreType, int64_t fftN, bool forward, bool i
         } catch (std::bad_alloc& e) {
             delete _pqMatrix_ptr;
             ASDSIP_LOG(ERROR) << "_pqMatrix_host alloc failed: " << e.what();
-            throw std::runtime_error("_pqMatrix_host alloc failed:.");
+            throw std::runtime_error("_pqMatrix_host alloc failed.");
         }
         InitMem(_pqMatrix_host, 0, sizeof(float) * outSize * inSize);
 

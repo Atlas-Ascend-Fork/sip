@@ -369,7 +369,7 @@ AspbStatus FFTCoreN::InitIndex()
         } catch (std::bad_alloc& e) {
             delete indexMatrixPtr;
             ASDSIP_LOG(ERROR) << "indexMatrixHost alloc failed: " << e.what();
-            throw std::runtime_error("indexMatrixHost alloc failed:.");
+            throw std::runtime_error("indexMatrixHost alloc failed.");
         }
 
         for (int64_t i = 0; i < tilingNum / 2; i++) {

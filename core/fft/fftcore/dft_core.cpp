@@ -180,8 +180,8 @@ AspbStatus DFTCore::InitRotationMatrix()
             rotationMatrixHost = new float[outSize * inSize];
         } catch (std::bad_alloc& e) {
             delete rotationMatrixPtr;
-            ASDSIP_LOG(ERROR) << "rotationMatrixHost malloc failed: ";
-            throw std::runtime_error("rotationMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "rotationMatrixHost malloc failed.";
+            throw std::runtime_error("rotationMatrixHost malloc failed.");
         }
 
         std::vector<float> cosTable(static_cast<size_t>(fftN));

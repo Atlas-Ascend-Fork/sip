@@ -119,7 +119,7 @@ AspbStatus DftR2CCore::InitRotationMatrix()
         } catch (std::bad_alloc& e) {
             delete rotationMatrixPtr;
             ASDSIP_LOG(ERROR) << "rotationMatrixHost alloc failed: " << e.what();
-            throw std::runtime_error("rotationMatrixHost alloc failed:.");
+            throw std::runtime_error("rotationMatrixHost alloc failed.");
         }
 
         std::vector<float> cosTable(static_cast<size_t>(fftN));

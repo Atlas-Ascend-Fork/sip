@@ -262,8 +262,8 @@ AspbStatus FFTCoreB::InitIndex()
         int32_t* indexMatrixHost = new (std::nothrow) int32_t[128 * 128];
         if (indexMatrixHost == nullptr) {
             delete indexMatrixPtr;
-            ASDSIP_LOG(ERROR) << "indexMatrixHost malloc failed: ";
-            throw std::runtime_error("indexMatrixHost malloc failed:.");
+            ASDSIP_LOG(ERROR) << "indexMatrixHost malloc failed.";
+            throw std::runtime_error("indexMatrixHost malloc failed.");
         }
 
         if (n > 16384) {
