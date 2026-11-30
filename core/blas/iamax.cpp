@@ -43,7 +43,11 @@ AspbStatus asdBlasIamaxImpl(asdBlasHandle handle, IamaxImplParam implParam)
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasIamaxImpl get 0-dim tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
-    if (*storageDims != implParam.n) {
+    // rank 与元素数精确收敛（issue #587）：tiling 侧 tensorLen 取 dims[sizeNum-1]（末维），
+    // 原仅比对第 0 维等于 n 时，[8,4]、n=8 的 rank>=2 输入可通过校验并按末维 4 静默计算，
+    // 返回错误的 max-abs 索引；对齐 copy/dot/asum 同族 numel 精确匹配口径并显式要求
+    // 1 维 [n]（dimsNum==1 拦截 [8,1] 这类 numel 恰好等于 n 的多维输入）
+    if (iamaxStorageDimsNum != 1 || *storageDims != implParam.n) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasIamaxImpl get wrong x tensor num.";
@@ -63,7 +67,9 @@ AspbStatus asdBlasIamaxImpl(asdBlasHandle handle, IamaxImplParam implParam)
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasIamaxImpl get 0-dim tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
-    if (*storageDims != RESULT_SIZE) {
+    // result 同步收敛（issue #587）：仅看首维时 [1,1] 等多维 result 可通过校验，
+    // 要求 1 维 [1]，与 x 侧口径一致
+    if (iamaxStorageDimsNum != 1 || *storageDims != RESULT_SIZE) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasIamaxImpl get wrong result tensor num.";
