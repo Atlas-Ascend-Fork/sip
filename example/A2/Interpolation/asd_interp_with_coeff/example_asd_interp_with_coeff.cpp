@@ -160,13 +160,28 @@ int main(int argc, char** argv)
     void* buffer = nullptr;
     AsdSip::asdInterpWithCoeffGetWorkspaceSize(lwork);
     if (lwork > 0) {
-        aclrtMalloc(&buffer, static_cast<int64_t>(lwork), ACL_MEM_MALLOC_HUGE_FIRST);
+        if (aclrtMalloc(&buffer, static_cast<int64_t>(lwork), ACL_MEM_MALLOC_HUGE_FIRST) != ::ACL_SUCCESS) {
+            std::cerr << "aclrtMalloc workspace failed" << std::endl;
+            return -1;
+        }
     }
     asdInterpWithCoeff(inputX, inputCoeff, result, stream, buffer);
-    aclrtSynchronizeStream(stream);
+    if (aclrtSynchronizeStream(stream) != ::ACL_SUCCESS) {
+        std::cerr << "aclrtSynchronizeStream failed" << std::endl;
+        if (buffer != nullptr) {
+            aclrtFree(buffer);
+        }
+        return -1;
+    }
     // 将输出tensor的Device侧数据复制到Host侧内存上
-    aclrtMemcpy(resultData.data(), resultSize * sizeof(float), resultDeviceAddr, resultSize * sizeof(float),
-                ACL_MEMCPY_DEVICE_TO_HOST);
+    if (aclrtMemcpy(resultData.data(), resultSize * sizeof(float), resultDeviceAddr, resultSize * sizeof(float),
+                    ACL_MEMCPY_DEVICE_TO_HOST) != ::ACL_SUCCESS) {
+        std::cerr << "aclrtMemcpy D2H failed" << std::endl;
+        if (buffer != nullptr) {
+            aclrtFree(buffer);
+        }
+        return -1;
+    }
 
     std::cout << "------- result -------" << std::endl;
     for (int64_t i = 0; i < nSignal - nRs; i++) {
