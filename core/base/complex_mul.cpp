@@ -49,19 +49,21 @@ AspbStatus asdMul(int n, const aclTensor* x, const aclTensor* y, aclTensor* z, v
     int64_t sizeZ = 0;
     CHECK_STATUS_WITH_ACL_RETURN(GetStorageElementCount(z, sizeZ), "asdMul: aclGetStorageShape");
 
-    op::DataType dataTypeX = op::DataType::DT_UNDEFINED;
-    dataTypeX = x->GetDataType();
-    ASDSIP_ECHECK(dataTypeX == op::DataType::DT_COMPLEX64 || dataTypeX == op::DataType::DT_COMPLEX32,
+    // dtype 获取改走 ACL 查询接口（issue #572 同源整改，tbs1737224 初审补充点）：原对
+    // x/y/z 裸解引用 GetDataType 取 dtype，aclTensor 内部数据不完整时宿主侧未定义行为；
+    // 对齐 asdInterpWithCoeff 既有口径，统一改用 aclGetDataType 并校验返回值，空指针/
+    // 非法张量在 ACL 边界内返回错误码而非崩溃
+    aclDataType dataTypeX = aclDataType::ACL_DT_UNDEFINED;
+    aclDataType dataTypeY = aclDataType::ACL_DT_UNDEFINED;
+    aclDataType dataTypeZ = aclDataType::ACL_DT_UNDEFINED;
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(x, &dataTypeX), "asdMul: aclGetDataType x");
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(y, &dataTypeY), "asdMul: aclGetDataType y");
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(z, &dataTypeZ), "asdMul: aclGetDataType z");
+    ASDSIP_ECHECK(dataTypeX == aclDataType::ACL_COMPLEX64 || dataTypeX == aclDataType::ACL_COMPLEX32,
                   "base asdMul get wrong x tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
-
-    op::DataType dataTypeY = op::DataType::DT_UNDEFINED;
-    dataTypeY = y->GetDataType();
-    ASDSIP_ECHECK(dataTypeY == op::DataType::DT_COMPLEX64 || dataTypeY == op::DataType::DT_COMPLEX32,
+    ASDSIP_ECHECK(dataTypeY == aclDataType::ACL_COMPLEX64 || dataTypeY == aclDataType::ACL_COMPLEX32,
                   "base asdMul get wrong y tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
-
-    op::DataType dataTypeZ = op::DataType::DT_UNDEFINED;
-    dataTypeZ = z->GetDataType();
-    ASDSIP_ECHECK(dataTypeZ == op::DataType::DT_COMPLEX64 || dataTypeZ == op::DataType::DT_COMPLEX32,
+    ASDSIP_ECHECK(dataTypeZ == aclDataType::ACL_COMPLEX64 || dataTypeZ == aclDataType::ACL_COMPLEX32,
                   "base asdMul get wrong z tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
     ASDSIP_ECHECK(dataTypeX == dataTypeY && dataTypeY == dataTypeZ,
@@ -76,7 +78,7 @@ AspbStatus asdMul(int n, const aclTensor* x, const aclTensor* y, aclTensor* z, v
     opDesc.opName = "MulOperation";
     AsdSip::OpParam::CMul param;
     param.n = n;
-    param.cMulType = (dataTypeX == op::DataType::DT_COMPLEX64) ? OpParam::CMul::CMulType::MUL_C64 :
+    param.cMulType = (dataTypeX == aclDataType::ACL_COMPLEX64) ? OpParam::CMul::CMulType::MUL_C64 :
                                                                  OpParam::CMul::CMulType::MUL_C32;
     opDesc.specificParam = param;
     ASDSIP_LOG(DEBUG) << "OpDesc: " << opDesc.opName << "; OpDesc info: " << param.ToString();

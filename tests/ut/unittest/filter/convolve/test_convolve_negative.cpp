@@ -8,9 +8,13 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
-// asdConvolve kernel 维度契约负向用例（issue #387）：文档约定滤波系数 shape 为 [k]（一维），
-// 原实现 1/2 维均放行且无条件取 storageDims[0]，2 维 kernel 被静默按第 0 维处理，结果整体
-// 错误且无报错；修复后非一维 kernel 应返回 ACL_ERROR_OP_INPUT_NOT_MATCH。
+// asdConvolve 边界校验负向用例：
+// - kernel 维度契约（issue #387）：文档约定滤波系数 shape 为 [k]（一维），原实现 1/2 维均
+//   放行且无条件取 storageDims[0]，2 维 kernel 被静默按第 0 维处理，结果整体错误且无报错；
+//   修复后非一维 kernel 应返回 ACL_ERROR_OP_INPUT_NOT_MATCH。
+// - output 空指针（issue #572）：原实现 signal/kernel 校验后对三张量裸解引用 GetDataType，
+//   output 全程无 ACL 校验，误传空指针宿主侧直接崩溃；修复后经 aclGetDataType 校验，
+//   空指针返回 ACL_ERROR_INTERNAL_ERROR 而非崩溃。
 
 #include <gtest/gtest.h>
 #include <complex>
@@ -66,6 +70,31 @@ TEST(TestConvolveKernelDimGuard, RejectTwoDimKernel)
     DestroyAclTensorWithAddr(signal, signalAddr);
     DestroyAclTensorWithAddr(kernel, kernelAddr);
     DestroyAclTensorWithAddr(output, outputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+// output 传 NULL 应返回错误码而非宿主崩溃（issue #572）：signal/kernel 均合法，
+// 原 :86 output->GetDataType() 对空指针直接解引用崩溃；修复后 aclGetDataType
+// 校验空指针返回错误码
+TEST(TestConvolveNullOutputGuard, RejectNullOutput)
+{
+    MkiRtStream stream = OpTestInit(0);
+    aclTensor* signal = nullptr;
+    aclTensor* kernel = nullptr;
+    void* signalAddr = nullptr;
+    void* kernelAddr = nullptr;
+    std::vector<std::complex<float>> signalHost(SIGNAL_LEN, {1.0f, 0.0f});
+    std::vector<float> kernelHost(8, 1.0f);
+    ASSERT_EQ(CreateAclTensor(signalHost, {1, SIGNAL_LEN}, &signalAddr, aclDataType::ACL_COMPLEX64, &signal), 0);
+    ASSERT_EQ(CreateAclTensor(kernelHost, {8}, &kernelAddr, aclDataType::ACL_FLOAT, &kernel), 0);
+
+    EXPECT_EQ(
+        asdConvolve(signal, kernel, nullptr, asdConvolveMode_t::ASD_CONVOLVE_SAME, static_cast<void*>(stream), nullptr),
+        AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
+
+    DestroyAclTensorWithAddr(signal, signalAddr);
+    DestroyAclTensorWithAddr(kernel, kernelAddr);
     TensorContext context;
     OpTestEnd(0, context, stream);
 }

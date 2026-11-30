@@ -72,26 +72,28 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
     delete[] storageDims;
     storageDims = nullptr;
 
-    op::DataType dataType = op::DataType::DT_UNDEFINED;
-    dataType = signal->GetDataType();
-    ASDSIP_ECHECK(dataType == op::DataType::DT_COMPLEX64 || dataType == op::DataType::DT_COMPLEX32,
+    // dtype 获取改走 ACL 查询接口（issue #572）：原对三张量裸解引用 GetDataType 取 dtype，
+    // 其中 output 全程无任何 ACL 查询接口校验，调用方误传空指针/非法张量指针时宿主侧
+    // 直接解引用崩溃、无错误码；对齐 asdInterpWithCoeff 既有口径（#459 同步收敛），统一
+    // 改用 aclGetDataType 并校验返回值，空指针/非法张量在 ACL 边界内返回错误码而非崩溃
+    aclDataType signalDtype = aclDataType::ACL_DT_UNDEFINED;
+    aclDataType kernelDtype = aclDataType::ACL_DT_UNDEFINED;
+    aclDataType outDtype = aclDataType::ACL_DT_UNDEFINED;
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(signal, &signalDtype), "asdConvolve: aclGetDataType signal");
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(kernel, &kernelDtype), "asdConvolve: aclGetDataType kernel");
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(output, &outDtype), "asdConvolve: aclGetDataType output");
+    ASDSIP_ECHECK(signalDtype == aclDataType::ACL_COMPLEX64 || signalDtype == aclDataType::ACL_COMPLEX32,
                   "asdConvolve get wrong signal tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
-
-    dataType = op::DataType::DT_UNDEFINED;
-    dataType = kernel->GetDataType();
-    ASDSIP_ECHECK(dataType == op::DataType::DT_FLOAT || dataType == op::DataType::DT_FLOAT16,
+    ASDSIP_ECHECK(kernelDtype == aclDataType::ACL_FLOAT || kernelDtype == aclDataType::ACL_FLOAT16,
                   "asdConvolve get wrong kernel tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
-
-    dataType = op::DataType::DT_UNDEFINED;
-    dataType = output->GetDataType();
-    ASDSIP_ECHECK(dataType == op::DataType::DT_COMPLEX64 || dataType == op::DataType::DT_COMPLEX32,
+    ASDSIP_ECHECK(outDtype == aclDataType::ACL_COMPLEX64 || outDtype == aclDataType::ACL_COMPLEX32,
                   "asdConvolve get wrong output tensor dtype.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
     // signal 与 output 必须同 dtype（issue #304）：param.dataType 仅由 output 决定，
     // 混用 complex64/complex32 时 kernel 以错误元素宽度解读 signal 缓冲，输出整体
     // 错误且无报错
-    ASDSIP_ECHECK(signal->GetDataType() == output->GetDataType(),
-                  "asdConvolve signal and output tensor dtype mismatch.", ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
+    ASDSIP_ECHECK(signalDtype == outDtype, "asdConvolve signal and output tensor dtype mismatch.",
+                  ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
     OpDesc opDesc;
     opDesc.opName = "ConvolveOperation";
@@ -99,7 +101,7 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
     param.batchCount = batchCount;
     param.signalLen = signalLen;
     param.kernelLen = kernelLen;
-    param.dataType = (dataType == op::DataType::DT_COMPLEX64) ? 0 : 1;
+    param.dataType = (outDtype == aclDataType::ACL_COMPLEX64) ? 0 : 1;
     opDesc.specificParam = param;
     ASDSIP_LOG(DEBUG) << "OpDesc: " << opDesc.opName << "; OpDesc info: " << param.ToString();
 
