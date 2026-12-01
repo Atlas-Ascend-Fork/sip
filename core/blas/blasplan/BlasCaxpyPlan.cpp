@@ -13,6 +13,8 @@
 #include "utils/ops_base.h"
 #include "utils/mem_base_inner.h"
 #include "utils/aspb_status.h"
+#include "acl/acl.h"
+#include "aclnn/acl_meta.h"
 
 constexpr uint32_t K_FACTOR_4 = 4;
 constexpr uint32_t K_FACTOR_38 = 38;
@@ -64,6 +66,7 @@ AsdSip::AspbStatus BlasCaxpyPlan::CreateTensor()
     toAclTensor(augTensor, augAclTensor);
     if (augAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
@@ -79,6 +82,10 @@ AsdSip::AspbStatus BlasCaxpyPlan::FreeTensor()
     if (augTensor.data != nullptr) {
         FreeTensorInDevice(this->augTensor);
         augTensor.data = nullptr;
+    }
+    if (augAclTensor != nullptr) {
+        aclDestroyTensor(augAclTensor);
+        augAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

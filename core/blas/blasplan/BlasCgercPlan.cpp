@@ -13,6 +13,8 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "acl/acl.h"
+#include "aclnn/acl_meta.h"
 
 using namespace Mki;
 
@@ -58,6 +60,7 @@ AsdSip::AspbStatus BlasCgercPlan::CreateTensor()
     toAclTensor(gatherOffset, gatherAclOffset);
     if (gatherAclOffset == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     offsetData = nullptr;
@@ -74,6 +77,10 @@ AsdSip::AspbStatus BlasCgercPlan::FreeTensor()
     if (gatherOffset.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(gatherOffset.hostData);
         gatherOffset.hostData = nullptr;
+    }
+    if (gatherAclOffset != nullptr) {
+        aclDestroyTensor(gatherAclOffset);
+        gatherAclOffset = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

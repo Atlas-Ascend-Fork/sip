@@ -12,6 +12,8 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "acl/acl.h"
+#include "aclnn/acl_meta.h"
 
 constexpr uint32_t COMPLEX_NUM = 2;
 constexpr uint32_t FP32_BYTE_SIZE = 4;
@@ -60,6 +62,7 @@ AsdSip::AspbStatus BlasColwiseMulPlan::CreateTensor()
     toAclTensor(augTensor, augAclTensor);
     if (augAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     augData = nullptr;
@@ -75,6 +78,10 @@ AsdSip::AspbStatus BlasColwiseMulPlan::FreeTensor()
     if (augTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(augTensor.hostData);
         augTensor.hostData = nullptr;
+    }
+    if (augAclTensor != nullptr) {
+        aclDestroyTensor(augAclTensor);
+        augAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }
