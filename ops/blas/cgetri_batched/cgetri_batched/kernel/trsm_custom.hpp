@@ -23,7 +23,7 @@ using namespace matmul;
 #define MAX(a, b) ((a) >= (b) ? (a) : (b))
 #define MIN(a, b) ((a) <= (b) ? (a) : (b))
 
-template<typename T>
+template <typename T>
 class SolveTrsmCustom {
     GlobalTensor<T> aRealGlobal, lRealGlobal;
     GlobalTensor<T> aImagGlobal, lImagGlobal;
@@ -39,9 +39,13 @@ class SolveTrsmCustom {
     int N;
     int blockM;
     int blockN;
+
 public:
     __aicore__ inline SolveTrsmCustom() {}
-    __aicore__ inline void Init(TBufPool<TPosition::VECCALC, 16> *pipe, GlobalTensor<T> &aRealGlobal, GlobalTensor<T> &aImagGlobal, GlobalTensor<T> &aImagNegGlobal, GlobalTensor<T> &lRealGlobal, GlobalTensor<T> &lImagGlobal, int M, int N, int blockM, int blockN)
+    __aicore__ inline void Init(TBufPool<TPosition::VECCALC, 16>* pipe, GlobalTensor<T>& aRealGlobal,
+                                GlobalTensor<T>& aImagGlobal, GlobalTensor<T>& aImagNegGlobal,
+                                GlobalTensor<T>& lRealGlobal, GlobalTensor<T>& lImagGlobal, int M, int N, int blockM,
+                                int blockN)
     {
         this->M = M;
         this->N = N;
@@ -53,7 +57,7 @@ public:
         this->aImagNegGlobal = aImagNegGlobal;
         this->lRealGlobal = lRealGlobal;
         this->lImagGlobal = lImagGlobal;
-        
+
         elementsPerBlock = 32 / sizeof(T);
 
         pipe->InitBuffer(triangularQueueReal, 1, blockM * blockM * sizeof(T));
@@ -70,8 +74,8 @@ public:
     }
     __aicore__ inline void Process(int offset_m)
     {
-        uint64_t matABlockOffset = offset_m * N;
-        uint64_t matLBlockOffset = offset_m * M + offset_m;
+        uint64_t matABlockOffset = static_cast<uint64_t>(offset_m) * N;
+        uint64_t matLBlockOffset = static_cast<uint64_t>(offset_m) * M + offset_m;
         // CopyIn
         LocalTensor<T> triangularLocalReal = triangularQueueReal.AllocTensor<T>();
         LocalTensor<T> triangularLocalImag = triangularQueueImag.AllocTensor<T>();
@@ -79,22 +83,14 @@ public:
         LocalTensor<T> matALocalImag = MatAQueueImag.AllocTensor<T>();
 
         // copy L
-        DataCopyParams copyParamsMatL {
-            static_cast<uint16_t>(blockM),
-            static_cast<uint16_t>(blockM / elementsPerBlock),
-            static_cast<uint16_t>((M - blockM) / elementsPerBlock),
-            0
-        };
+        DataCopyParams copyParamsMatL{static_cast<uint16_t>(blockM), static_cast<uint16_t>(blockM / elementsPerBlock),
+                                      static_cast<uint16_t>((M - blockM) / elementsPerBlock), 0};
         DataCopy(triangularLocalReal, lRealGlobal[matLBlockOffset], copyParamsMatL);
         DataCopy(triangularLocalImag, lImagGlobal[matLBlockOffset], copyParamsMatL);
 
         // copy A
-        DataCopyParams copyParamsMatA {
-            static_cast<uint16_t>(blockM),
-            static_cast<uint16_t>(blockN / elementsPerBlock),
-            static_cast<uint16_t>((N - blockN) / elementsPerBlock),
-            0
-        };
+        DataCopyParams copyParamsMatA{static_cast<uint16_t>(blockM), static_cast<uint16_t>(blockN / elementsPerBlock),
+                                      static_cast<uint16_t>((N - blockN) / elementsPerBlock), 0};
         DataCopy(matALocalReal, aRealGlobal[matABlockOffset], copyParamsMatA);
         DataCopy(matALocalImag, aImagGlobal[matABlockOffset], copyParamsMatA);
 
@@ -151,12 +147,8 @@ public:
         augLocalImag = augQueueImag.DeQue<T>();
         augLocalImagNeg = augQueueImagNeg.DeQue<T>();
 
-        DataCopyParams copyParamsMatOut {
-            static_cast<uint16_t>(blockM),
-            static_cast<uint16_t>(blockN / elementsPerBlock),
-            0,
-            static_cast<uint16_t>((N - blockN) / elementsPerBlock)
-        };
+        DataCopyParams copyParamsMatOut{static_cast<uint16_t>(blockM), static_cast<uint16_t>(blockN / elementsPerBlock),
+                                        0, static_cast<uint16_t>((N - blockN) / elementsPerBlock)};
 
         DataCopy(aRealGlobal[matABlockOffset], augLocalReal, copyParamsMatOut);
         DataCopy(aImagGlobal[matABlockOffset], augLocalImagNeg, copyParamsMatOut);
@@ -168,7 +160,8 @@ public:
 };
 
 // Assert 16 | M, p * 16 | N
-__aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, CMatmulCustom<float> &opmm, int M, int N, int strideN, int block_m, GM_ADDR A, GM_ADDR L)
+__aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16>& tbufPool, CMatmulCustom<float>& opmm, int M, int N,
+                                   int strideN, int block_m, GM_ADDR A, GM_ADDR L)
 {
     int baseM = 128;
     int lim = 512;
@@ -188,7 +181,7 @@ __aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, C
     GlobalTensor<float> lGlobalReal;
     GlobalTensor<float> lGlobalImag;
 
-    lGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(L));
+    lGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(L));
     lGlobalImag = lGlobalReal[M * strideN];
 
     int block_n = ceil((N + blockNum - 1) / blockNum, 64);
@@ -201,27 +194,34 @@ __aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, C
 #ifdef __DAV_C220_VEC__
     blockNum <<= 1;
 
-    aGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(A + trsmOffsetN * sizeof(float)));
+    aGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(A + trsmOffsetN * sizeof(float)));
 
     int doubleAIV = realBlockN > 64;
     SolveTrsmCustom<float> optrsm;
     auto trsmAGlobalReal = aGlobalReal[(blockIdx & 1) * (realBlockN / 2)];
     auto trsmAGlobalImag = aGlobalReal[(blockIdx & 1) * (realBlockN / 2) + M * strideN];
     auto trsmAGlobalImagNeg = aGlobalReal[(blockIdx & 1) * (realBlockN / 2) + M * strideN * 2];
-    if (doubleAIV) optrsm.Init(&tbufPool, trsmAGlobalReal, trsmAGlobalImag, trsmAGlobalImagNeg, lGlobalReal, lGlobalImag, strideN, strideN, block_m, realBlockN / 2);
-    else if (~blockIdx & 1) optrsm.Init(&tbufPool, trsmAGlobalReal, trsmAGlobalImag, trsmAGlobalImagNeg, lGlobalReal, lGlobalImag, strideN, strideN, block_m, realBlockN);
+    if (doubleAIV)
+        optrsm.Init(&tbufPool, trsmAGlobalReal, trsmAGlobalImag, trsmAGlobalImagNeg, lGlobalReal, lGlobalImag, strideN,
+                    strideN, block_m, realBlockN / 2);
+    else if (~blockIdx & 1)
+        optrsm.Init(&tbufPool, trsmAGlobalReal, trsmAGlobalImag, trsmAGlobalImagNeg, lGlobalReal, lGlobalImag, strideN,
+                    strideN, block_m, realBlockN);
 #endif
 
-#ifdef  __DAV_C220_CUBE__
-    aGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(A + trsmOffsetN * sizeof(float)));
+#ifdef __DAV_C220_CUBE__
+    aGlobalReal.SetGlobalBuffer(reinterpret_cast<__gm__ float*>(A + trsmOffsetN * sizeof(float)));
     aGlobalImag = aGlobalReal[M * strideN];
     aGlobalImagNeg = aGlobalReal[M * strideN * 2];
-    opmm.SetMatrix(lGlobalReal, lGlobalImag, aGlobalReal, aGlobalImag, aGlobalImagNeg, aGlobalReal, aGlobalImag, strideN, strideN);
+    opmm.SetMatrix(lGlobalReal, lGlobalImag, aGlobalReal, aGlobalImag, aGlobalImagNeg, aGlobalReal, aGlobalImag,
+                   strideN, strideN);
     SetAtomicAdd<float>();
 #endif
 #ifdef __DAV_C220_VEC__
-    if (blockIdx % 2 <= doubleAIV) optrsm.Process(0);
-    if (cnt > 1) CrossCoreSetFlag<0x2, PIPE_MTE3>(0x0);
+    if (blockIdx % 2 <= doubleAIV)
+        optrsm.Process(0);
+    if (cnt > 1)
+        CrossCoreSetFlag<0x2, PIPE_MTE3>(0x0);
 #endif
 
     int big_block_m = 0;
@@ -241,18 +241,23 @@ __aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, C
             opmm.Process(offsetA, offsetB, offsetC, block_m, realBlockN, block_m);
             CrossCoreSetFlag<0x2, PIPE_FIX>(0x1);
 
-            if (r == lim - 1) continue;
-            if (offset_m + block_m >= M) continue;
+            if (r == lim - 1)
+                continue;
+            if (offset_m + block_m >= M)
+                continue;
             offsetA = (offset_m + block_m) * strideN + big_block_offset_m;
             offsetB = big_block_offset_m * strideN;
             offsetC += block_m * strideN;
             opmm.Process(offsetA, offsetB, offsetC, block_m, realBlockN, block_m * r);
-            if (big_block_m == 0 || r >= big_block_count - 1) continue;
+            if (big_block_m == 0 || r >= big_block_count - 1)
+                continue;
             big_block_offsetA += baseM * strideN;
             big_block_offsetC += baseM * strideN;
             int big_block_tmp = MIN(M - big_block_offsetA / strideN, baseM);
-            if (big_block_tmp <= 0) continue;
-            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC, big_block_tmp, realBlockN, big_block_m);
+            if (big_block_tmp <= 0)
+                continue;
+            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC, big_block_tmp, realBlockN,
+                         big_block_m);
         } else {
             big_block_m = (i & -i) * block_m;
             big_block_count = big_block_m / baseM;
@@ -262,19 +267,24 @@ __aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, C
             big_block_offsetB = L_offset_n * strideN;
             big_block_offsetC = offset_m * strideN;
             CrossCoreWaitFlag(0x0);
-            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC, MIN(M - big_block_offsetA / strideN, baseM), realBlockN, big_block_m);
+            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC,
+                         MIN(M - big_block_offsetA / strideN, baseM), realBlockN, big_block_m);
             CrossCoreSetFlag<0x2, PIPE_FIX>(0x1);
             big_block_offsetA += baseM * strideN;
             big_block_offsetC += baseM * strideN;
             int big_block_tmp = MIN(M - big_block_offsetA / strideN, baseM);
-            if (big_block_tmp <= 0) continue;
-            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC, big_block_tmp, realBlockN, big_block_m);
+            if (big_block_tmp <= 0)
+                continue;
+            opmm.Process(big_block_offsetA, big_block_offsetB, big_block_offsetC, big_block_tmp, realBlockN,
+                         big_block_m);
         }
         // TRSM
 #elif __DAV_C220_VEC__
         CrossCoreWaitFlag(0x1);
-        if (blockIdx % 2 <= doubleAIV) optrsm.Process(offset_m);
-        if (i != cnt - 1) CrossCoreSetFlag<0x2, PIPE_MTE3>(0x0);
+        if (blockIdx % 2 <= doubleAIV)
+            optrsm.Process(offset_m);
+        if (i != cnt - 1)
+            CrossCoreSetFlag<0x2, PIPE_MTE3>(0x0);
 #endif
     }
 #ifdef __DAV_C220_VEC__
@@ -282,4 +292,4 @@ __aicore__ inline void custom_trsm(TBufPool<TPosition::VECCALC, 16> &tbufPool, C
 #endif
 }
 
-#endif  // _TRSM_CUSTOM_HPP_
+#endif // _TRSM_CUSTOM_HPP_
