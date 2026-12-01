@@ -309,7 +309,7 @@ static std::string ResolveAndValidatePath(const std::string& inputPath)
 
             // 继续检查符号链接目标的父目录
             size_t pos = current.find_last_of('/');
-            if (pos == 0) {
+            if (pos == 0 || pos == std::string::npos) {
                 break; // 到达根目录
             }
             current = current.substr(0, pos);
