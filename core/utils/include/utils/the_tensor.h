@@ -29,17 +29,25 @@ public:
     }
 
     TheTensor(TheTensor&& tensor)
-        : shape_(tensor.shape_), strides_(tensor.strides_), size_(tensor.size_), data_(tensor.move_data())
-    {}
+        : shape_(std::move(tensor.shape_)),
+          strides_(std::move(tensor.strides_)),
+          size_(tensor.size_),
+          data_(tensor.move_data())
+    {
+        tensor.size_ = 0;
+    }
 
     TheTensor<T>& operator=(TheTensor<T>&& tensor)
     {
+        if (this == &tensor) {
+            return *this;
+        }
         delete[] data_;
-        data_ = tensor.data_;
+        data_ = tensor.move_data();
         size_ = tensor.size_;
-        shape_ = tensor.shape_;
-        strides_ = tensor.strides_;
-        tensor.data_ = nullptr;
+        shape_ = std::move(tensor.shape_);
+        strides_ = std::move(tensor.strides_);
+        tensor.size_ = 0;
         return *this;
     }
 
