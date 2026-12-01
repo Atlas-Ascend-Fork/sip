@@ -11,15 +11,112 @@
 #include <iostream>
 #include <fstream>
 #include <stdexcept>
+#include <vector>
 #include "fft_mixed_selection.h"
+#include "params/fft_c2c_decompose.h"
 using namespace AsdSip;
 void require(bool b)
 {
     if (!b)
         throw std::runtime_error("host contract failed");
 }
+
+static void CheckAllLongC2CLengths()
+{
+    constexpr int first = 9001, last = 1 << 27;
+    constexpr int lengthCount = last - first + 1;
+    // Every composite in the interval has a smallest prime factor <= sqrt(last).
+    // Zero entries after sieving are primes. Only this optional host check stores the table.
+    std::vector<uint16_t> smallest(last + 1);
+    for (int p = 2; p * p <= last; ++p) {
+        if (smallest[p])
+            continue;
+        for (int m = p * p; m <= last; m += p) {
+            if (!smallest[m])
+                smallest[m] = static_cast<uint16_t>(p);
+        }
+    }
+    int primes = 0, binary = 0;
+    for (int n = first; n <= last; ++n) {
+        const int p = smallest[n] ? smallest[n] : n;
+        const auto shape = OpParam::PlanC2CDecomposition(n, p);
+        bool ok = shape.Valid() && shape.n == n;
+        if (p == n) {
+            ++primes;
+            ok = ok && shape.pass == OpParam::DecomposePass::PadChirp && shape.inner / 2 < 2LL * n - 1;
+        } else {
+            ok = ok && shape.pass == OpParam::DecomposePass::Transpose && shape.factor < n && shape.inner < n;
+            if ((n & (n - 1)) == 0) {
+                ++binary;
+                ok = ok && shape.factor <= shape.inner && shape.inner <= 2 * shape.factor;
+            } else {
+                ok = ok && shape.factor == p;
+            }
+        }
+        if (!ok)
+            throw std::runtime_error("invalid long C2C decomposition for N=" + std::to_string(n));
+    }
+    // A prime can expand to a length larger than itself. Verify every possible
+    // convolution size terminates at native binary FFTs, including 2^28.
+    for (int length = 1 << 15; length <= (1 << 28); length *= 2) {
+        if (fft::a5::Select(length, 1) != fft::a5::Route::Existing)
+            continue;
+        const auto shape = OpParam::PlanC2CDecomposition(length, 2);
+        require(shape.Valid() && fft::a5::Select(shape.inner, shape.factor) != fft::a5::Route::Existing &&
+                fft::a5::Select(shape.factor, shape.inner) != fft::a5::Route::Existing);
+    }
+    require(primes == 7602436 && binary == 14);
+    std::cout << "LONG_C2C_HOST_PASS lengths=" << lengthCount << " primes=" << primes
+              << " composites=" << (lengthCount - primes) << " powers_of_two=" << binary << '\n';
+}
+
+static void CheckAllLongRealLengths()
+{
+    constexpr int first = 8193, last = 1 << 27;
+    constexpr int lengthCount = last - first + 1;
+    // Generate the lengths of native real FFTs independently by multiplication.
+    std::vector<bool> smooth(last + 1);
+    smooth[1] = true;
+    for (int p : {2, 3, 5, 7, 11, 13}) {
+        for (int k = 1; k <= last / p; ++k) {
+            if (smooth[k])
+                smooth[p * k] = true;
+        }
+    }
+    int native = 0;
+    for (int n = first; n <= last; ++n) {
+        const int h = n / 2 + 1, k = n % 2 ? n : n / 2;
+        const auto forward = OpParam::PlanRealDecomposition(n, true);
+        const auto inverse = OpParam::PlanRealDecomposition(n, false);
+        native += smooth[n];
+        const bool ok = fft::a5::UseRealDecomposition(n, 1, false, false) == !smooth[n] &&
+                        fft::a5::UseRealDecomposition(n, 1, true, false) == !smooth[n] &&
+                        fft::a5::UseRealDecomposition(n, 1, false, true) &&
+                        fft::a5::UseRealDecomposition(n, 1, true, true) && forward.prepare.Valid() &&
+                        forward.finish.Valid() && inverse.prepare.Valid() && inverse.finish.Valid() &&
+                        forward.prepare.RealInput() && inverse.finish.RealOutput() &&
+                        forward.prepare.InputLength() == n && forward.prepare.OutputLength() == k &&
+                        forward.finish.InputLength() == k && forward.finish.OutputLength() == h &&
+                        inverse.prepare.InputLength() == h && inverse.prepare.OutputLength() == k &&
+                        inverse.finish.InputLength() == k && inverse.finish.OutputLength() == n &&
+                        forward.finish.CoefficientLength() == (n % 2 ? 1 : k) &&
+                        inverse.prepare.CoefficientLength() == forward.finish.CoefficientLength();
+        if (!ok)
+            throw std::runtime_error("invalid long real transform for N=" + std::to_string(n));
+    }
+    require(!OpParam::PlanRealDecomposition(last + 1, false).prepare.Valid());
+    std::cout << "LONG_REAL_HOST_PASS first=" << first << " last=" << last << " lengths=" << lengthCount
+              << " directions=2 direction_lengths=" << (2LL * lengthCount) << " default_native_lengths=" << native
+              << " default_decomposed_lengths=" << (lengthCount - native) << '\n';
+}
+
 int main(int argc, char** argv)
 {
+    if (argc == 2 && std::string(argv[1]) == "--long-decomposition") {
+        CheckAllLongC2CLengths();
+        CheckAllLongRealLengths();
+        return 0;
+    }
     using Pass = OpParam::MixedCommonPass;
     using Route = fft1d::Real2dAxisRoute;
     require(fft1d::SelectReal2dAxis(251, 251, Pass::Real, false, true) == Route::Native);
@@ -126,14 +223,15 @@ int main(int argc, char** argv)
         p.cubeTailAllowed = false;
         require(!OpParam::UseMixedCubeTail(p));
     }
-    // Include small and blocked Cube tails, the tied route, and a measured Vec winner.
-    const TailCase targets[] = {{736, 23}, {1760, 55}, {5440, 85}, {8032, 251}, {8160, 0}};
+    // Last two lengths use the factor planner beyond the measured target table.
+    const TailCase targets[] = {{736, 23}, {1760, 55}, {5440, 85}, {8032, 251}, {8160, 0}, {8352, 87}, {8832, 0}};
     for (const auto& c : targets) {
         OpParam::FftMixedCommon p{c.n, c.n, OpParam::MixedCommonPass::Complex, false, false, true};
         require(OpParam::SelectCubeTail(p).tail == c.tail);
     }
     int hostCoverageCases = 0;
-    for (int n = 1; n <= 8192; ++n) {
+    constexpr int lastComplexRow = 9000; // Last padded row that fits with roots and two buffers in 212 KiB.
+    for (int n = 1; n <= lastComplexRow; ++n) {
         const bool power2 = (n & (n - 1)) == 0;
         for (int batch : {1, 16, 256}) {
             for (bool inverse : {false, true}) {
@@ -165,7 +263,7 @@ int main(int argc, char** argv)
             require(OpParam::SelectCubeTail(axis).tail == cube.tail);
             axis.complex2dAxis = true;
             axis.rows = 9173;
-            require(OpParam::SelectCubeTail(axis).tail == cube.tail);
+            require(OpParam::SelectCubeTail(axis).tail == (n <= 8192 ? cube.tail : 0));
             axis.pass = OpParam::MixedCommonPass::Real;
             require(!OpParam::UseMixedCubeTail(axis));
         }
@@ -197,9 +295,17 @@ int main(int argc, char** argv)
     }
     for (auto n : {257, 393, 637, 514, 1799, 8191})
         require(fft1d::CommonMixedEligible(n, 17, 0, true, true, true, true));
-    for (auto n : {0, 128, 8193})
+    for (auto n : {0, 128, lastComplexRow + 1, 16384, INT32_MAX})
         require(!fft1d::CommonMixedEligible(n, 17, 0, false, true, true, true));
+    require(!fft1d::CommonMixedEligible(INT64_MAX, 1, 0, false, true, true, true));
+    require(fft1d::CommonMixedEligible(8832, 1, 0, false, true, true));
+    require(!OpParam::ValidMixedCommon({8832, 1, Pass::Complex, false, true, true}));
+    require(!OpParam::ValidMixedCommon({8832, 1, Pass::Real, false, false, true}));
+    require(!OpParam::ValidMixedCommon({8832, 1, Pass::Hermitian, true, false, true}));
     require(!fft1d::CommonMixedEligible(465, 0, 0, false, true, true, true));
+    const int maxComplexRows = INT32_MAX / (2 * lastComplexRow);
+    require(fft1d::CommonMixedEligible(lastComplexRow, maxComplexRows, 0, false, true, true, true));
+    require(!fft1d::CommonMixedEligible(lastComplexRow, maxComplexRows + 1, 0, false, true, true, true));
     for (int n : {511, 1023}) {
         const bool inverse = n == 511;
         const int dtsRows = inverse ? 261121 : 260865;
@@ -419,7 +525,8 @@ int main(int argc, char** argv)
         }
         require(bool(scan));
     }
-    require(hostCoverageCases == 8192 * 3 * 4);
-    std::cout << "HOST_PASS positive_grid=" << count << " cube_axis_lengths=8192 real_scan_cases=" << realScanCases
-              << " real_cube_cases=" << realCases << " host_1d_route_cases=" << hostCoverageCases << '\n';
+    require(hostCoverageCases == (lastComplexRow + 8192) * 3 * 2);
+    std::cout << "HOST_PASS positive_grid=" << count << " cube_axis_lengths=" << lastComplexRow
+              << " real_scan_cases=" << realScanCases << " real_cube_cases=" << realCases
+              << " host_1d_route_cases=" << hostCoverageCases << '\n';
 }

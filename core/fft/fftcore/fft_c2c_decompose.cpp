@@ -1,0 +1,334 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
+#include <algorithm>
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+#include <acl/acl.h>
+#include <mki/utils/rt/rt.h>
+
+#include "fftcore/fft_c2c_decompose_core.h"
+#include "ops.h"
+#include "params/fft_c2c_decompose.h"
+
+namespace AsdSip {
+using namespace Mki;
+using OpParam::DecomposePass;
+using OpParam::FftC2CDecompose;
+namespace {
+using Complex = std::complex<float>;
+static_assert(sizeof(Complex) == 2 * sizeof(float));
+constexpr double PI = 3.1415926535897932384626433832795;
+struct FreeDevice {
+    void operator()(void* p) const { MkiRtMemFreeDevice(p); }
+};
+using DevicePtr = std::unique_ptr<void, FreeDevice>;
+DevicePtr Allocate(size_t bytes)
+{
+    void* p = nullptr;
+    if (bytes && MkiRtMemMallocDevice(&p, bytes, MKIRT_MEM_DEFAULT) != MKIRT_SUCCESS)
+        throw std::runtime_error("C2C decomposition device allocation failed");
+    return DevicePtr(p);
+}
+DevicePtr Upload(const void* data, size_t bytes)
+{
+    auto p = Allocate(bytes);
+    if (MkiRtMemCopy(p.get(), bytes, data, bytes, MKIRT_MEMCOPY_HOST_TO_DEVICE) != MKIRT_SUCCESS)
+        throw std::runtime_error("C2C decomposition coefficient or tiling upload failed");
+    return p;
+}
+Tensor RowTensor(int count, bool real, void* data = nullptr)
+{
+    Tensor t;
+    t.desc = {real ? TENSOR_DTYPE_FLOAT : TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {count}, {}, 0};
+    t.dataSize = static_cast<size_t>(count) * (real ? sizeof(float) : sizeof(Complex));
+    t.data = data;
+    return t;
+}
+
+class Stage {
+public:
+    void Build(FftC2CDecompose p, void* coefficients)
+    {
+        launch_.SetParam(p);
+        launch_.AddInTensor(RowTensor(p.InputLength(), p.RealInput()));
+        launch_.AddInTensor(RowTensor(p.CoefficientLength(), false, coefficients));
+        launch_.AddOutTensor(RowTensor(p.OutputLength(), p.RealOutput()));
+        auto* op = Ops::Instance().GetOperationByName("FftC2CDecomposeOperation");
+        if (!op || !op->InferShape(launch_).Ok())
+            throw std::runtime_error("C2C decomposition operation unavailable");
+        kernel_.reset(op->GetBestKernel(launch_));
+        if (!kernel_ || !kernel_->CanSupport(launch_))
+            throw std::runtime_error("C2C decomposition kernel rejected the pass");
+        kernel_->SetLaunchWithTiling(false);
+        hostTiling_.resize(kernel_->GetTilingSize(launch_));
+        kernel_->SetTilingHostAddr(hostTiling_.data(), hostTiling_.size());
+        if (!kernel_->Init(launch_).Ok())
+            throw std::runtime_error("C2C decomposition tiling failed");
+        tiling_ = Upload(hostTiling_.data(), hostTiling_.size());
+        run_.SetTilingDeviceAddr(static_cast<uint8_t*>(tiling_.get()));
+    }
+    void Run(void* input, void* output, void* stream)
+    {
+        launch_.GetInTensor(0).data = input;
+        launch_.GetOutTensor(0).data = output;
+        run_.SetStream(stream);
+        run_.SetScratchDeviceAddr(static_cast<uint8_t*>(output));
+        if (!kernel_->Run(launch_, run_).Ok())
+            throw std::runtime_error("C2C decomposition pass launch failed");
+    }
+
+private:
+    LaunchParam launch_;
+    RunInfo run_;
+    std::vector<uint8_t> hostTiling_;
+    DevicePtr tiling_;
+    std::unique_ptr<Kernel> kernel_;
+};
+
+// Build FFT(convolution kernel) once using the same device FFT as execution. A private
+// stream keeps plan construction independent of the stream eventually bound by the caller.
+DevicePtr KernelSpectrum(FftOperation& fft, const std::vector<Complex>& chirp, int length)
+{
+    std::vector<Complex> mirrored(length);
+    mirrored[0] = std::conj(chirp[0]);
+    for (size_t k = 1; k < chirp.size(); ++k)
+        mirrored[k] = mirrored[length - k] = std::conj(chirp[k]);
+    const size_t bytes = mirrored.size() * sizeof(Complex);
+    auto input = Upload(mirrored.data(), bytes);
+    auto output = Allocate(bytes);
+    const size_t scratchSize = fft.EstimateWorkspaceSize();
+    auto scratch = Allocate(scratchSize);
+    workspace::Workspace workspace(scratch.get(), scratchSize);
+    aclrtStream stream = nullptr;
+    if (aclrtCreateStream(&stream) != ACL_SUCCESS)
+        throw std::runtime_error("Cannot create Bluestein setup stream");
+    try {
+        fft.Run(input.get(), output.get(), stream, workspace);
+        if (aclrtSynchronizeStream(stream) != ACL_SUCCESS)
+            throw std::runtime_error("Bluestein kernel FFT failed");
+    } catch (...) {
+        aclrtSynchronizeStream(stream);
+        aclrtDestroyStream(stream);
+        throw;
+    }
+    if (aclrtDestroyStream(stream) != ACL_SUCCESS)
+        throw std::runtime_error("Cannot release Bluestein setup stream");
+    return output;
+}
+} // namespace
+
+struct FftC2CDecomposeCore::Impl {
+    const FftC2CDecompose shape;
+    int batch;
+    bool forward;
+    MakeChild makeChild;
+    DevicePtr coefficients, spectrum;
+    std::unique_ptr<FftOperation> first, second;
+    Stage pack, middle, finish;
+    size_t bufferBytes = 0, childBytes = 0;
+
+    Impl(int n, int batch, bool forward, int smallestPrime, MakeChild makeChild)
+        : shape(OpParam::PlanC2CDecomposition(n, smallestPrime)), batch(batch), forward(forward), makeChild(makeChild)
+    {}
+    void BuildComposite()
+    {
+        const int n = shape.n, factor = shape.factor, inner = shape.inner;
+        first = makeChild(inner, factor, forward);
+        const int count = factor == 2 ? inner : n;
+        std::vector<Complex> roots(count);
+        const double scale = (forward ? -2.0 : 2.0) * PI / n;
+        for (int k = 0; k < count; ++k)
+            roots[k] = {static_cast<float>(std::cos(scale * k)), static_cast<float>(std::sin(scale * k))};
+        coefficients = Upload(roots.data(), roots.size() * sizeof(Complex));
+        pack.Build(shape, coefficients.get());
+        if (factor == 2) {
+            finish.Build({DecomposePass::MergeTwo, n, factor, inner}, coefficients.get());
+        } else {
+            second = makeChild(factor, inner, forward);
+            middle.Build({DecomposePass::TwiddleTranspose, n, factor, inner}, coefficients.get());
+        }
+    }
+    void BuildBluestein()
+    {
+        const int n = shape.n, inner = shape.inner;
+        first = makeChild(inner, 1, true);
+        second = makeChild(inner, 1, false);
+        std::vector<Complex> chirp(n);
+        const double scale = (forward ? -PI : PI) / n;
+        for (int k = 0; k < n; ++k) {
+            const double phase = scale * (int64_t(k) * k % (2LL * n));
+            chirp[k] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
+        }
+        coefficients = Upload(chirp.data(), chirp.size() * sizeof(Complex));
+        spectrum = KernelSpectrum(*first, chirp, inner);
+        pack.Build(shape, coefficients.get());
+        middle.Build({DecomposePass::MultiplySpectrum, n, 0, inner}, spectrum.get());
+        finish.Build({DecomposePass::ExtractChirp, n, 0, inner}, coefficients.get());
+    }
+    void RunRow(void* input, void* output, void* a, void* b, void* stream, workspace::Workspace& child)
+    {
+        pack.Run(input, a, stream);
+        first->Run(a, b, stream, child);
+        if (shape.factor == 2) {
+            finish.Run(b, output, stream);
+            return;
+        }
+        middle.Run(b, a, stream);
+        second->Run(a, b, stream, child);
+        if (shape.factor == 0)
+            finish.Run(b, output, stream);
+        else
+            pack.Run(b, output, stream); // Both outer permutations are [inner,factor] -> [factor,inner].
+    }
+};
+
+FftC2CDecomposeCore::FftC2CDecomposeCore(int n, int batch, bool forward, int smallestPrime, MakeChild makeChild)
+    : impl_(std::make_unique<Impl>(n, batch, forward, smallestPrime, makeChild))
+{}
+FftC2CDecomposeCore::~FftC2CDecomposeCore() = default;
+
+bool FftC2CDecomposeCore::init()
+{
+    auto& p = *impl_;
+    if (p.batch < 1 || !p.shape.Valid())
+        return false;
+    if (p.shape.factor)
+        p.BuildComposite();
+    else
+        p.BuildBluestein();
+    p.bufferBytes = getAlignedSize(static_cast<size_t>(p.shape.OutputLength()) * sizeof(Complex));
+    p.childBytes = p.first->EstimateWorkspaceSize();
+    if (p.second)
+        p.childBytes = std::max(p.childBytes, p.second->EstimateWorkspaceSize());
+    const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
+    if (trace && std::string(trace) == "1")
+        std::cerr << "ASDSIP_DECOMPOSE_FFT N=" << p.shape.n << " batch=" << p.batch << " forward=" << p.forward
+                  << " factor=" << p.shape.factor << " inner=" << p.shape.inner
+                  << " workspace=" << EstimateWorkspaceSize() << '\n';
+    return true;
+}
+size_t FftC2CDecomposeCore::EstimateWorkspaceSize() { return 2 * impl_->bufferBytes + impl_->childBytes; }
+void FftC2CDecomposeCore::Run(Tensor& input, Tensor& output, void* stream, workspace::Workspace& workspace)
+{
+    Run(input.data, output.data, stream, workspace);
+}
+void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace::Workspace& workspace)
+{
+    auto& p = *impl_;
+    const auto in = reinterpret_cast<uintptr_t>(input), out = reinterpret_cast<uintptr_t>(output);
+    const size_t rowBytes = static_cast<size_t>(p.shape.n) * sizeof(Complex);
+    if (!in || !out || (in % alignof(float)) || (out % alignof(float)) ||
+        (in != out && (in < out ? out - in : in - out) < rowBytes * p.batch))
+        throw std::invalid_argument("C2C decomposition requires disjoint or exactly aliased complex buffers");
+    auto* a = static_cast<uint8_t*>(workspace.allocate(EstimateWorkspaceSize()));
+    auto* b = a + p.bufferBytes;
+    try {
+        workspace::Workspace child(b + p.bufferBytes, p.childBytes);
+        // One external row at a time bounds scratch and keeps both child inputs aligned for odd N.
+        for (int row = 0; row < p.batch; ++row)
+            p.RunRow(static_cast<uint8_t*>(input) + row * rowBytes, static_cast<uint8_t*>(output) + row * rowBytes, a,
+                     b, stream, child);
+    } catch (...) {
+        workspace.recycleLast();
+        throw;
+    }
+    workspace.recycleLast();
+}
+
+struct FftRealDecomposeCore::Impl {
+    const OpParam::RealDecomposition shape;
+    int batch;
+    bool forward;
+    FftC2CDecomposeCore::MakeChild makeChild;
+    DevicePtr roots;
+    std::unique_ptr<FftOperation> child;
+    Stage prepare, finish;
+    size_t bufferBytes = 0, childBytes = 0;
+
+    Impl(int n, int batch, bool realInput, bool forward, FftC2CDecomposeCore::MakeChild makeChild)
+        : shape(OpParam::PlanRealDecomposition(n, realInput)), batch(batch), forward(forward), makeChild(makeChild)
+    {}
+};
+
+FftRealDecomposeCore::FftRealDecomposeCore(int n, int batch, bool realInput, bool forward,
+                                           FftC2CDecomposeCore::MakeChild makeChild)
+    : impl_(std::make_unique<Impl>(n, batch, realInput, forward, makeChild))
+{}
+FftRealDecomposeCore::~FftRealDecomposeCore() = default;
+
+bool FftRealDecomposeCore::init()
+{
+    auto& p = *impl_;
+    const auto& first = p.shape.prepare;
+    const auto& last = p.shape.finish;
+    if (p.batch < 1 || !first.Valid() || !last.Valid())
+        return false;
+    p.child = p.makeChild(first.inner, 1, p.forward);
+    const int count = std::max(first.CoefficientLength(), last.CoefficientLength());
+    std::vector<Complex> roots(count);
+    // EmitBin uses the roots directly. ExpandBin conjugates them before the packed complex FFT.
+    const double scale = (first.RealInput() == p.forward ? -2.0 : 2.0) * PI / first.n;
+    for (int k = 0; k < count; ++k)
+        roots[k] = {static_cast<float>(std::cos(scale * k)), static_cast<float>(std::sin(scale * k))};
+    p.roots = Upload(roots.data(), roots.size() * sizeof(Complex));
+    p.prepare.Build(first, p.roots.get());
+    p.finish.Build(last, p.roots.get());
+    p.bufferBytes = getAlignedSize(static_cast<size_t>(first.inner) * sizeof(Complex));
+    p.childBytes = p.child->EstimateWorkspaceSize();
+    const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
+    if (trace && std::string(trace) == "1")
+        std::cerr << "ASDSIP_REAL_DECOMPOSE N=" << first.n << " batch=" << p.batch << " forward=" << p.forward
+                  << " inner=" << first.inner << " workspace=" << EstimateWorkspaceSize() << '\n';
+    return true;
+}
+
+size_t FftRealDecomposeCore::EstimateWorkspaceSize() { return 2 * impl_->bufferBytes + impl_->childBytes; }
+
+void FftRealDecomposeCore::Run(Tensor& input, Tensor& output, void* stream, workspace::Workspace& workspace)
+{
+    Run(input.data, output.data, stream, workspace);
+}
+
+void FftRealDecomposeCore::Run(void* input, void* output, void* stream, workspace::Workspace& workspace)
+{
+    auto& p = *impl_;
+    const int n = p.shape.prepare.n;
+    const size_t realBytes = static_cast<size_t>(n) * sizeof(float);
+    const size_t halfBytes = static_cast<size_t>(n / 2 + 1) * sizeof(Complex);
+    const bool realInput = p.shape.prepare.RealInput();
+    const size_t inRow = realInput ? realBytes : halfBytes, outRow = realInput ? halfBytes : realBytes;
+    const auto in = reinterpret_cast<uintptr_t>(input), out = reinterpret_cast<uintptr_t>(output);
+    if (!in || !out || in % alignof(float) || out % alignof(float) || (in < out && out - in < inRow * p.batch) ||
+        (out < in && in - out < outRow * p.batch))
+        throw std::invalid_argument("Real decomposition requires disjoint or exactly aliased buffers");
+    auto* a = static_cast<uint8_t*>(workspace.allocate(EstimateWorkspaceSize()));
+    auto* b = a + p.bufferBytes;
+    try {
+        workspace::Workspace childWorkspace(b + p.bufferBytes, p.childBytes);
+        for (int i = 0; i < p.batch; ++i) {
+            // An aliased R2C grows each row. Consume from the end so later unread rows survive.
+            const size_t row = in == out && realInput ? p.batch - 1 - i : i;
+            p.prepare.Run(static_cast<uint8_t*>(input) + row * inRow, a, stream);
+            p.child->Run(a, b, stream, childWorkspace);
+            p.finish.Run(b, static_cast<uint8_t*>(output) + row * outRow, stream);
+        }
+    } catch (...) {
+        workspace.recycleLast();
+        throw;
+    }
+    workspace.recycleLast();
+}
+} // namespace AsdSip

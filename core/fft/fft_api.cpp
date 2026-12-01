@@ -10,6 +10,7 @@
 #include <iostream>
 #include <algorithm>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <mki/utils/platform/platform_info.h>
@@ -55,6 +56,7 @@
 #include "fft1d_optimized_selection.h"
 #include "fft_mixed_selection.h"
 #include "fftcore/fft_mixed_common_core.h"
+#include "fftcore/fft_c2c_decompose_core.h"
 #include "fft_api.h"
 
 namespace AsdSip {
@@ -659,7 +661,12 @@ void addFFTTransposeStep(FFTPlan& plan, int axis0, int axis1, const SVector<int6
     }
 }
 
-void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType)
+static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward, int smallestPrime);
+static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdFftType type, bool forward,
+                                                          bool preferLongDecomposition = false);
+static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward);
+
+void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, bool preferLongDecomposition = false)
 {
     if (plan.fftSizes.size() <= static_cast<size_t>(dim) || plan.fftStrides.size() <= static_cast<size_t>(dim)) {
         throw std::runtime_error("Invalid dim.");
@@ -756,6 +763,38 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType)
     }
     std::vector<int64_t> factors = orderedFactorize(fftSize);
     std::vector<int64_t> uniques = deDuplicates(factors);
+    if (ascend950 && fftStride == 1 && !UseOpsFftKernelBackend()) {
+        const int rows = static_cast<int>(batchSize);
+        const bool forward = plan.isForward();
+        const bool c2r = fftType == ASCEND_FFT_C2R;
+        const bool realAxis = c2r || fftType == ASCEND_FFT_R2C;
+        const bool missingReal = realAxis && fft::a5::NeedsRealDecomposition(fftSize, rows, c2r);
+        const bool missingComplex = fftType == ASCEND_FFT_C2C && fftSize > K_N_FFT_256 &&
+                                    !Support(uniques, RADIX_ARCH35_C2C_MIX) &&
+                                    fft::a5::Select(fftSize, rows) == fft::a5::Route::Existing;
+        if (plan.fftSizes.size() > 1 && (missingReal || missingComplex)) {
+            // Transposes have made this axis contiguous. Use the same row count, type and sign as the parent pass.
+            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(fftSize, rows, fftType, forward)});
+            const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
+            if (trace && std::strcmp(trace, "1") == 0)
+                std::cerr << "ASDSIP_1D_AXIS_FALLBACK dim=" << dim << " N=" << fftSize << " rows=" << rows << '\n';
+            return;
+        }
+        if (missingReal || (realAxis && preferLongDecomposition && c2r != forward &&
+                            fft::a5::UseRealDecomposition(fftSize, rows, c2r, true))) {
+            auto op = std::make_unique<FftRealDecomposeCore>(fftSize, rows, !c2r, forward, MakeChildC2C);
+            if (!op->init())
+                throw std::runtime_error("Cannot initialize A5 real FFT decomposition");
+            plan.steps.push_back(PlanStep{std::move(op)});
+            return;
+        }
+        if (fftType == ASCEND_FFT_C2C &&
+            (missingComplex || (preferLongDecomposition && !OpParam::ComplexMixedAxisFits(axisParam)))) {
+            plan.steps.push_back(
+                PlanStep{MakeDecomposedC2C(fftSize, rows, forward, static_cast<int>(factors.front()))});
+            return;
+        }
+    }
 
     unsigned nLeft = 1;
     plan.steps.push_back(PlanStep{});
@@ -767,16 +806,48 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType)
 
 inline void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize) { addFFTSteps(plan, dim, batchSize, plan.fftType); }
 
+static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdFftType type, bool forward,
+                                                          bool preferLongDecomposition)
+{
+    FFTPlan child;
+    child.fftType = type;
+    child.direction = forward ? ASCEND_FFT_FORWARD : ASCEND_FFT_INVERSE;
+    child.fftSizes = {n};
+    child.fftStrides = {1};
+    child.batchSize = batch;
+    addFFTSteps(child, 0, batch, type, preferLongDecomposition);
+    if (child.steps.size() != 1 || !child.steps.front().operation)
+        throw std::runtime_error("Expected one operation for a contiguous FFT axis");
+    return std::move(child.steps.front().operation);
+}
+
+static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward)
+{
+    // Keep splitting unsupported long children, including internal Bluestein convolutions.
+    const bool decompose = fft::a5::Select(n, batch) == fft::a5::Route::Existing;
+    return MakeContiguous1DAxis(n, batch, ASCEND_FFT_C2C, forward, decompose);
+}
+
+static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward, int smallestPrime)
+{
+    auto op = std::make_unique<FftC2CDecomposeCore>(n, batch, forward, smallestPrime, MakeChildC2C);
+    if (!op->init())
+        throw std::runtime_error("Cannot initialize A5 long C2C decomposition");
+    return op;
+}
+
 void addFFT2DStep(FFTPlan& plan, int radixX, int radixY)
 {
     int64_t fftSizeX = plan.fftSizes[0];
     int64_t fftSizeY = plan.fftSizes[1];
 
-    plan.steps.push_back(PlanStep{});
-    PlanStep& step = plan.steps.back();
-
-    step.operation = GetCore2D(fftSizeX, fftSizeY, radixX, radixY, plan.batchSize, plan.fftType, plan.isForward(),
+    auto operation = GetCore2D(fftSizeX, fftSizeY, radixX, radixY, plan.batchSize, plan.fftType, plan.isForward(),
                                plan);
+    if (operation == nullptr) {
+        plan.markFailed();
+        throw std::runtime_error("make 2D plan failed: core is null.");
+    }
+    plan.steps.push_back(PlanStep{std::move(operation)});
 }
 
 void addFFT3DStep(FFTPlan& plan, int64_t fftSizeX, int64_t fftSizeY, int64_t fftSizeZ)
@@ -862,11 +933,12 @@ void init2DSteps(FFTPlan& plan)
                     // 成功），准入侧显式拒绝（issue #352）
                     addFFT2DStep(plan, radixX, radixY);
                     break;
-                } else {
+                } else if (UseOpsFftKernelBackend()) {
                     ASDSIP_LOG(ERROR) << "ASCEND_950 2D C2C arch35 unsupported factorization: fftSizeX=" << fftSizeX
                                       << ", fftSizeY=" << fftSizeY;
                     throw std::runtime_error("ASCEND_950 2D C2C arch35 unsupported factorization.");
                 }
+                // The native backend can also compose two independent contiguous 1D axes below.
             }
             if (Fft2dSupportFusing(fftSizeX, fftSizeY, radixX, radixY, plan.fftType)) {
                 addFFT2DStep(plan, radixX, radixY);
@@ -941,6 +1013,15 @@ void init3DSteps(FFTPlan& plan)
     int64_t fftSizeX = plan.fftSizes[0];
     int64_t fftSizeY = plan.fftSizes[1];
     int64_t fftSizeZ = plan.fftSizes[2];
+
+    if (plan.fftType != ASCEND_FFT_C2C_SEP &&
+        Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
+        // Check before multiplying three extents. Complex passes of a real transform use only the half spectrum.
+        const int64_t complexZ = plan.fftType == ASCEND_FFT_C2C ? fftSizeZ : fftSizeZ / 2 + 1;
+        const int64_t limit = std::numeric_limits<int32_t>::max() / batchSize;
+        if (fftSizeX > limit / fftSizeY || std::max(fftSizeX, fftSizeY) > limit / complexZ)
+            throw std::runtime_error("derived batch size exceeds INT32_MAX.");
+    }
 
     int radixY = ChooseRadix(plan.fftType, fftSizeY);
     int radixZ = ChooseRadix(plan.fftType, fftSizeZ);
@@ -1179,7 +1260,9 @@ AspbStatus asdFftMakePlan1D(asdFftHandle handle, int64_t fftSize, asdFftType fft
     }
     // 内部初始化路径可能抛出异常（如不支持的长度），在 API 边界统一翻译为错误码（issue #131）
     try {
-        addFFTSteps(plan, 0, batchSize);
+        const char* decompose = std::getenv(fftType == ASCEND_FFT_C2C ? "ASDSIP_FFT_C2C_DECOMPOSE" :
+                                                                        "ASDSIP_FFT_REAL_DECOMPOSE");
+        addFFTSteps(plan, 0, batchSize, fftType, decompose && std::strcmp(decompose, "1") == 0);
     } catch (const std::exception& e) {
         plan.steps.clear();
         ASDSIP_LOG(ERROR) << "asdFftMakePlan1D failed: " << e.what();

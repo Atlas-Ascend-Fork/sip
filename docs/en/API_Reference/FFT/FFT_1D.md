@@ -301,7 +301,8 @@ AspbStatus asdFftExecC2CSeparated(
 
 - `asdFftMakePlan1D`
   - For horizontal FFT:
-      - `fftSize` must not exceed $2^{27}$. On the Ascend 950 native backend, contiguous forward and inverse C2C, forward R2C, and inverse C2R support any prime factor for `1 ≤ fftSize ≤ 8192`. In other cases, the largest prime factor must not exceed 199.
+      - `fftSize` ranges from 1 to $2^{27}$. On the Ascend 950 native backend, contiguous horizontal forward and inverse C2C accept any prime factor in this range. Whole-row mixed C2C supports lengths up to 9000 and requires `2 × fftSize × batchSize ≤ INT32_MAX`. For lengths the existing paths cannot handle, the fallback splits composite lengths into smaller FFTs and uses Bluestein convolution for prime lengths. Query the required workspace with `asdFftGetWorkspaceSize` before execution.
+      - On the Ascend 950 native backend, contiguous forward R2C and inverse C2R support all lengths through $2^{27}$. The long-length fallback uses a complex FFT of half the real length for even inputs and the full length for odd inputs. Query the execution workspace before allocating it. For other layouts or backends, the existing prime-factor limit is 199.
       - `batchSize` has no additional constraints within the allowed storage range.
       - The number of input elements is theoretically supported in the range from 1 to $2^{30}$.
       - Due to current implementation limitations, when the horizontal FFT input length (`fftSize`) is greater than or equal to 32768 and is a power of 2, the input data will be modified. Back up the input data in advance.

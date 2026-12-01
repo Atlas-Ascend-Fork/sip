@@ -310,3 +310,7 @@ FftMixedCommonOperation:
         ascend950: true
     FftMixedCommonKernel:
         ascend950: true
+
+FftC2CDecomposeOperation:
+    FftC2CDecomposeKernel:
+        ascend950: true

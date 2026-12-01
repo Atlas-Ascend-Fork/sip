@@ -14,6 +14,14 @@
 
 namespace fft::a5 {
 enum class RealRoute { Existing, Dft, Regbase, Stockham };
+inline int32_t Arch35RealRadix(int64_t remaining)
+{
+    for (int32_t radix : {2, 3, 5, 7, 11, 13}) {
+        if (remaining % radix == 0)
+            return radix;
+    }
+    return 0;
+}
 inline bool SupportsRealStockham(int64_t n, int64_t batch)
 {
     // Upgrade only the existing large, non-radix-2 real fallback. Stockham
@@ -49,5 +57,25 @@ inline RealRoute SelectReal(int64_t n, int64_t batch, bool c2r)
     if (n <= 1024)
         return RealRoute::Dft;
     return SupportsRealStockham(n, batch) ? RealRoute::Stockham : RealRoute::Existing;
+}
+
+inline bool NeedsRealDecomposition(int n, int batch, bool c2r)
+{
+    if (n < 1 || batch < 1 || SelectReal(n, batch, c2r) != RealRoute::Existing)
+        return false;
+    // Preserve executable Arch35 stages. Other lengths previously reached an
+    // unsupported Arch35 stage or a dense kAny plan that can fail at execution.
+    int remaining = n % 2 ? n : n / 2;
+    while (remaining > 1) {
+        const int radix = Arch35RealRadix(remaining);
+        if (!radix)
+            return true;
+        remaining /= radix;
+    }
+    return false;
+}
+inline bool UseRealDecomposition(int n, int batch, bool c2r, bool requested)
+{
+    return n > 8192 && n <= (1 << 27) && batch > 0 && (requested || NeedsRealDecomposition(n, batch, c2r));
 }
 } // namespace fft::a5

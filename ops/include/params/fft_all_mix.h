@@ -14,18 +14,12 @@
 #include <sstream>
 #include "mki/types.h"
 #include "mki/utils/compare/compare.h"
+#include "fft_real_dispatch.h"
 
 namespace AsdSip {
 namespace OpParam {
 // Coefficients and device tiling must decompose each stage in the same order.
-inline int32_t Arch35RealRadix(int64_t remaining)
-{
-    for (int32_t radix : {2, 3, 5, 7, 11, 13}) {
-        if (remaining % radix == 0)
-            return radix;
-    }
-    return 0;
-}
+using fft::a5::Arch35RealRadix;
 
 struct FftAllMix {
     int parity;

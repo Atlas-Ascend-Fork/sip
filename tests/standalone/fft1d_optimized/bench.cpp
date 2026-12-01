@@ -83,9 +83,10 @@ aclTensor* Tensor(void* data, const std::vector<int64_t>& shape, bool complex)
 int main(int argc, char** argv)
 {
     // Optional width/device preserve the original square/1D argument order.
-    if (argc < 8 || argc > 14) {
-        std::cerr << "Usage: fft_bench 1|2|3 c2c|r2c|c2r N batch input.bin output.bin timings.csv "
-                     "[samples=300] [warmup=10] [standard|forward|inverse] [width=N] [device=2] [alias=0]\n";
+    if (argc < 8 || argc > 15) {
+        std::cerr
+            << "Usage: fft_bench 1|2|3 c2c|r2c|c2r N batch input.bin output.bin timings.csv "
+               "[samples=300] [warmup=10] [standard|forward|inverse] [width=N] [device=2] [alias=0] [depth=width]\n";
         return 2;
     }
     try {
@@ -97,9 +98,12 @@ int main(int argc, char** argv)
         const std::string direction = argc >= 11 ? argv[10] : "standard";
         const int64_t width = argc >= 12 ? std::stoll(argv[11]) : n;
         const int device = argc >= 13 ? Device(argv[12]) : kDefaultDevice;
-        if ((dimension < 1 || dimension > 3) || (op != "r2c" && op != "c2r" && op != "c2c") || n < 2 || n > 8192 ||
-            width < 2 || width > 8192 || (dimension == 1 && width != n) || batch < 1 ||
-            batch > std::numeric_limits<int32_t>::max() || samples < 1 || warmup < 0 ||
+        const int64_t depth = argc == 15 ? std::stoll(argv[14]) : width;
+        constexpr int64_t maxLength = 1LL << 27;
+        if ((dimension < 1 || dimension > 3) || (op != "r2c" && op != "c2r" && op != "c2c") || n < 1 || n > maxLength ||
+            width < 1 || width > maxLength || depth < 1 || depth > maxLength || (dimension != 3 && argc == 15) ||
+            (dimension == 1 && width != n) || batch < 1 || batch > std::numeric_limits<int32_t>::max() || samples < 0 ||
+            warmup < 0 || (!samples && warmup) ||
             (direction != "standard" && direction != "forward" && direction != "inverse"))
             throw std::runtime_error("invalid dimension/op/N/width/batch/samples/warmup/direction");
         if (Nonempty("ASCEND_RT_VISIBLE_DEVICES") || Nonempty("ASCEND_VISIBLE_DEVICES") ||
@@ -110,15 +114,15 @@ int main(int argc, char** argv)
         if (setenv("SIP_FFT_BACKEND", "internal", 1) || setenv("ASDSIP_FFT_PLAN_TRACE", "1", 1))
             throw std::runtime_error("cannot set internal backend/trace environment");
         const bool c2c = op == "c2c";
-        const bool alias = argc == 14 && std::stoi(argv[13]) != 0;
+        const bool alias = argc >= 14 && std::stoi(argv[13]) != 0;
         const bool c2r = op == "c2r";
         const bool forward = direction == "standard" ? !c2r : direction == "forward";
         std::vector<int64_t> realShape = dimension == 1 ? std::vector<int64_t>{batch, n} :
                                                           std::vector<int64_t>{batch, n, width};
         if (dimension == 3)
-            realShape.push_back(width);
+            realShape.push_back(depth);
         std::vector<int64_t> halfShape = realShape;
-        halfShape.back() = width / 2 + 1;
+        halfShape.back() = realShape.back() / 2 + 1;
         const auto& inputShape = c2r ? halfShape : realShape;
         const auto& outputShape = (c2r || c2c) ? realShape : halfShape;
         const size_t inputBytes = Bytes(inputShape, c2r || c2c), outputBytes = Bytes(outputShape, !c2r);
@@ -147,7 +151,7 @@ int main(int argc, char** argv)
         if (dimension == 1)
             CHECK(AsdSip::asdFftMakePlan1D(handle, n, type, sign, batch));
         else if (dimension == 3)
-            CHECK(AsdSip::asdFftMakePlan3D(handle, n, width, width, type, sign, static_cast<int32_t>(batch)));
+            CHECK(AsdSip::asdFftMakePlan3D(handle, n, width, depth, type, sign, static_cast<int32_t>(batch)));
         else
             CHECK(AsdSip::asdFftMakePlan2D(handle, n, width, type, sign, static_cast<int32_t>(batch)));
         size_t workspaceBytes = 0;
@@ -171,8 +175,13 @@ int main(int argc, char** argv)
             CHECK(aclrtSynchronizeStream(stream));
         }
         aclrtEvent start = nullptr, end = nullptr;
-        CHECK(aclrtCreateEvent(&start));
-        CHECK(aclrtCreateEvent(&end));
+        if (samples == 0) {
+            execute();
+            CHECK(aclrtSynchronizeStream(stream));
+        } else {
+            CHECK(aclrtCreateEvent(&start));
+            CHECK(aclrtCreateEvent(&end));
+        }
         std::ofstream timing(argv[7]);
         timing << std::setprecision(15) << "sample,acl_us,host_sync_us\n";
         for (int i = 0; i < samples; ++i) {
@@ -207,8 +216,10 @@ int main(int argc, char** argv)
         CHECK(AsdSip::asdFftDestroy(handle));
         CHECK(aclDestroyTensor(inTensor));
         CHECK(aclDestroyTensor(outTensor));
-        CHECK(aclrtDestroyEvent(start));
-        CHECK(aclrtDestroyEvent(end));
+        if (samples) {
+            CHECK(aclrtDestroyEvent(start));
+            CHECK(aclrtDestroyEvent(end));
+        }
         CHECK(aclrtFree(devInput));
         if (!alias)
             CHECK(aclrtFree(devOutput));

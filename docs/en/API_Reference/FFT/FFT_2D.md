@@ -240,7 +240,7 @@ AspbStatus asdFftExecR2C(
 
 asdFftMakePlan2D
 
-  - `fftSizeX` and `fftSizeY` must not exceed $2^{27}$, and their prime factorization must not contain any prime factor greater than 199.
+  - `fftSizeX` and `fftSizeY` range from 1 to $2^{27}$. On the Ascend 950 native backend, contiguous C2C, R2C and C2R axes accept any prime factor. The derived row count for each axis must fit in `int32_t`. Other paths have a largest prime factor limit of 199.
   - `batchSize` has no additional constraints within the allowed storage range.
   - The number of input elements is theoretically supported in the range from 1 to $2^{30}$.
   - The input elements do not support `inf`, `-inf`, or `NaN`. If the input contains such values, the result is undefined.

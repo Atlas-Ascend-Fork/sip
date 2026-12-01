@@ -36,6 +36,16 @@ struct FftMixedCommon {
     }
 };
 inline bool MixedCommonLength(int64_t n) { return n >= 32 && n <= 8192 && n % 32 == 0 && (n & (n - 1)) != 0; }
+constexpr int MIXED_ARENA_FLOATS = 212 * 1024 / sizeof(float);
+constexpr int64_t MixedRowStride(int64_t dataFloats) { return (dataFloats + 128 + 7) / 8 * 8; }
+inline bool ComplexMixedAxisFits(const FftMixedCommon& p)
+{
+    if (p.n < 1 || p.n > MIXED_ARENA_FLOATS / 2 || (p.complex2dAxis && p.n > 8192))
+        return false;
+    // RowsTileAdaptive keeps the full roots and at least two aligned row buffers.
+    const int64_t rowFloats = 2 * p.n;
+    return rowFloats + 2 * MixedRowStride(rowFloats) <= MIXED_ARENA_FLOATS;
+}
 inline int LargestPrimeFactor(int value)
 {
     int largest = 1;
@@ -79,7 +89,7 @@ struct CubeTailPlan {
     int rowsPerAivTile = 1;
     int TilingKey() const { return direct ? width : 1000 + 100 * (lanes / 8) + width; }
 };
-// n is a validated axis length in [1, 8192].
+// The caller has checked that the complex row fits in UB.
 inline int SelectOddTailFactor(int n)
 {
     int odd = n;
@@ -111,8 +121,7 @@ inline int SelectOddTailFactor(int n)
     return tail == largest && largest <= 23 ? 0 : tail;
 }
 // For each target axis N = 32 * k, store its measured C2C tail (zero selects Vec).
-// The caller validates 1 <= n <= 8192. Both directions share the target table.
-// Other supported axis lengths keep using the factor-based planner.
+// Both directions share the measured table. Other lengths use the factor-based planner.
 inline int CubeTailFactorForLength(int n)
 {
     static constexpr uint8_t targetTails[] = {
@@ -133,8 +142,11 @@ inline int CubeTailFactorForLength(int n)
         0,   113, 227, 0,  229, 0,   0,   0,  233, 0,   47,  59, 79,  0,   239, 0, // k = 225..240
         241, 121, 0,   61, 0,   123, 0,   31, 83,  0,   251, 0,  0,   127, 0,   0, // k = 241..256
     };
-    static_assert(sizeof(targetTails) / sizeof(targetTails[0]) == 256);
-    return n % 32 == 0 ? targetTails[n / 32 - 1] : SelectOddTailFactor(n);
+    constexpr int targetCount = sizeof(targetTails) / sizeof(targetTails[0]);
+    static_assert(targetCount == 256);
+    if (n < 1)
+        return 0;
+    return n % 32 == 0 && n / 32 <= targetCount ? targetTails[n / 32 - 1] : SelectOddTailFactor(n);
 }
 inline int RealCubeUbBytes(int n, int rows, int lanes, int width)
 {
@@ -241,7 +253,7 @@ inline CubeTailPlan SelectCubeTail(const FftMixedCommon& p)
 {
     if (p.pass != MixedCommonPass::Complex)
         return SelectRealCubeTail(p);
-    if (!p.cubeTailAllowed || p.pass != MixedCommonPass::Complex || p.n < 1 || p.n > 8192)
+    if (!p.cubeTailAllowed || !ComplexMixedAxisFits(p))
         return {};
     const int n = static_cast<int>(p.n);
     const int tail = CubeTailFactorForLength(n);
@@ -287,19 +299,19 @@ inline bool ValidMixedCommon(const FftMixedCommon& p)
         return (p.pass == MixedCommonPass::Real || p.pass == MixedCommonPass::Hermitian) && p.n >= 16 && p.n <= 8192 &&
                p.rows >= 1 && p.rows <= 0x7fffffff / (2 * p.n) && LargestPrimeFactor(static_cast<int>(p.n)) <= 251;
     }
-    if (p.complex2dAxis || (p.cubeTailAllowed && p.pass == MixedCommonPass::Complex)) {
+    if (p.complex2dAxis || p.pass == MixedCommonPass::Complex) {
         // Standalone C2C retains its existing power-of-two route.
         // The rectangular 2D planner separately selects RegBase for power-of-two axes.
-        if (p.pass != MixedCommonPass::Complex || p.n < 1 || p.n > 8192 || p.rows < 1 ||
-            p.rows > 0x7fffffff / (2 * p.n))
+        if (p.pass != MixedCommonPass::Complex || !ComplexMixedAxisFits(p) || p.rows < 1 ||
+            p.rows > INT32_MAX / (2 * p.n))
             return false;
-        return p.complex2dAxis ? LargestPrimeFactor(static_cast<int>(p.n)) <= 251 : (p.n & (p.n - 1)) != 0;
+        if (p.complex2dAxis)
+            return LargestPrimeFactor(static_cast<int>(p.n)) <= 251;
+        return (p.n & (p.n - 1)) != 0 && (p.cubeTailAllowed || (p.n % 32 == 0 && p.rows <= 8192));
     }
-    const bool lengthOk = p.cubeTailAllowed && p.pass != MixedCommonPass::Complex ? RealMixedLength(p.n) :
-                                                                                    MixedCommonLength(p.n);
-    return lengthOk && (p.pass == MixedCommonPass::Complex ? p.rows >= 1 && p.rows <= 8192 : RealMixedRowsFit(p)) &&
-           int(p.pass) >= 0 && int(p.pass) <= 2 && (p.pass != MixedCommonPass::Real || !p.inverse) &&
-           (p.pass != MixedCommonPass::Hermitian || p.inverse);
+    const bool lengthOk = p.cubeTailAllowed ? RealMixedLength(p.n) : MixedCommonLength(p.n);
+    return lengthOk && RealMixedRowsFit(p) &&
+           ((p.pass == MixedCommonPass::Real && !p.inverse) || (p.pass == MixedCommonPass::Hermitian && p.inverse));
 }
 // Keep every eligible mixed pass on the capacity-based scheduler, including
 // one-row tiles. Two data regions remain when three no longer fit a full row.
@@ -310,17 +322,16 @@ inline MixedCommonTilePlan SelectMixedCommonTile(const FftMixedCommon& p)
 {
     if (!ValidMixedCommon(p))
         return {-1, 0, 0, 0};
-    constexpr int arenaFloats = 212 * 1024 / sizeof(float);
     const bool real = p.pass != MixedCommonPass::Complex && p.n % 2 == 0;
-    const int stride = ((real ? p.n : 2 * p.n) + 135) / 8 * 8;
+    const int stride = static_cast<int>(MixedRowStride(real ? p.n : 2 * p.n));
     int buffers;
     if (real)
         buffers = p.n > 5312 && p.n <= 6688 ? 3 : 4;
     else if (p.n <= 2944)
         buffers = 4;
     else
-        buffers = ((arenaFloats - 2 * p.n) / 3 / 8) * 8 >= stride ? 3 : 2;
-    const int capacity = ((arenaFloats - 2 * p.n) / buffers / 8) * 8;
+        buffers = ((MIXED_ARENA_FLOATS - 2 * p.n) / 3 / 8) * 8 >= stride ? 3 : 2;
+    const int capacity = ((MIXED_ARENA_FLOATS - 2 * p.n) / buffers / 8) * 8;
     const int rows = capacity / stride;
     if (rows == 0)
         return {-1, 0, 0, 0};

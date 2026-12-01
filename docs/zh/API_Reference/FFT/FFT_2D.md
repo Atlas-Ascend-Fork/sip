@@ -253,7 +253,7 @@ AspbStatus asdFftExecR2C(
 
 asdFftMakePlan2D
 
-  - fftSizeX、fftSizeY需保证不超过$2^{27}$且分解质因数后不包含超过199的质因子。
+  - `fftSizeX`、`fftSizeY` 的范围为 $[1,2^{27}]$。Ascend 950 原生后端的 C2C、R2C、C2R 连续轴支持任意质因数，每条轴的派生行数须不超过 `INT32_MAX`。其他路径的最大质因数限制为 199。
   - batchSize在存储允许范围内应无额外约束。
   - 输入的元素个数理论支持[1,$2^{30}$]。
   - 输入的元素不支持inf、-inf和nan，如果输入中包含这些值， 那么结果为未定义。

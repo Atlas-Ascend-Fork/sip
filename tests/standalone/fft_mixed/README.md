@@ -1,15 +1,43 @@
 # Ascend950 mixed FFT validation
 
-The common core serves contiguous FP32/complex64 1D transforms and the 1D passes
-of batch-one square 2D transforms. Standalone mixed C2C supports all non-power-of-two
-lengths up to 8192. Standalone mixed forward R2C and inverse C2R support all non-power-of-two lengths
+The common core serves contiguous FP32/complex64 1D transforms and eligible 1D passes
+of multidimensional transforms. Standalone mixed C2C supports all non-power-of-two
+lengths for which the full roots and two padded rows fit in the 212 KiB UB (currently up to 9000).
+Standalone mixed forward R2C and inverse C2R support all non-power-of-two lengths
 from 96 to 8192. All three require a positive row count. C2C requires
 `2 * length * rows <= INT32_MAX`. R2C and C2R require `spectrumFloats * rows <= INT32_MAX`,
 where `spectrumFloats` per row is `length + 1` for odd lengths and `length + 2` for even lengths.
-Other platforms, strided
-passes, 3D transforms, external backends and out-of-range inputs retain their
-existing selection. Exact aliasing uses a temporary output and copy-back;
-partially overlapping buffers are rejected. The public transpose is unchanged.
+On the Ascend 950 native backend, 2D and 3D plans reuse the standalone 1D planner
+for contiguous axes that their existing paths cannot handle. Each pass uses its
+actual row count, type and direction. Run
+`python3 test_nd_axes.py <fft_bench> <device> <output>` to check axis selection and accuracy.
+Exact aliasing on the common core uses a temporary output and copy-back.
+Partially overlapping buffers are rejected.
+
+Long contiguous 1D C2C lengths rejected by the native factorization use recursive
+Cooley–Tukey decomposition or Bluestein convolution. With the CANN environment
+and the candidate SIP libraries loaded, run the public-API regression with
+`python3 test_long_c2c.py <fft_bench> <device> <output> --grid`. The grid checks
+plan creation and workspace for both directions of the former 32-multiple gaps
+between 9001 and 16384. Representative executions compare against NumPy in FP64.
+Set `ASDSIP_FFT_C2C_DECOMPOSE=1` before creating a plan to select decomposition
+for any native contiguous 1D C2C length from 9001 through 134217728 in either
+direction. This also admits lengths otherwise served by Arch35 or a power-of-two
+kernel. The host-only `test_plan --long-decomposition` checks the split or
+convolution dimensions for every length in this interval.
+
+For contiguous forward R2C and inverse C2R, the long fallback uses one complex
+FFT of length `N/2` for even N or `N` for odd N. The default takes over when the
+length has factors outside the executable real radix set, including lengths that
+previously reached a dense `kAny` fallback.
+Set `ASDSIP_FFT_REAL_DECOMPOSE=1` before creating a plan to select the candidate
+for any length from 8193 through 134217728. The same host check validates both
+real boundary stages for every long length. With the candidate libraries loaded,
+`python3 test_long_real.py <fft_bench> <device> <output>` checks public execution
+and accuracy without timing. Use `--group upper` for the upper endpoints or
+`--group convolutions` for each power-of-two convolution size. Use
+`--grid FIRST LAST` to make and execute both default plans for each length
+in an inclusive interval, reusing the ACL context and checking FP64 references.
 
 The factor plan uses a binary prefix followed by ascending odd factors, reusing
 the same stage for repeated factors. Radix 3, 5 and 7 use SIMD butterflies; larger
