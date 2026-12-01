@@ -18,7 +18,6 @@
 #include "utils/aspb_status.h"
 #include "include/blasplan/BlasGemmBatchedPlan.h"
 
-
 constexpr int ONE = 1;
 constexpr int TWO = 2;
 
@@ -51,12 +50,25 @@ AsdSip::AspbStatus BlasHCgemmBatchedPlan::CreateTensor()
     gatherOffsetsDeviceAddr = deviceAddr;
 
     // sync version
-    ret = aclrtMemcpy(deviceAddr, GATHER_OFFSETS_SIZE * sizeof(uint32_t), offsets.data(), GATHER_OFFSETS_SIZE * sizeof(uint32_t), ACL_MEMCPY_HOST_TO_DEVICE);
-    ASDSIP_ECHECK(ret == 0, "Memcpy gather-offsets to device failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    ret = aclrtMemcpy(deviceAddr, GATHER_OFFSETS_SIZE * sizeof(uint32_t), offsets.data(),
+                      GATHER_OFFSETS_SIZE * sizeof(uint32_t), ACL_MEMCPY_HOST_TO_DEVICE);
+    if (ret != 0) {
+        // 拷贝失败时回收已分配的设备内存并复位成员，避免错误路径设备内存泄漏（issue #598）
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Memcpy gather-offsets to device failed.";
+        aclrtFree(gatherOffsetsDeviceAddr);
+        gatherOffsetsDeviceAddr = nullptr;
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
 
-    gatherOffsets = aclCreateTensor(shape, ONE, aclDataType::ACL_UINT32,
-        stride, 0, aclFormat::ACL_FORMAT_ND, shape, ONE, deviceAddr);
-    ASDSIP_ECHECK(gatherOffsets != nullptr, "Create gather-offsets aclTensor failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    gatherOffsets = aclCreateTensor(shape, ONE, aclDataType::ACL_UINT32, stride, 0, aclFormat::ACL_FORMAT_ND, shape,
+                                    ONE, deviceAddr);
+    if (gatherOffsets == nullptr) {
+        // aclTensor 创建失败时同样回收已分配的设备内存（issue #598）
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Create gather-offsets aclTensor failed.";
+        aclrtFree(gatherOffsetsDeviceAddr);
+        gatherOffsetsDeviceAddr = nullptr;
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
 
     return ErrorType::ACL_SUCCESS;
 }
@@ -73,10 +85,7 @@ AsdSip::AspbStatus BlasHCgemmBatchedPlan::FreeTensor()
     return ErrorType::ACL_SUCCESS;
 }
 
-BlasHCgemmBatchedPlan::~BlasHCgemmBatchedPlan()
-{
-    BlasPlan::DestroyPlanData();
-}
+BlasHCgemmBatchedPlan::~BlasHCgemmBatchedPlan() { BlasPlan::DestroyPlanData(); }
 
 int64_t BlasHCgemmBatchedPlan::GetWorkspaceSize()
 {
@@ -92,7 +101,6 @@ int64_t BlasHCgemmBatchedPlan::GetWorkspaceSize()
     ASDSIP_LOG(DEBUG) << "BlasHCgemmBatchedPlan estimates workspace-size:" << workspaceSize << ".\n";
     return workspaceSize;
 }
-
 
 // float
 BlasCgemmBatchedPlan::BlasCgemmBatchedPlan() : BlasPlan() {};
@@ -116,14 +124,25 @@ AsdSip::AspbStatus BlasCgemmBatchedPlan::CreateTensor()
     gatherOffsetsDeviceAddr = deviceAddr;
 
     // sync version
-    ret = aclrtMemcpy(
-        deviceAddr, GATHER_OFFSETS_SIZE * sizeof(uint32_t), offsets.data(), GATHER_OFFSETS_SIZE * sizeof(uint32_t),
-        ACL_MEMCPY_HOST_TO_DEVICE);
-    ASDSIP_ECHECK(ret == 0, "Memcpy gather-offsets to device failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    ret = aclrtMemcpy(deviceAddr, GATHER_OFFSETS_SIZE * sizeof(uint32_t), offsets.data(),
+                      GATHER_OFFSETS_SIZE * sizeof(uint32_t), ACL_MEMCPY_HOST_TO_DEVICE);
+    if (ret != 0) {
+        // 拷贝失败时回收已分配的设备内存并复位成员，避免错误路径设备内存泄漏（issue #598）
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Memcpy gather-offsets to device failed.";
+        aclrtFree(gatherOffsetsDeviceAddr);
+        gatherOffsetsDeviceAddr = nullptr;
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
 
-    gatherOffsets = aclCreateTensor(shape, ONE, aclDataType::ACL_UINT32,
-        stride, 0, aclFormat::ACL_FORMAT_ND, shape, ONE, deviceAddr);
-    ASDSIP_ECHECK(gatherOffsets != nullptr, "Create gather-offsets aclTensor failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    gatherOffsets = aclCreateTensor(shape, ONE, aclDataType::ACL_UINT32, stride, 0, aclFormat::ACL_FORMAT_ND, shape,
+                                    ONE, deviceAddr);
+    if (gatherOffsets == nullptr) {
+        // aclTensor 创建失败时同样回收已分配的设备内存（issue #598）
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Create gather-offsets aclTensor failed.";
+        aclrtFree(gatherOffsetsDeviceAddr);
+        gatherOffsetsDeviceAddr = nullptr;
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
 
     return ErrorType::ACL_SUCCESS;
 }
@@ -140,10 +159,7 @@ AsdSip::AspbStatus BlasCgemmBatchedPlan::FreeTensor()
     return ErrorType::ACL_SUCCESS;
 }
 
-BlasCgemmBatchedPlan::~BlasCgemmBatchedPlan()
-{
-    BlasPlan::DestroyPlanData();
-}
+BlasCgemmBatchedPlan::~BlasCgemmBatchedPlan() { BlasPlan::DestroyPlanData(); }
 
 int64_t BlasCgemmBatchedPlan::GetWorkspaceSize()
 {
@@ -160,4 +176,4 @@ int64_t BlasCgemmBatchedPlan::GetWorkspaceSize()
     return workspaceSize;
 }
 
-}
+} // namespace AsdSip
