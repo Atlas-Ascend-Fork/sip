@@ -137,9 +137,19 @@ AspbStatus makeSgetriBatchedPlan(asdBlasHandle handle, const int64_t n, const in
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Make SgetriBatched Plan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+    // 同 cmatinv_batched（issue #597）：CreateTensor 内部大块 host 分配（n=256、batchSize=3000 时
+    // 约 1.7GB）可能抛出异常，须就地捕获并 MarkFailed，避免异常穿透 AspbStatus C 接口边界
+    // 与 handle 未定义状态；此路径复用 BlasCgetriBatchedPlan，与复数路径保持同一异常契约
+    try {
+        if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+            plan->MarkFailed();
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas SgetriBatched mask tensor.";
+            return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+        }
+    } catch (const std::exception& e) {
         plan->MarkFailed();
-        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas SgetriBatched mask tensor.";
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+            << "Fail to create blas SgetriBatched mask tensor: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     plan->MarkInitialized();
@@ -294,9 +304,18 @@ AspbStatus asdBlasMakeSmatinvBatchedPlan(asdBlasHandle handle, const int64_t n, 
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Make SmatinvBatched Plan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+    // 同 cmatinv_batched（issue #597）：CreateTensor 内部分配可能抛出异常，须就地捕获并
+    // MarkFailed，避免异常穿透 AspbStatus C 接口边界与 handle 未定义状态
+    try {
+        if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+            plan->MarkFailed();
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas SmatinvBatched identity tensor.";
+            return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+        }
+    } catch (const std::exception& e) {
         plan->MarkFailed();
-        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas SmatinvBatched identity tensor.";
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+            << "Fail to create blas SmatinvBatched identity tensor: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     plan->MarkInitialized();

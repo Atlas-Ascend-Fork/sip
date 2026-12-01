@@ -243,9 +243,19 @@ AspbStatus makeCmatinvBatchedPlan(asdBlasHandle handle, const int64_t n)
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Make CmatinvBatched Plan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+    // CreateTensor 内部含 host 侧大块内存分配，可能抛出 bad_alloc/length_error。此处 plan 已绑定
+    // handle（MakePlan 返回 true），异常须就地捕获转换为错误码并 MarkFailed，避免异常穿透
+    // AspbStatus C 接口边界导致宿主 std::terminate，以及 handle 停留在未定义状态（issue #597）
+    try {
+        if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+            plan->MarkFailed();
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas CmatinvBatched mask tensor.";
+            return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+        }
+    } catch (const std::exception& e) {
         plan->MarkFailed();
-        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas CmatinvBatched mask tensor.";
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+            << "Fail to create blas CmatinvBatched mask tensor: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     plan->MarkInitialized();
@@ -267,9 +277,19 @@ AspbStatus makeCgetriBatchedPlan(asdBlasHandle handle, const int64_t n, const in
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Make CmatinvBatched (n >= 32) Plan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+    // 同 makeCmatinvBatchedPlan：CreateTensor 内部大块 host 分配可能抛出异常，须就地捕获
+    // 并 MarkFailed，避免异常穿透 AspbStatus C 接口边界与 handle 未定义状态（issue #597）
+    try {
+        if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+            plan->MarkFailed();
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+                << "Fail to create blas CmatinvBatched (n >= 32) mask tensor.";
+            return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+        }
+    } catch (const std::exception& e) {
         plan->MarkFailed();
-        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas CmatinvBatched (n >= 32) mask tensor.";
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+            << "Fail to create blas CmatinvBatched (n >= 32) mask tensor: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     plan->MarkInitialized();
