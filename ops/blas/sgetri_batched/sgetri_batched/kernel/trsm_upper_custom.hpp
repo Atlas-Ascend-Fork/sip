@@ -75,8 +75,8 @@ public:
     }
     __aicore__ inline void Process(int offset_m, int mask)
     {
-        uint64_t matABlockOffset = offset_m * N;
-        uint64_t matLBlockOffset = offset_m * M + offset_m;
+        uint64_t matABlockOffset = static_cast<uint64_t>(offset_m) * N;
+        uint64_t matLBlockOffset = static_cast<uint64_t>(offset_m) * M + offset_m;
         // CopyIn
         LocalTensor<T> triangularLocalReal = triangularQueueReal.AllocTensor<T>();
         LocalTensor<T> triangularLocalImag = triangularQueueImag.AllocTensor<T>();
