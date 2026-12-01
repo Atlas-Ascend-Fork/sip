@@ -102,7 +102,13 @@ static int CreateAclTensor(const std::vector<T>& hostData, const std::vector<int
     CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMalloc failed. ERROR: %d\n", ret); return ret);
     // 调用aclrtMemcpy将host侧数据复制到device侧内存上
     ret = aclrtMemcpy(*deviceAddr, size, hostData.data(), size, ACL_MEMCPY_HOST_TO_DEVICE);
-    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); return ret);
+    // memcpy 失败时释放已分配设备内存并置空，避免调用方拿到内容未初始化的设备指针（issue #599）
+    if (ret != ::ACL_SUCCESS) {
+        LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret);
+        aclrtFree(*deviceAddr);
+        *deviceAddr = nullptr;
+        return ret;
+    }
 
     // 计算连续tensor的strides
     std::vector<int64_t> strides(shape.size(), 1);
@@ -113,6 +119,13 @@ static int CreateAclTensor(const std::vector<T>& hostData, const std::vector<int
     // 调用aclCreateTensor接口创建aclTensor
     *tensor = aclCreateTensor(shape.data(), shape.size(), dataType, strides.data(), 0, aclFormat::ACL_FORMAT_ND,
                               shape.data(), shape.size(), *deviceAddr);
+    // aclTensor 创建失败时释放设备内存并返回错误码，避免空指针以成功码向外传播（issue #599）
+    if (*tensor == nullptr) {
+        LOG_PRINT("aclCreateTensor failed.\n");
+        aclrtFree(*deviceAddr);
+        *deviceAddr = nullptr;
+        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     return 0;
 }
 
