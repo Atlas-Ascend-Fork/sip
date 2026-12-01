@@ -12,13 +12,15 @@
 
 template <typename DTYPE = float, typename MM_OUT_DTYPE = float>
 __aicore__ __attribute__((always_inline)) inline void load_matrix_zZ_dev(AscendC::LocalTensor<DTYPE> dst,
-    AscendC::GlobalTensor<DTYPE> src, int32_t R, int32_t C, int32_t valid_row, int32_t valid_col, int32_t stride)
+                                                                         AscendC::GlobalTensor<DTYPE> src, int32_t R,
+                                                                         int32_t C, int32_t valid_row,
+                                                                         int32_t valid_col, int32_t stride)
 {
     constexpr int32_t R0 = 16;
     constexpr int32_t C0 = 32 / sizeof(DTYPE);
     constexpr int STRIDE_LIMIT = 65536;
 
-    int64_t srcNdStride = R0 * stride;
+    int64_t srcNdStride = static_cast<int64_t>(R0) * stride;
     int64_t srcNStride = stride;
 
     if (srcNdStride < STRIDE_LIMIT) {
@@ -26,58 +28,54 @@ __aicore__ __attribute__((always_inline)) inline void load_matrix_zZ_dev(AscendC
         int32_t remains = valid_row % R0;
 
         if (ndNum > 0) {
-            AscendC::DataCopy(dst,
-                src,
-                AscendC::Nd2NzParams(ndNum,  // ndNum
-                    R0,                      // nValue
-                    valid_col,               // dValue
-                    R0 * stride,             // srcNdMatrixStride
-                    srcNStride,              // srcDValue
-                    R0,                      // dstNzC0Stride
-                    1,                       // dstNzNStride
-                    R0 * C)                  // dstNzMatrixStride
+            AscendC::DataCopy(dst, src,
+                              AscendC::Nd2NzParams(ndNum,       // ndNum
+                                                   R0,          // nValue
+                                                   valid_col,   // dValue
+                                                   R0 * stride, // srcNdMatrixStride
+                                                   srcNStride,  // srcDValue
+                                                   R0,          // dstNzC0Stride
+                                                   1,           // dstNzNStride
+                                                   R0 * C)      // dstNzMatrixStride
             );
         }
         if (remains > 0) {
-            AscendC::DataCopy(dst[ndNum * R0 * C],
-                src[ndNum * R0 * stride],
-                AscendC::Nd2NzParams(1,  // ndNum
-                    remains,             // nValue
-                    valid_col,           // dValue
-                    0,                   // srcNdMatrixStride
-                    srcNStride,          // srcDValue
-                    R0,                  // dstNzC0Stride
-                    1,                   // dstNzNStride
-                    0)                   // dstNzMatrixStride
+            AscendC::DataCopy(dst[ndNum * R0 * C], src[ndNum * R0 * stride],
+                              AscendC::Nd2NzParams(1,          // ndNum
+                                                   remains,    // nValue
+                                                   valid_col,  // dValue
+                                                   0,          // srcNdMatrixStride
+                                                   srcNStride, // srcDValue
+                                                   R0,         // dstNzC0Stride
+                                                   1,          // dstNzNStride
+                                                   0)          // dstNzMatrixStride
             );
         }
     } else if (srcNStride < STRIDE_LIMIT) {
         int32_t ndNum = valid_row / R0;
         int32_t remains = valid_row % R0;
         for (int32_t i = 0; i < ndNum; i++) {
-            AscendC::DataCopy(dst[i * R0 * C],
-                src[i * R0 * stride],
-                AscendC::Nd2NzParams(1,  // ndNum
-                    R0,                  // nValue
-                    valid_col,           // dValue
-                    0,                   // srcNdMatrixStride
-                    srcNStride,          // srcDValue
-                    R0,                  // dstNzC0Stride
-                    1,                   // dstNzNStride
-                    0)                   // dstNzMatrixStride
+            AscendC::DataCopy(dst[i * R0 * C], src[i * R0 * stride],
+                              AscendC::Nd2NzParams(1,          // ndNum
+                                                   R0,         // nValue
+                                                   valid_col,  // dValue
+                                                   0,          // srcNdMatrixStride
+                                                   srcNStride, // srcDValue
+                                                   R0,         // dstNzC0Stride
+                                                   1,          // dstNzNStride
+                                                   0)          // dstNzMatrixStride
             );
         }
         if (remains > 0) {
-            AscendC::DataCopy(dst[ndNum * R0 * C],
-                src[ndNum * R0 * stride],
-                AscendC::Nd2NzParams(1,  // ndNum
-                    remains,             // nValue
-                    valid_col,           // dValue
-                    0,                   // srcNdMatrixStride
-                    srcNStride,          // srcDValue
-                    R0,                  // dstNzC0Stride
-                    1,                   // dstNzNStride
-                    0)                   // dstNzMatrixStride
+            AscendC::DataCopy(dst[ndNum * R0 * C], src[ndNum * R0 * stride],
+                              AscendC::Nd2NzParams(1,          // ndNum
+                                                   remains,    // nValue
+                                                   valid_col,  // dValue
+                                                   0,          // srcNdMatrixStride
+                                                   srcNStride, // srcDValue
+                                                   R0,         // dstNzC0Stride
+                                                   1,          // dstNzNStride
+                                                   0)          // dstNzMatrixStride
             );
         }
     } else {
@@ -85,16 +83,15 @@ __aicore__ __attribute__((always_inline)) inline void load_matrix_zZ_dev(AscendC
             int32_t idxR0 = i / R0;
             int32_t idxInR0 = i % R0;
 
-            AscendC::DataCopy(dst[idxR0 * R0 * C + idxInR0 * C0],
-                src[i * stride],
-                AscendC::Nd2NzParams(1,  // ndNum
-                    1,                   // nValue
-                    valid_col,           // dValue
-                    0,                   // srcNdMatrixStride
-                    0,                   // srcDValue
-                    R0,                  // dstNzC0Stride
-                    0,                   // dstNzNStride
-                    0)                   // dstNzMatrixStride
+            AscendC::DataCopy(dst[idxR0 * R0 * C + idxInR0 * C0], src[i * stride],
+                              AscendC::Nd2NzParams(1,         // ndNum
+                                                   1,         // nValue
+                                                   valid_col, // dValue
+                                                   0,         // srcNdMatrixStride
+                                                   0,         // srcDValue
+                                                   R0,        // dstNzC0Stride
+                                                   0,         // dstNzNStride
+                                                   0)         // dstNzMatrixStride
             );
         }
     }
@@ -112,15 +109,15 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
     SetPadding(0);
     SetAtomicnone();
 
-    int64_t L0AB_PINGPONG_BUFFER_LEN = 32 * 1024 / sizeof(DTYPE);  // 32KB
-    int64_t L0C_PINGPONG_BUFFER_LEN = 64 * 1024 / sizeof(DTYPE);   // 64KB
-    int64_t NUM_ELE_PERBLOCK = 32 / sizeof(DTYPE);                 // 每个block能放多少个float
+    int64_t L0AB_PINGPONG_BUFFER_LEN = 32 * 1024 / sizeof(DTYPE); // 32KB
+    int64_t L0C_PINGPONG_BUFFER_LEN = 64 * 1024 / sizeof(DTYPE);  // 64KB
+    int64_t NUM_ELE_PERBLOCK = 32 / sizeof(DTYPE);                // 每个block能放多少个float
     // CUBE的最小基块 （M，N，K）= 16 * 16 * 8
     int64_t CUBE_M0 = 16;
     int64_t CUBE_N0 = 16;
     int64_t CUBE_K0 = 32 / sizeof(DTYPE);
-    int64_t CUBE_MATRIX_SIZE = CUBE_K0 * CUBE_N0;                 // 16 * 8
-    int64_t L1_PINGPONG_BUFFER_LEN = 256 * 1024 / sizeof(DTYPE);  // 256KB
+    int64_t CUBE_MATRIX_SIZE = CUBE_K0 * CUBE_N0;                // 16 * 8
+    int64_t L1_PINGPONG_BUFFER_LEN = 256 * 1024 / sizeof(DTYPE); // 256KB
     int64_t UINT16_STRIDE_LIMIT = 65536;
     int32_t BLOCK_SIZE = 16;
     int32_t C0_SIZE = 32 / sizeof(DTYPE);
@@ -148,9 +145,8 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
     SET_FLAG(FIX, M, EVENT_ID0);
 
     for (int32_t loop_idx = 0; loop_idx < loop; loop_idx++) {
-
         int64_t batch_idx = loop_idx / (m_loop * n_loop);
-        int64_t in_batch_idx = loop_idx % (m_loop * n_loop);  // 分块的id
+        int64_t in_batch_idx = loop_idx % (m_loop * n_loop); // 分块的id
         int64_t m_idx;
         int64_t n_idx;
 
@@ -165,7 +161,7 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
         int32_t n_round = (n_actual + 15) / 16 * 16;
 
         int32_t mn_max = m_round > n_round ? m_round : n_round;
-        int32_t k_part_len = L0AB_PINGPONG_BUFFER_LEN / mn_max / 16 * 16;  // 128
+        int32_t k_part_len = L0AB_PINGPONG_BUFFER_LEN / mn_max / 16 * 16; // 128
 
         for (int32_t k_idx = 0; k_idx < k_loop; k_idx++) {
             if (trans_a) {
@@ -191,16 +187,15 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
             WAIT_FLAG(MTE1, MTE2, event_id);
 
             if (m_actual == 1) {
-                AscendC::DataCopy(l1_buf_a,
-                    matATensor[offset_a],
-                    AscendC::DataCopyParams(1,               // nBurst
-                        (k_actual + C0_SIZE - 1) / C0_SIZE,  // lenBurst
-                        0,                                   // srcGap
-                        0                                    // dstGap
-                        ));
+                AscendC::DataCopy(l1_buf_a, matATensor[offset_a],
+                                  AscendC::DataCopyParams(1,                                  // nBurst
+                                                          (k_actual + C0_SIZE - 1) / C0_SIZE, // lenBurst
+                                                          0,                                  // srcGap
+                                                          0                                   // dstGap
+                                                          ));
             } else {
-                load_matrix_zZ_dev<DTYPE, MM_OUT_DTYPE>(
-                    l1_buf_a, matATensor[offset_a], M0, K0, m_actual, k_actual, leftCol);
+                load_matrix_zZ_dev<DTYPE, MM_OUT_DTYPE>(l1_buf_a, matATensor[offset_a], M0, K0, m_actual, k_actual,
+                                                        leftCol);
             }
 
             SET_FLAG(MTE2, MTE1, event_id);
@@ -208,8 +203,8 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
             // *** load matrix B to L1
             WAIT_FLAG(MTE1, MTE2, event_id + 2);
 
-            load_matrix_zZ_dev<DTYPE, MM_OUT_DTYPE>(
-                l1_buf_b, matBTensor[offset_b], K0, N0, k_actual, n_actual, rightCol);
+            load_matrix_zZ_dev<DTYPE, MM_OUT_DTYPE>(l1_buf_b, matBTensor[offset_b], K0, N0, k_actual, n_actual,
+                                                    rightCol);
 
             SET_FLAG(MTE2, MTE1, event_id + 2);
 
@@ -231,33 +226,31 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
                 }
                 WAIT_FLAG(M, MTE1, mte1_mad_event_id);
                 if (M == 1 || m_actual == 1 && !trans_a) {
-                    AscendC::LoadData(l0a_buf,
-                        l1_buf_a[k_part_idx * k_part_len],
-                        AscendC::LoadData2dParams(0,                               // baseIdx
-                            (k0_round + CUBE_MATRIX_SIZE - 1) / CUBE_MATRIX_SIZE,  // repeat
-                            1,                                                     // srcStride
-                            0,                                                     // sid
-                            0,                                                     // dstStride
-                            false,                                                 // transpose
-                            0                                                      // addr_cal_mode_t
-                            ));
+                    AscendC::LoadData(
+                        l0a_buf, l1_buf_a[k_part_idx * k_part_len],
+                        AscendC::LoadData2dParams(0,                                                    // baseIdx
+                                                  (k0_round + CUBE_MATRIX_SIZE - 1) / CUBE_MATRIX_SIZE, // repeat
+                                                  1,                                                    // srcStride
+                                                  0,                                                    // sid
+                                                  0,                                                    // dstStride
+                                                  false,                                                // transpose
+                                                  0 // addr_cal_mode_t
+                                                  ));
 
                 } else {
                     if (trans_a) {
-
                     } else {
                         auto l1_src_a = l1_buf_a[k_part_idx * k_part_len * BLOCK_SIZE];
                         for (int i = 0; i < m_round / BLOCK_SIZE; i++) {
-                            AscendC::LoadData(l0a_buf[i * k0_round * BLOCK_SIZE],
-                                l1_src_a[i * BLOCK_SIZE * K0],
-                                AscendC::LoadData2dParams(0,  // baseIdx
-                                    k0_round / C0_SIZE,       // repeat
-                                    1,                        // srcStride
-                                    0,                        // sid
-                                    0,                        // dstGap
-                                    false,                    // transpose
-                                    inc                       // addr_cal_mode_t
-                                    ));
+                            AscendC::LoadData(l0a_buf[i * k0_round * BLOCK_SIZE], l1_src_a[i * BLOCK_SIZE * K0],
+                                              AscendC::LoadData2dParams(0,                  // baseIdx
+                                                                        k0_round / C0_SIZE, // repeat
+                                                                        1,                  // srcStride
+                                                                        0,                  // sid
+                                                                        0,                  // dstGap
+                                                                        false,              // transpose
+                                                                        inc                 // addr_cal_mode_t
+                                                                        ));
                         }
                     }
                 }
@@ -271,22 +264,21 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
                 }
 
                 if (trans_b) {
-
                 } else {
                     auto l1_src_b = l1_buf_b[k_part_idx * k_part_len * N0];
                     int32_t dstGap = sizeof(DTYPE) == 2 ? n_round / BLOCK_SIZE - 1 : 2 * n_round / BLOCK_SIZE - 1;
                     int32_t l1Offset = sizeof(DTYPE) == 2 ? 1 : 2;
                     for (int i = 0; i < n_round / BLOCK_SIZE; i++) {
-                        AscendC::LoadDataWithTranspose(l0b_buf[i * CUBE_MATRIX_SIZE],
-                            l1_src_b[i * l1Offset * CUBE_MATRIX_SIZE],
-                            AscendC::LoadData2dTransposeParams(0,  // indexID
-                                k0_round / BLOCK_SIZE,             // repeat
-                                N0 / BLOCK_SIZE,                   // srcStride
-                                // 2 * n_round / BLOCK_SIZE - 1,  // dstGap
-                                dstGap,                    // dstGap
-                                n_round / BLOCK_SIZE - 1,  // dstFracStride
-                                inc                        // addrmode
-                                ));
+                        AscendC::LoadDataWithTranspose(
+                            l0b_buf[i * CUBE_MATRIX_SIZE], l1_src_b[i * l1Offset * CUBE_MATRIX_SIZE],
+                            AscendC::LoadData2dTransposeParams(0,                     // indexID
+                                                               k0_round / BLOCK_SIZE, // repeat
+                                                               N0 / BLOCK_SIZE,       // srcStride
+                                                               // 2 * n_round / BLOCK_SIZE - 1,  // dstGap
+                                                               dstGap,                   // dstGap
+                                                               n_round / BLOCK_SIZE - 1, // dstFracStride
+                                                               inc                       // addrmode
+                                                               ));
                     }
                 }
 
@@ -303,7 +295,6 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
                 }
 
                 if (M != 1 && m_actual == 1 && trans_a) {
-
                 } else {
                     AscendC::MmadParams mmParam = AscendC::MmadParams(m_actual, n_actual, k0_actual, 0, false, init_c);
                     mmParam.kDirectionAlign = true;
@@ -323,12 +314,11 @@ __aicore__ __attribute__((always_inline)) inline void base_matmul_single_core_de
         SET_FLAG(M, FIX, EVENT_ID0);
         WAIT_FLAG(M, FIX, EVENT_ID0);
 
-        l0c_to_gm<ArchType::ASCEND_V220, DataFormat::ND, DTYPE, float>(gm_c[offset_c],
-            l0c_buf,
-            m_actual,  // MSize
-            n_actual,  // NSize
-            m_round,   // srcStride
-            outCol     // dstStride_dst_D
+        l0c_to_gm<ArchType::ASCEND_V220, DataFormat::ND, DTYPE, float>(gm_c[offset_c], l0c_buf,
+                                                                       m_actual, // MSize
+                                                                       n_actual, // NSize
+                                                                       m_round,  // srcStride
+                                                                       outCol    // dstStride_dst_D
         );
 
         loop_ping_flag = 1 - loop_ping_flag;
