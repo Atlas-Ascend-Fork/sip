@@ -763,7 +763,7 @@ int main()
     for (int i = 0; i < tensorInSize; i++) {
         inputHostData[i] = i;
     }
-    std::vector<std::complex<float>> outHostData(tensorInSize, std::complex<float>(0, 0));
+    std::vector<std::complex<float>> outHostData(tensorOutSize, std::complex<float>(0, 0));
 
     void *inputDeviceAddr = nullptr;
     void *outDeviceAddr = nullptr;
