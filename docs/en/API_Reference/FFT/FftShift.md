@@ -128,6 +128,7 @@ AspbStatus asdFftShift(
 - Only <code>complex64</code> is supported for the input and output tensors.
 - <code>row</code>, <code>col</code> and <code>batch</code> must be positive; when <code>dist &gt; 0</code>, it must satisfy <code>dist &ge; row * col</code>.
 - The input tensor and output tensor must not be the same tensor.
+- The input and output tensors must be backed by linear storage; arbitrary `aclTensor` view strides are not interpreted. For padded input slices, allocate one linear buffer and use `dist` for the element offset between slices.
 - Measured on the typical MRI shape (<code>batch=12000, row=500, col=50</code>, 4.8 GB moved per call), the operator takes about 3.33 ms on Ascend 950PR (effective bandwidth about 1441 GB/s).
 
 ## Calling Example

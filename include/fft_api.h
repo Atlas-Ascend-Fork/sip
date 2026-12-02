@@ -62,6 +62,8 @@ AspbStatus asdFftIstftMakePlan(asdFftHandle handle, const aclTensor* input, cons
                                const bool returnComplex = true);
 
 // Executes a c2c fft transform.
+// FFT execution consumes tensor base storage addresses and does not interpret arbitrary view strides;
+// input/output tensors must use the contiguous row-major ND layout described by the plan.
 AsdSip::AspbStatus asdFftExecC2C(asdFftHandle handle, const aclTensor* input, const aclTensor* output);
 
 // Executes a c2c fft transform with real part and imag part separated.
@@ -95,6 +97,7 @@ AsdSip::AspbStatus asdFftSynchronize(asdFftHandle handle);
 AsdSip::AspbStatus asdFftGetType(asdFftHandle handle, asdFftType& fftType);
 
 // Shifts the zero-frequency component of batched complex slices to the center of each slice
+// Input/output tensors are consumed as linear storage; arbitrary aclTensor view strides are not interpreted.
 // (aligned with the reference CUDA fftShiftBatch2DKernel):
 //   output[s][(r + (row + 1) / 2) % row][(c + (col + 1) / 2) % col] = input[s][r][c]
 // input holds `batch` slices of `row` x `col` complex64 elements, slice s starting at element
@@ -106,6 +109,7 @@ AsdSip::AspbStatus asdFftShift(int64_t row, int64_t col, int64_t batch, int64_t 
                                aclTensor* output, void* stream, void* workspace = nullptr);
 
 // Inverse of asdFftShift, shifts the zero-frequency component back to the corner of
+// Input/output tensors are consumed as linear storage; arbitrary aclTensor view strides are not interpreted.
 // each batched complex slice (aligned with the reference CUDA ifftShiftScaleBatch2DKernel):
 //   output[s][(r + row / 2) % row][(c + col / 2) % col] = scale * input[s][r][c]
 // For even dimensions the permutations of asdFftShift / asdIfftShift coincide; for odd

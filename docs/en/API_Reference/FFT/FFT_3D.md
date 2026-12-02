@@ -314,6 +314,7 @@ AspbStatus asdFftExecC2CSeparated(
     - `batchSize` has no additional constraints within the allowed storage range.
     - The number of input elements is theoretically supported in the range from 1 to $2^{30}$.
     - The input elements do not support `inf`, `-inf`, or `NaN`. If the input contains such values, the result is undefined.
+  - All FFT input and output tensors must use contiguous row-major `ND` storage. The implementation consumes each tensor base storage address and does not interpret arbitrary view strides; non-contiguous tensor views are unsupported.
 - asdFftExecC2CSeparated
   The signal length ranges from 2 to 256.
 

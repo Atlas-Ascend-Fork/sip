@@ -144,6 +144,7 @@ AspbStatus asdFftShift(
 - 输入、输出 tensor 数据类型仅支持 complex64。
 - row、col、batch 需为正数；dist &gt; 0 时需满足 dist &ge; row * col。
 - 不支持输入 tensor 与输出 tensor 为同一个 tensor。
+- 输入和输出 tensor 必须由线性存储支撑；实现不解析任意 `aclTensor` 视图 stride。对于带 padding 的输入切片，应分配一个线性 buffer，并使用 `dist` 表示切片之间的元素偏移。
 - 典型 MRI shape（batch=12000, row=500, col=50，单次搬运 4.8GB）在 Ascend 950PR 上实测约 3.33 ms（有效带宽约 1441 GB/s）。
 
 ## 调用示例

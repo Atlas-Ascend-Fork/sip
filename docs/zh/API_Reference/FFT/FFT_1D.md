@@ -328,6 +328,7 @@ AspbStatus asdFftExecC2CSeparated(
     - 输入的元素不支持inf、-inf和nan，如果输入中包含这些值, 那么结果为未定义。
 - asdFftExecC2CSeparated\
   信号长度范围[2, 256]。
+- 所有 FFT 输入和输出 tensor 必须使用连续的行主序 `ND` 存储。实现直接使用 tensor 的底层存储地址，不解析任意视图 stride，因此不支持非连续 tensor 视图。对于纵向 1D 计划，文档中的 `(fftSize, batchSize)` 布局提供所需的轴 stride。
 
 ## 调用示例
 
