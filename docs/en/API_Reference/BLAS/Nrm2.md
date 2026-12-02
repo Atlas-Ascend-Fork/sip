@@ -151,7 +151,8 @@ AspbStatus asdBlasScnrm2(
 
 ## Constraints
 
-  - The number of input elements `n` is currently supported in the range [1, 6.71e+06].
+  - `asdBlasSnrm2` supports `n` in the range [1, 4,294,967,295] (`UINT32_MAX`) FP32 elements.
+  - `asdBlasScnrm2` supports `n` in the range [1, 2,147,483,647] complex elements; the kernel processes two FP32 values per complex element.
   - The operator's input shape is [n], and the output shape is [1].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
