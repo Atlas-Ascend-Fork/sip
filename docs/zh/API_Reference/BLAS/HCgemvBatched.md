@@ -195,7 +195,7 @@ AspbStatus asdBlasHCgemvBatched(
     <tr>
       <td>batchCount（int64_t）</td>
       <td>输入</td>
-      <td>批次数量。取值范围为[1 , 314496]。</td>
+      <td>批次数量。取值必须大于0。</td>
     </tr>
     </tbody>
     </table>
@@ -206,7 +206,10 @@ AspbStatus asdBlasHCgemvBatched(
 
 ## 约束说明
 
-无
+- `m`和`n`的取值范围为[1, 32]。
+- `batchCount`必须大于0，支持单批次（`batchCount = 1`）；实现没有固定的314496上界。
+- `asdBlasHCgemvBatched`执行时的`m`和`trans`必须与创建plan时的参数一致。plan的数据类型由创建接口固定，必须与执行接口匹配（COMPLEX32使用`asdBlasMakeHCgemvBatchedPlan`创建）。
+- 仅支持连续的矩阵和向量访问：`lda = m`、`incx = 1`、`incy = 1`。
 
 ## 调用示例
 

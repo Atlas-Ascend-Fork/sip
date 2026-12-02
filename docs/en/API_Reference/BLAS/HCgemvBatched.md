@@ -182,7 +182,7 @@ AspbStatus asdBlasHCgemvBatched(
     <tr>
       <td>batchCount (int64_t)</td>
       <td>Input</td>
-      <td>Number of batches. Value range: [1, 314496].</td>
+      <td>Number of batches. The value must be greater than 0.</td>
     </tr>
     </tbody>
     </table>
@@ -193,7 +193,10 @@ AspbStatus asdBlasHCgemvBatched(
 
 ## Constraints
 
-None
+- `m` and `n` must be in the range [1, 32].
+- `batchCount` must be greater than 0. A single batch (`batchCount = 1`) is supported; the implementation does not impose a fixed upper bound of 314496.
+- The `m` and `trans` values used by `asdBlasHCgemvBatched` must match the values used to create the plan. The plan's data type is fixed by the plan creation API and must match the execution API (`asdBlasMakeHCgemvBatchedPlan` for COMPLEX32).
+- The implementation supports only contiguous matrix and vector access: `lda = m`, `incx = 1`, and `incy = 1`.
 
 ## Calling Example
 
