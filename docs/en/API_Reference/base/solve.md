@@ -49,7 +49,7 @@ After the `solve` operator is called, the output `X` is:\
 
 ## Function Prototype
 
-To use the `solve` operator, the `solveGetWorkspaceSize` API must be called first to obtain the required workspace size, and then the `solve` API is called to perform the computation.
+`solveGetWorkspaceSize` returns the required workspace size. The current implementation returns `0`, so this query is optional and `solve` may be called directly with `workspace = nullptr`.
 
 ```Cpp
 AsdSip::AspbStatus solveGetWorkspaceSize(

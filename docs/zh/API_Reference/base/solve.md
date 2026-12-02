@@ -64,7 +64,7 @@ solve：对批量单精度实数方阵求解线性方程组 A·X = B。
 
 ## 函数原型
 
-若需使用“solve”算子，必须先调用“solveGetWorkspaceSize”接口获取所需workspace大小，再调用“solve”接口执行计算。
+`solveGetWorkspaceSize` 接口用于查询所需 workspace 大小。当前实现返回 `0`，因此该查询为可选；可以直接调用 `solve` 并将 `workspace` 设为 `nullptr`。
 
 ```Cpp
 AsdSip::AspbStatus solveGetWorkspaceSize(
