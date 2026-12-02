@@ -40,7 +40,7 @@ AspbStatus asdFftMakePlan1D(
   asdFftType            fftType,
   asdFftDirection       direction,
   int64_t               batchSize,
-  asdFft1dDimType       dimType)
+  asdFft1dDimType       dimType = asdFft1dDimType::ASCEND_FFT_HORIZONTAL)
 ```
 
 ```Cpp
@@ -117,7 +117,7 @@ AspbStatus asdFftExecC2CSeparated(
     <tr>
       <td>dimType (asdFft1dDimType)</td>
       <td>Input</td>
-      <td>Dimension "direction" of the <code>FFT_1D</code> transform (whether to perform FFT row-wise or column-wise).<ul><li><code>ASCEND_FFT_HORIZONTAL</code>: horizontal FFT.</li><li><code>ASCEND_FFT_VERTICAL</code>: vertical FFT.</li></ul></td>
+      <td>Dimension "direction" of the <code>FFT_1D</code> transform (whether to perform FFT row-wise or column-wise). If omitted, it defaults to <code>ASCEND_FFT_HORIZONTAL</code>.<ul><li><code>ASCEND_FFT_HORIZONTAL</code>: horizontal FFT.</li><li><code>ASCEND_FFT_VERTICAL</code>: vertical FFT.</li></ul></td>
     </tr>
     </tbody>
     </table>
