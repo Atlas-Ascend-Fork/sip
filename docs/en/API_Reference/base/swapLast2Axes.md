@@ -113,13 +113,13 @@ AsdSip::AspbStatus swapLast2Axes(
       <td>inTensor (aclTensor *)</td>
       <td>Input</td>
       <td><ul><li>Input tensor data, corresponding to "inTensor" in the formula.</li><li>The maximum number of input elements is 3600000000 (within [60000, 60000]).</li><li>Only <code>COMPLEX64</code> is supported. Data format: <code>ND</code>.</li>
-      <li>The input <code>dim</code> is limited to 2 or 3.</li></ul>
+      <li>The input rank is limited to 2 or 3. Its storage shape must match its logical shape, and its strides must be contiguous row-major.</li></ul>
       </td>
     </tr>
     <tr>
       <td>outTensor (aclTensor *)</td>
       <td>Output</td>
-      <td><ul><li>Output tensor data, corresponding to "outTensor" in the formula.</li><li>Only <code>COMPLEX64</code> is supported. The data type must be consistent with that of <code>inTensor</code>.</li><li>If the shape of <code>inTensor</code> is [k,x,y], the shape of <code>outTensor</code> is [k,y,x].</li><li>Data format: <code>ND</code>.</li></ul></td>
+      <td><ul><li>Output tensor data, corresponding to "outTensor" in the formula.</li><li>Only <code>COMPLEX64</code> is supported. The data type must be consistent with that of <code>inTensor</code>.</li><li>If the shape of <code>inTensor</code> is [k,x,y], the shape of <code>outTensor</code> is [k,y,x].</li><li>Data format: <code>ND</code>. Its storage shape must match its logical shape, and its strides must be contiguous row-major.</li></ul></td>
     </tr>
     <tr>
       <td>workspace (void *)</td>
@@ -140,7 +140,8 @@ AsdSip::AspbStatus swapLast2Axes(
 
 ## Constraints
 
-  During actual computation, the operator does not support high-dimensional ND operations (dimensions > 3).
+  - The input and output must be contiguous row-major ND tensors whose storage shapes match their logical shapes. Non-contiguous strides are not supported.
+  - The input rank must be 2 or 3; ND operations with rank greater than 3 are not supported.
 
 ## Calling Example
 

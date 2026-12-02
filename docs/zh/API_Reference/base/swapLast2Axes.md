@@ -127,13 +127,13 @@ AsdSip::AspbStatus swapLast2Axes(
       <td>inTensor（aclTensor *）</td>
       <td>输入</td>
       <td><ul><li>表示输入的张量数据，对应公式中的'inTensor'。</li><li>输入的最大元素数为3600000000 ([60000, 60000]以内)。</li><li>数据类型仅支持COMPLEX64，数据格式支持ND。</li>
-      <li>输入dim限制为2或3。</li></ul>
+      <li>输入dim限制为2或3，storage shape需与逻辑shape一致，stride需为连续行主序。</li></ul>
       </td>
     </tr>
     <tr>
       <td>outTensor（aclTensor *）</td>
       <td>输出</td>
-      <td><ul><li>表示输出的张量数据，对应公式中的'outTensor'。</li><li>数据类型仅支持COMPLEX64，数据类型需要与inTensor的数据类型一致。</li><li>如果inTensor的shape为[k,x,y]，outTensor的shape为[k,y,x]。</li><li>数据格式支持ND。</li></ul></td>
+      <td><ul><li>表示输出的张量数据，对应公式中的'outTensor'。</li><li>数据类型仅支持COMPLEX64，数据类型需要与inTensor的数据类型一致。</li><li>如果inTensor的shape为[k,x,y]，outTensor的shape为[k,y,x]。</li><li>数据格式支持ND，storage shape需与逻辑shape一致，stride需为连续行主序。</li></ul></td>
     </tr>
     <tr>
       <td>workspace（void *）</td>
@@ -154,7 +154,8 @@ AsdSip::AspbStatus swapLast2Axes(
 
 ## 约束说明
 
-  算子实际计算时，不支持ND高维度运算（不支持维度>3的运算）。
+  - 输入和输出必须为连续行主序ND张量，storage shape需与逻辑shape一致；不支持非连续stride张量。
+  - 输入维度限制为2或3；维度大于3的ND运算不支持。
 
 ## 调用示例
 
