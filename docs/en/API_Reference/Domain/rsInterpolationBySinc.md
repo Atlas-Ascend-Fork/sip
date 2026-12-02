@@ -22,7 +22,7 @@
   $$
   x(d)=\sum _{n=0}^{N-1}x[n]sinc(d-n)
   $$
-  where `n` is the real signal index, `x[n]` is the original real signal sequence, and `sinc(d-n)` is the interpolation coefficient, which must be passed as a parameter to this operator.\
+  where `n` is the input signal index, `x[n]` is the original complex signal sequence, and `sinc(d-n)` is the interpolation coefficient, which must be passed as a parameter to this operator.\
   Example:\
 The input `inputTensor` is:\
  [ 1 + i , 2 + i ]\

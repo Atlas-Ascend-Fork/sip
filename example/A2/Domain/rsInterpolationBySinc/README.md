@@ -9,10 +9,10 @@
 - 算子功能：实现批量一维复数向量插值计算，返回结果和插值坐标同样形状大小。
 - 计算公式：
     $$
-    x_{\text{interp}}(t) = \sum_{n=0}^{\N_1} x[n] \cdot \text{sinc}\left(d - n\right)
+    x_{\text{interp}}(t) = \sum_{n=0}^{N-1} x[n] \cdot \text{sinc}\left(d - n\right)
     $$
 
-    其中，n为实信号索引，x[n]为原实信号序列，sinc(d-n)是插值系数，在本算子中需要作为参数传入。
+    其中，n为输入信号索引，x[n]为原始复数信号序列，sinc(d-n)是插值系数，在本算子中需要作为参数传入。
 
 ## 使用说明
 
