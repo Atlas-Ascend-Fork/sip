@@ -92,6 +92,23 @@ result = torch_sip.asd_mul(x, y)
 print(result)  # 复数逐元素乘法结果
 ```
 
+### 一维 Kaiser 窗
+
+`torch_sip.asd_kaiser_window` 在 NPU 上创建形状为 `[window_length]` 的连续一维张量。`window_length` 范围为 `[0, INT32_MAX]`；输出 dtype 默认为 `torch.float32`，也支持 `torch.float16` 和 `torch.bfloat16`。接口仅支持 strided layout 和 NPU 设备。
+
+```python
+import torch
+import torch_npu
+import torch_sip
+
+window = torch_sip.asd_kaiser_window(
+    4096, periodic=True, beta=12.0, dtype=torch.float16, device="npu"
+)
+print(window.shape, window.dtype, window.device)
+```
+
+周期/对称窗、`requires_grad` 和其他参数约束见[torch_sip.asd_kaiser_window 接入指导](../docs/zh/context/asd_kaiser_window_torch_sip.md)。
+
 ### 脚本运行方法（最小环境组合，实测验证）
 
 **前置条件**：本节脚本依赖 asdsip 动态库与 MKI 头文件目录，请先确认已完成以下两步，否则运行会报找不到库/头文件的错误（issue #201）：
