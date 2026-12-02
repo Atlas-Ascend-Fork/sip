@@ -170,7 +170,7 @@ AspbStatus asdBlasHCmatinvBatched(
 
 ## Constraints
 
-- The parameters `lda`, `lda_inv`, and `info` are not actually enabled in the current version.
+- The `lda` and `lda_inv` parameters must be positive and equal to `n`. The `info` parameter is not enabled in the current version and is ignored.
 - The input parameter `n` is less than or equal to 256.
 - The input parameter `batchSize` is less than or equal to 3000.
 

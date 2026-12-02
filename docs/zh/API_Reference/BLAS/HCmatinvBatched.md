@@ -183,7 +183,7 @@ AspbStatus asdBlasHCmatinvBatched(
 
 ## 约束说明
 
-- lda、lda_inv、info参数在当前版本实际未启用。
+- lda、lda_inv参数必须为正值且等于n；info参数在当前版本未启用，会被忽略。
 - 输入参数n小于等于256。
 - 输入参数batchSize小于等于3000。
 
