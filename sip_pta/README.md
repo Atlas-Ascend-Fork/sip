@@ -371,3 +371,13 @@ out_real, out_imag = torch.ops.torch_sip.asd_fft_c2c_sep(real, imag, True)
   `export LD_LIBRARY_PATH=<asdsip安装目录>/lib:$LD_LIBRARY_PATH`
 - **"call AsdSip::asdMul failed ... ERR99999"**：检查输入 dtype，当前版本 `asd_mul` 仅支持 `complex64`，
   不支持 float32 等实数类型；可通过 `ASCEND_LAUNCH_BLOCKING=1` 同步执行以获取更准确的报错栈
+### `asd_fft_c2c_sep` 的输入维度合同
+
+PTA 分离式 C2C 接口的输入 Tensor rank 包含 batch 维，只接受以下两种形状：
+
+- rank 2：`[batch, fft_size]`，执行一维 FFT；
+- rank 4：`[batch, depth, height, width]`，执行三维 FFT。
+
+rank 3（例如 `[batch, height, width]`）不属于该 PTA 接口的支持范围，调用会
+触发维度检查并报错。需要二维分离式 FFT 时，不能直接把 rank 3 Tensor 传给
+`asd_fft_c2c_sep`。
