@@ -149,3 +149,59 @@ TEST(TestFftC2C3d, TestC2C3DForwardMixedRadix)
 {
     RunFftC2C3DTest(48, 40, 24, 1, asdFftDirection::ASCEND_FFT_FORWARD, "_r");
 }
+
+// ---- 负向校验（issue #607）：3D plan 前导维元素规模不足 batch 的张量不得直达核心 ----
+// 与 2D 同走 matchC2C_ 多维分支，batch=4 的 3D plan 配 [1, X, Y, Z] 张量修复前可越过
+// match 直达核心按 plan.batchSize 读写造成设备越界（对齐 matchC2R_/matchR2C_ #561 口径）
+TEST(TestFftPlanNegative, ExecC2C3DInputBatchMismatchRejected)
+{
+    auto shapeNumel = [](const std::vector<int64_t>& shape) {
+        int64_t numel = 1;
+        for (auto d : shape) {
+            numel *= d;
+        }
+        return numel;
+    };
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+
+    std::vector<int64_t> inShape = {1, 8, 8, 8};
+    std::vector<int64_t> outShape = {4, 8, 8, 8};
+    void* inAddr = nullptr;
+    void* outAddr = nullptr;
+    aclTensor* aclIn = nullptr;
+    aclTensor* aclOut = nullptr;
+    std::vector<std::complex<float>> inHost(shapeNumel(inShape), std::complex<float>(1.0f, 0.0f));
+    std::vector<std::complex<float>> outHost(shapeNumel(outShape), std::complex<float>(0.0f, 0.0f));
+    ASSERT_EQ(CreateAclTensor(inHost, inShape, &inAddr, aclDataType::ACL_COMPLEX64, &aclIn), 0);
+    ASSERT_EQ(CreateAclTensor(outHost, outShape, &outAddr, aclDataType::ACL_COMPLEX64, &aclOut), 0);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdFftMakePlan3D(handle, 8, 8, 8, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, 4),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    // 绑定 workspace 与 stream（检视意见）：排除 workspace 未绑定（INTERNAL_ERROR）或容量
+    // 未知（INVALID_PARAM）等其他拒绝源，使断言的唯一拒绝原因就是前导维 batch 不匹配
+    size_t workSize = 0;
+    ASSERT_EQ(asdFftGetWorkspaceSize(handle, workSize), AsdSip::ErrorType::ACL_SUCCESS);
+    void* workspaceAddr = nullptr;
+    if (workSize > 0) {
+        ASSERT_EQ(aclrtMalloc(&workspaceAddr, static_cast<int64_t>(workSize), ACL_MEM_MALLOC_HUGE_FIRST),
+                  ::ACL_SUCCESS);
+        ASSERT_EQ(asdFftSetWorkspace(handle, (uint8_t*)workspaceAddr), AsdSip::ErrorType::ACL_SUCCESS);
+    }
+    ASSERT_EQ(asdFftSetStream(handle, static_cast<aclrtStream>(stream)), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftExecC2C(handle, aclIn, aclOut), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+
+    aclDestroyTensor(aclIn);
+    aclDestroyTensor(aclOut);
+    aclrtFree(inAddr);
+    aclrtFree(outAddr);
+    if (workSize > 0) {
+        aclrtFree(workspaceAddr);
+    }
+
+    TensorContext context;
+    OpTestEnd(deviceId, context, stream);
+}

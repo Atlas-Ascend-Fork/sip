@@ -200,3 +200,66 @@ TEST(TestFftC2C2d, TestC2C2DSizeOneDimArch35Admission)
     TensorContext context;
     OpTestEnd(deviceId, context, stream);
 }
+
+// ---- 负向校验（issue #607）：2D/3D plan 前导维元素规模不足 batch 的张量不得直达核心 ----
+// 尾维匹配只核对 fftSizes，batch=8 的 2D plan 配 [1, X, Y] 张量可越过 match 直达核心，
+// 核心按 plan.batchSize 读写造成设备越界写（对齐 matchC2R_/matchR2C_ #561 口径），
+// 应返回参数错误
+
+void RunC2C2DBatchMismatchCase(const std::vector<int64_t>& inShape, const std::vector<int64_t>& outShape)
+{
+    auto shapeNumel = [](const std::vector<int64_t>& shape) {
+        int64_t numel = 1;
+        for (auto d : shape) {
+            numel *= d;
+        }
+        return numel;
+    };
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+
+    void* inAddr = nullptr;
+    void* outAddr = nullptr;
+    aclTensor* aclIn = nullptr;
+    aclTensor* aclOut = nullptr;
+    std::vector<std::complex<float>> inHost(shapeNumel(inShape), std::complex<float>(1.0f, 0.0f));
+    std::vector<std::complex<float>> outHost(shapeNumel(outShape), std::complex<float>(0.0f, 0.0f));
+    ASSERT_EQ(CreateAclTensor(inHost, inShape, &inAddr, aclDataType::ACL_COMPLEX64, &aclIn), 0);
+    ASSERT_EQ(CreateAclTensor(outHost, outShape, &outAddr, aclDataType::ACL_COMPLEX64, &aclOut), 0);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdFftMakePlan2D(handle, 64, 64, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, 8),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    // 绑定 workspace 与 stream（检视意见）：排除 workspace 未绑定（INTERNAL_ERROR）或容量
+    // 未知（INVALID_PARAM）等其他拒绝源，使断言的唯一拒绝原因就是前导维 batch 不匹配
+    size_t workSize = 0;
+    ASSERT_EQ(asdFftGetWorkspaceSize(handle, workSize), AsdSip::ErrorType::ACL_SUCCESS);
+    void* workspaceAddr = nullptr;
+    if (workSize > 0) {
+        ASSERT_EQ(aclrtMalloc(&workspaceAddr, static_cast<int64_t>(workSize), ACL_MEM_MALLOC_HUGE_FIRST),
+                  ::ACL_SUCCESS);
+        ASSERT_EQ(asdFftSetWorkspace(handle, (uint8_t*)workspaceAddr), AsdSip::ErrorType::ACL_SUCCESS);
+    }
+    ASSERT_EQ(asdFftSetStream(handle, static_cast<aclrtStream>(stream)), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftExecC2C(handle, aclIn, aclOut), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+
+    aclDestroyTensor(aclIn);
+    aclDestroyTensor(aclOut);
+    aclrtFree(inAddr);
+    aclrtFree(outAddr);
+    if (workSize > 0) {
+        aclrtFree(workspaceAddr);
+    }
+
+    TensorContext context;
+    OpTestEnd(deviceId, context, stream);
+}
+
+// 输入侧缺 batch：(1, 64, 64) 尾两维 64 == fftSizes 但前导元素规模 1 != plan.batchSize 8
+TEST(TestFftPlanNegative, ExecC2C2DInputBatchMismatchRejected) { RunC2C2DBatchMismatchCase({1, 64, 64}, {8, 64, 64}); }
+
+// 输出侧缺 batch：输入 (8, 64, 64) 合法，输出 (1, 64, 64) 尾两维匹配但前导元素规模
+// 1 != plan.batchSize 8（输出 matcher 同为 matchC2C_）
+TEST(TestFftPlanNegative, ExecC2C2DOutputBatchMismatchRejected) { RunC2C2DBatchMismatchCase({8, 64, 64}, {1, 64, 64}); }

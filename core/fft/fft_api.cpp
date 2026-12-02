@@ -1695,6 +1695,14 @@ bool matchC2C_(const FFTPlan& plan, const aclTensor* input)
             return false;
         }
     }
+    // batch 覆盖校验：尾维匹配只核对 fft 尺寸，前导维度元素规模不足 plan 的 batch 时
+    // （如 batch=1000 的 2D plan 配 [1, X, Y] 张量）张量直达核心，核心按 plan.batchSize
+    // 读写造成设备越界（issue #607，对齐 matchC2R_/matchR2C_ #561 口径）
+    if (!LeadingExtentMatchesBatch(dims, i + 1, PlanBatchExtent(plan))) {
+        delete[] dims;
+        dims = nullptr;
+        return false;
+    }
 
     delete[] dims;
     return true;
