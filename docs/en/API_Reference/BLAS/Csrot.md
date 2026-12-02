@@ -137,14 +137,14 @@ AspbStatus asdBlasCsrot(
       <td>Memory address offset between adjacent elements of y (constrained to 1 in the current version).</td>
     </tr>
     <tr>
-      <td>c (float &)</td>
+      <td>c (const float &)</td>
       <td>Input</td>
-      <td>Pointer to the cosine of the rotation matrix.</td>
+      <td>Cosine coefficient of the rotation matrix, passed as a read-only scalar reference.</td>
     </tr>
     <tr>
-      <td>s (float &)</td>
+      <td>s (const float &)</td>
       <td>Input</td>
-      <td>Pointer to the sine of the rotation matrix.</td>
+      <td>Sine coefficient of the rotation matrix, passed as a read-only scalar reference.</td>
     </tr>
     </tbody>
     </table>

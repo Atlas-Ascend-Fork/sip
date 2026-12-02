@@ -150,14 +150,14 @@ AspbStatus asdBlasCsrot(
       <td>y相邻元素间的内存地址偏移量（当前约束为1）。</td>
     </tr>
     <tr>
-      <td>c（float &）</td>
+      <td>c（const float &）</td>
       <td>输入</td>
-      <td>旋转矩阵的余弦值指针。</td>
+      <td>旋转矩阵的余弦系数，通过只读标量引用传入。</td>
     </tr>
     <tr>
-      <td>s（float &）</td>
+      <td>s（const float &）</td>
       <td>输入</td>
-      <td>旋转矩阵的正弦值指针。</td>
+      <td>旋转矩阵的正弦系数，通过只读标量引用传入。</td>
     </tr>
     </tbody>
     </table>
