@@ -92,8 +92,8 @@ AspbStatus asdMul(
     </tr>
     <tr>
       <td>workspace (void *)</td>
-      <td>Input</td>
-      <td>Workspace required by the <code>asdMul</code> operator.</td>
+      <td>Input (optional)</td>
+      <td>Optional workspace pointer. <code>nullptr</code> is supported; the current <code>asdMul</code> kernels require no caller-provided workspace.</td>
     </tr>
   </tbody>
   </table>

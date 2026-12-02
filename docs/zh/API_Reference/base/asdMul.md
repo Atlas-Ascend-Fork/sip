@@ -105,8 +105,8 @@ AspbStatus asdMul(
     </tr>
     <tr>
       <td>workspace（void *）</td>
-      <td>输入</td>
-      <td>asdMul算子所需要的workspace。</td>
+      <td>输入（可选）</td>
+      <td>可选工作区指针，支持传入 <code>nullptr</code>；当前 <code>asdMul</code> 内核无需调用方提供工作区。</td>
     </tr>
   </tbody>
   </table>
