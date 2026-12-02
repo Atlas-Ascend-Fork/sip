@@ -198,6 +198,7 @@ AspbStatus asdBlasStrmv(
   - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
   - 当前仅支持紧凑存储与单位步长：要求 lda == n、incx == 1，传入其他取值将返回 ACL_ERROR_INVALID_PARAM。
   - uplo 仅支持 ASDBLAS_FILL_MODE_LOWER / ASDBLAS_FILL_MODE_UPPER，传入 ASDBLAS_FILL_MODE_FULL 等其他取值将返回 ACL_ERROR_INVALID_PARAM。
+  - 在同一句柄上，asdBlasStrmv执行接口传入的uplo和n必须与asdBlasMakeStrmvPlan创建plan时的对应参数一致。不一致时返回 ACL_ERROR_INVALID_PARAM；若需使用不同的uplo或n，请创建新的句柄和plan。
 
 ## 调用示例
 

@@ -117,7 +117,9 @@ AspbStatus asdMul(
 
 ## 约束说明
 
+  - 输入张量 `x`、`y` 和 `z` 必须使用相同的数据类型，三者需同时为 `COMPLEX32` 或 `COMPLEX64`。dtype 不一致时返回 `ACL_ERROR_UNSUPPORTED_DATA_TYPE`。
   - 输入元素个数 `n` 必须为正数，且需在公共接口 `int` 参数的表示范围内（当前支持构建的上限为 2,147,483,647）。
+  - `x`、`y` 和 `z` 必须使用连续行主序存储。不支持非连续 stride 和 Tensor 视图。
 
 ## 调用示例
 

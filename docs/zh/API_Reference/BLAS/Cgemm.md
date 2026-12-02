@@ -135,17 +135,17 @@ AspbStatus asdBlasCgemm(
     <tr>
       <td>lda（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵A左右相邻元素间的内存地址偏移量（当前约束为m）。</td>
+      <td>列主序存储时矩阵A相邻列起始元素间的距离（leading dimension）。transa为ASDBLAS_OP_N时至少为m；transa为ASDBLAS_OP_T或ASDBLAS_OP_C时至少为k。</td>
     </tr>
     <tr>
       <td>ldb（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵B左右相邻元素间的内存地址偏移量（当前约束为k）。</td>
+      <td>列主序存储时矩阵B相邻列起始元素间的距离（leading dimension）。transb为ASDBLAS_OP_N时至少为k；transb为ASDBLAS_OP_T或ASDBLAS_OP_C时至少为n。</td>
     </tr>
     <tr>
       <td>ldc（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵C左右相邻元素间的内存地址偏移量（当前约束为m）。</td>
+      <td>列主序存储时矩阵C相邻列起始元素间的距离（leading dimension），至少为m。</td>
     </tr>
     </tbody>
     </table>
@@ -202,17 +202,17 @@ AspbStatus asdBlasCgemm(
     <tr>
       <td>lda（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵A左右相邻元素间的内存地址偏移量（当前约束为m）。</td>
+      <td>列主序存储时矩阵A相邻列起始元素间的距离（leading dimension）。transa为ASDBLAS_OP_N时至少为m；transa为ASDBLAS_OP_T或ASDBLAS_OP_C时至少为k。</td>
     </tr>
     <tr>
       <td>ldb（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵B左右相邻元素间的内存地址偏移量（当前约束为k）。</td>
+      <td>列主序存储时矩阵B相邻列起始元素间的距离（leading dimension）。transb为ASDBLAS_OP_N时至少为k；transb为ASDBLAS_OP_T或ASDBLAS_OP_C时至少为n。</td>
     </tr>
     <tr>
       <td>ldc（ int64_t）</td>
       <td>输入</td>
-      <td>矩阵C左右相邻元素间的内存地址偏移量（当前约束为m）。</td>
+      <td>列主序存储时矩阵C相邻列起始元素间的距离（leading dimension），至少为m。</td>
     </tr>
     <tr>
       <td>A（aclTensor *）</td>
@@ -249,7 +249,7 @@ AspbStatus asdBlasCgemm(
 
 - 输入的元素个数m，n，k当前覆盖支持[1,8192]。
 - 同一 handle 上，`asdBlasCgemm` 执行调用中的 `transa`、`transb`、`m`、`n`、`k`、`lda`、`ldb`、`ldc` 必须与 `asdBlasMakeCgemmPlan` 创建 plan 时传入的值逐项一致；plan 参数匹配检查发现不一致时，执行调用返回 `ACL_ERROR_INVALID_PARAM`。
-- 算子输入数据为列主序，输入shape为[m,k]、[k,n]、[m,n]，输出shape为[m,n]。
+- 输入数据按列主序存储。矩阵逻辑维度为A=[m,k]、B=[k,n]、C=[m,n]。存储维度和leading dimension最小值随转置标志变化：transa=ASDBLAS_OP_N时A按[m,k]存储且lda至少为m，transa=ASDBLAS_OP_T/ASDBLAS_OP_C时A按[k,m]存储且lda至少为k；transb=ASDBLAS_OP_N时B按[k,n]存储且ldb至少为k，transb=ASDBLAS_OP_T/ASDBLAS_OP_C时B按[n,k]存储且ldb至少为n；C按[m,n]存储且ldc至少为m。
 - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
 
 ## 调用示例

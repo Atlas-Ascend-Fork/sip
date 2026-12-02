@@ -109,6 +109,46 @@ print(window.shape, window.dtype, window.device)
 
 周期/对称窗、`requires_grad` 和其他参数约束见[torch_sip.asd_kaiser_window 接入指导](../docs/zh/context/asd_kaiser_window_torch_sip.md)。
 
+### 批量矩阵求逆
+
+`torch_sip.npu_inv` 计算方阵的逆，输入 shape 为 `(*, N, N)`，支持前导批维，输出保留相同 shape。该接口支持自动微分；需要手动反向时可使用 `torch_sip.npu_inv_backward`。
+
+```python
+import torch
+import torch_sip
+
+matrix = torch.eye(8, dtype=torch.float32, device="npu:0").repeat(2, 1, 1)
+inverse = torch_sip.npu_inv(matrix)
+```
+
+详细的 dtype、`out=`、梯度与环境说明见[torch_sip.npu_inv 接入指导](../docs/zh/context/npu_inv_torch_sip_guide.md)。
+
+### 插值算子 `asd_interp_with_coeff`
+
+`torch_sip.asd_interp_with_coeff` 对 NPU 上的复数张量执行带系数的批量插值。输入张量需要满足以下形状和类型：
+
+- `x`：`[batch, nRs, totalSubcarrier]`，支持 `complex64` 或 `complex32`，其中 `batch` 为 1~1024，`nRs` 为 2 或 4，`totalSubcarrier` 为 1~32760。
+- `coefficient`：`[batch, 14-nRs, nRs]`，类型需与 `x` 一致，`batch` 和 `nRs` 需与 `x` 对应。
+- 返回值：`[batch, 14-nRs, totalSubcarrier]`，类型与输入一致。
+
+```python
+# nRs=2，14-nRs=12
+x = torch.complex(
+    torch.randn(1, 2, 32).npu(),
+    torch.randn(1, 2, 32).npu(),
+)
+coefficient = torch.complex(
+    torch.randn(1, 12, 2).npu(),
+    torch.randn(1, 12, 2).npu(),
+)
+result = torch_sip.asd_interp_with_coeff(x, coefficient)
+print(result.shape)  # torch.Size([1, 12, 32])
+```
+
+### FFT C2C 输入保留提示
+
+`torch_sip.asd_fft_c2c` 在输入连续时沿用输入张量的存储并传给 `asdFftExecC2C`。该 FFT C API 文档说明执行期间可能修改输入数据；如果调用后仍需原始值，请先复制输入，例如 `input_tensor = input_tensor.clone()`。本提示只覆盖输入原本连续的路径。
+
 ### 脚本运行方法（最小环境组合，实测验证）
 
 **前置条件**：本节脚本依赖 asdsip 动态库与 MKI 头文件目录，请先确认已完成以下两步，否则运行会报找不到库/头文件的错误（issue #201）：
@@ -398,3 +438,14 @@ PTA 分离式 C2C 接口的输入 Tensor rank 包含 batch 维，只接受以下
 rank 3（例如 `[batch, height, width]`）不属于该 PTA 接口的支持范围，调用会
 触发维度检查并报错。需要二维分离式 FFT 时，不能直接把 rank 3 Tensor 传给
 `asd_fft_c2c_sep`。
+
+### FFT 输入布局合同
+
+以下规则适用于 `torch_sip` 的 `asd_fft_c2c`、`asd_fft_r2c` 和 `asd_fft_c2r` Python 接口：
+
+- 输入可以是 2D、3D 或 4D 的 NPU Tensor。非连续 view 会按其逻辑值参与计算，不会因为 stride 非连续而被拒绝。
+- PTA 适配层在执行前会对非连续输入调用 `Tensor.contiguous()`，因此设备侧会产生一次连续副本，并可能额外占用内存和带来复制开销。
+- 输出是新分配的连续 Tensor，不与输入共享存储。C2C 输出保持输入的 shape 和 dtype；R2C 的最后一个变换维度为 `N / 2 + 1`；C2R 的最后一个变换维度恢复为 `N`。
+- 如果调用方已经决定需要连续 Tensor，可在调用前使用 `input_tensor.contiguous()`，将复制时机和内存使用放在调用方可见的位置。
+
+本节只描述 `sip_pta` 的 PyTorch 适配层行为。直接调用 `asdFftExecC2C`、`asdFftExecR2C` 或 `asdFftExecC2R` 时，应以对应的 C API 文档和 `aclTensor` 描述为准。

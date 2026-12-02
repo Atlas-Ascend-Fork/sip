@@ -122,17 +122,17 @@ AspbStatus asdBlasCgemm(
     <tr>
       <td>lda (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between left and right adjacent elements of matrix A (constrained to m in the current version).</td>
+      <td>Leading dimension (distance between columns) of A in column-major storage. It must be at least m when transa is ASDBLAS_OP_N, and at least k when transa is ASDBLAS_OP_T or ASDBLAS_OP_C.</td>
     </tr>
     <tr>
       <td>ldb (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between left and right adjacent elements of matrix B (constrained to k in the current version).</td>
+      <td>Leading dimension (distance between columns) of B in column-major storage. It must be at least k when transb is ASDBLAS_OP_N, and at least n when transb is ASDBLAS_OP_T or ASDBLAS_OP_C.</td>
     </tr>
     <tr>
       <td>ldc (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between adjacent elements of matrix C (constrained to <code>m</code> in the current version).</td>
+      <td>Leading dimension (distance between columns) of C in column-major storage. It must be at least m.</td>
     </tr>
     </tbody>
     </table>
@@ -189,17 +189,17 @@ AspbStatus asdBlasCgemm(
     <tr>
       <td>lda (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between left and right adjacent elements of matrix A (constrained to m in the current version).</td>
+      <td>Leading dimension (distance between columns) of A in column-major storage. It must be at least m when transa is ASDBLAS_OP_N, and at least k when transa is ASDBLAS_OP_T or ASDBLAS_OP_C.</td>
     </tr>
     <tr>
       <td>ldb (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between left and right adjacent elements of matrix B (constrained to k in the current version).</td>
+      <td>Leading dimension (distance between columns) of B in column-major storage. It must be at least k when transb is ASDBLAS_OP_N, and at least n when transb is ASDBLAS_OP_T or ASDBLAS_OP_C.</td>
     </tr>
     <tr>
       <td>ldc (int64_t)</td>
       <td>Input</td>
-      <td>Memory address offset between left and right adjacent elements of matrix C (constrained to m in the current version).</td>
+      <td>Leading dimension (distance between columns) of C in column-major storage. It must be at least m.</td>
     </tr>
     <tr>
       <td>A (aclTensor *)</td>
@@ -231,7 +231,7 @@ AspbStatus asdBlasCgemm(
 
 - The number of input elements `m`, `n`, and `k` is currently supported in the range [1, 8192].
 - For the same handle, `transa`, `transb`, `m`, `n`, `k`, `lda`, `ldb`, and `ldc` passed to `asdBlasCgemm` must match the values passed to `asdBlasMakeCgemmPlan`. A mismatch is rejected by the plan-match check with `ACL_ERROR_INVALID_PARAM`.
-- The operator input data is in column-major order. The input shapes are [m, k], [k, n], and [m, n], and the output shape is [m, n].
+- Input storage is column-major. The logical dimensions are A=[m, k], B=[k, n], and C=[m, n]. The stored dimensions and minimum leading dimensions depend on the transpose flags: A is stored as [m, k] with lda >= m for transa=ASDBLAS_OP_N, or [k, m] with lda >= k for transa=ASDBLAS_OP_T/ASDBLAS_OP_C; B is stored as [k, n] with ldb >= k for transb=ASDBLAS_OP_N, or [n, k] with ldb >= n for transb=ASDBLAS_OP_T/ASDBLAS_OP_C; C is stored as [m, n] with ldc >= m.
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
 ## Calling Example

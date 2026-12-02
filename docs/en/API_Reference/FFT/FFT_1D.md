@@ -117,7 +117,7 @@ AspbStatus asdFftExecC2CSeparated(
     <tr>
       <td>dimType (asdFft1dDimType)</td>
       <td>Input</td>
-      <td>Dimension "direction" of the <code>FFT_1D</code> transform (whether to perform FFT row-wise or column-wise). If omitted, it defaults to <code>ASCEND_FFT_HORIZONTAL</code>.<ul><li><code>ASCEND_FFT_HORIZONTAL</code>: horizontal FFT.</li><li><code>ASCEND_FFT_VERTICAL</code>: vertical FFT.</li></ul></td>
+      <td>Dimension "direction" of the <code>FFT_1D</code> transform (whether to perform FFT row-wise or column-wise). If omitted, it defaults to <code>ASCEND_FFT_HORIZONTAL</code>.<ul><li><code>ASCEND_FFT_HORIZONTAL</code>: horizontal FFT.</li><li><code>ASCEND_FFT_VERTICAL</code>: vertical FFT. On Ascend 950PR/Ascend 950DT, <code>batchSize</code> must be 1; values greater than 1 return <code>ACL_ERROR_API_NOT_SUPPORT</code>.</li></ul></td>
     </tr>
     </tbody>
     </table>
@@ -310,7 +310,7 @@ AspbStatus asdFftExecC2CSeparated(
       - Due to current implementation limitations, when the horizontal FFT input length (`fftSize`) is greater than or equal to 32768 and is a power of 2, the input data will be modified. Back up the input data in advance.
   - For vertical FFT:
     - `fftSize` must be a power of 2, and must be greater than or equal to 256 and less than or equal to 65536.
-    - `batchSize` must be an integer multiple of 128.
+    - On Ascend 950PR/Ascend 950DT, `batchSize` must be 1. On other supported platforms, it must be an integer multiple of 128.
     - The number of input elements is theoretically supported in the range from 1 to $2^{30}$.
     - The input elements do not support `inf`, `-inf`, or `NaN`. If the input contains such values, the result is undefined.
 - asdFftExecC2CSeparated\

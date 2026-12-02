@@ -104,7 +104,9 @@ AspbStatus asdMul(
 
 ## Constraints
 
+  - The tensors `x`, `y`, and `z` must all use the same data type: either `COMPLEX32` for all three or `COMPLEX64` for all three. A dtype mismatch returns `ACL_ERROR_UNSUPPORTED_DATA_TYPE`.
   - The input element count `n` must be positive and fit the public `int` parameter (up to 2,147,483,647 on supported builds).
+  - The tensors `x`, `y`, and `z` must use contiguous row-major storage. Non-contiguous strides and tensor views are not supported.
 
 ## Calling Example
 

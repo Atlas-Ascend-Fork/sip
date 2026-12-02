@@ -146,12 +146,12 @@ AspbStatus asdBlasCgerc(
     <tr>
       <td>A (aclTensor *)</td>
       <td>Input/Output</td>
-      <td><ul><li>Corresponds to "A" in the corresponding formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [m, n].</li></ul></td>
+      <td><ul><li>Corresponds to "A" in the corresponding formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>Row-major layout.</li><li>shape: [m, n].</li></ul></td>
     </tr>
     <tr>
       <td>lda (int64_t)</td>
       <td>Input</td>
-      <td>Size of the first dimension of matrix A (current constraint: m).</td>
+      <td>Leading dimension of matrix A (the current implementation requires a positive value; use n for row-major layout).</td>
     </tr>
     </tbody>
     </table>
@@ -267,7 +267,7 @@ int main(int argc, char** argv)
 
     int64_t m = 3;
     int64_t n = 3;
-    int64_t lda = m;
+    int64_t lda = n;
     int incx = 1;
     int incy = 1;
     std::complex<float> alpha = std::complex<float>(1.0f, 0.0f);

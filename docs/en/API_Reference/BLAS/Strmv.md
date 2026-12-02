@@ -184,6 +184,7 @@ AspbStatus asdBlasStrmv(
   - The input shapes of the operator are [n, n] and [n], and the output shape is [n].
   - The current version requires `lda = n` and `incx = 1`.
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
+  - The `uplo` and `n` values passed to `asdBlasStrmv` must match the values used to create the plan with `asdBlasMakeStrmvPlan` on the same handle. A mismatch returns `ACL_ERROR_INVALID_PARAM`; to use different `uplo` or `n` values, create a new handle and plan.
 
 ## Calling Example
 

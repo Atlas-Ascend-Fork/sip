@@ -159,12 +159,12 @@ AspbStatus asdBlasCgerc(
     <tr>
       <td>A（aclTensor *）</td>
       <td>输入/输出</td>
-      <td><ul><li>对应公式中的'A'。</li><li>数据类型支持COMPLEX64。</li><li>数据格式支持ND。</li><li>shape为[m，n]。</li></ul></td>
+      <td><ul><li>对应公式中的'A'。</li><li>数据类型支持COMPLEX64。</li><li>数据格式支持ND。</li><li>行主序。</li><li>shape为[m，n]。</li></ul></td>
     </tr>
     <tr>
       <td>lda（int64_t）</td>
       <td>输入</td>
-      <td>表示矩阵A的第一个维度大小（当前约束为m）。</td>
+      <td>表示矩阵A的主维步长（当前实现要求为正数；行主序布局时为n）。</td>
     </tr>
     </tbody>
     </table>
@@ -281,7 +281,7 @@ int main(int argc, char** argv)
 
     int64_t m = 3;
     int64_t n = 3;
-    int64_t lda = m;
+    int64_t lda = n;
     int incx = 1;
     int incy = 1;
     std::complex<float> alpha = std::complex<float>(1.0f, 0.0f);

@@ -16,6 +16,7 @@
     <!-- npu="A3,910b" id37 -->
     - [solve](../API_Reference/base/solve.md)
     <!-- end id37 -->
+    - [torch_sip.solve 接入指导](../context/solve_torch_sip_guide.md)
   - [BLAS](./BLAS.md)
     - [BLAS公共接口](../API_Reference/BLAS/BLAS公共接口.md)
     <!-- npu="A3,910b" id3 -->

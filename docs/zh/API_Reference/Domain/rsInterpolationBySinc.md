@@ -55,7 +55,7 @@ rsInterpolationBySinc：实现带batch的一维复数向量插值计算，返回
 
 ## 函数原型
 
-若需使用“rsInterpolationBySinc”算子，需先调用“rsInterpolationBySincGetWorkspaceSize”接口获取计算所需workspace大小，再调用“rsInterpolationBySinc”接口执行计算。
+若需使用“rsInterpolationBySinc”算子，需先调用“rsInterpolationBySincGetWorkspaceSize”接口获取算子所需的workspace大小（单位：字节），并按该大小分配workspace缓冲区，再调用“rsInterpolationBySinc”接口执行计算。
 
 ```cpp
 AspbStatus rsInterpolationBySincGetWorkspaceSize(

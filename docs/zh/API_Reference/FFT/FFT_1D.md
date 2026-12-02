@@ -323,7 +323,7 @@ AspbStatus asdFftExecC2CSeparated(
       - 当前功能实现所限，横向FFT输入长度（fftSize）大于等于32768且为2的幂的时候，会修改输入数据，需提前做好备份。
   - 对纵向FFT：
     - fftSize需保证是2的幂且大于等于256、小于等于65536。
-    - batchSize需保证是128的整数倍。
+    - Ascend 950PR/Ascend 950DT 上，batchSize 必须为 1；其他支持平台上，batchSize 必须为 128 的整数倍。
     - 输入的元素个数理论支持[1，$2^{30}$]。
     - 输入的元素不支持inf、-inf和nan，如果输入中包含这些值, 那么结果为未定义。
 - asdFftExecC2CSeparated\
