@@ -133,7 +133,7 @@ AspbStatus asdBlasStrmm(
     <tr>
       <td>trans (asdBlasOperation_t)</td>
       <td>Input</td>
-      <td>Specifies whether matrix A is transposed.<ul><li><code>ASDBLAS_OP_N</code>: not transposed</li><li><code>ASDBLAS_OP_T</code>: transposed</li></ul></td>
+      <td>Specifies the operation applied to matrix A.<ul><li><code>ASDBLAS_OP_N</code>: not transposed</li><li><code>ASDBLAS_OP_T</code>: transposed</li><li><code>ASDBLAS_OP_C</code>: conjugate transposed; for the FLOAT32 input supported by this API, equivalent to <code>ASDBLAS_OP_T</code></li></ul></td>
     </tr>
     <tr>
       <td>m (int64_t)</td>

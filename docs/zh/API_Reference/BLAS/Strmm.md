@@ -146,7 +146,7 @@ AspbStatus asdBlasStrmm(
     <tr>
       <td>trans（asdBlasOperation_t）</td>
       <td>输入</td>
-      <td>指定是否对矩阵A进行转置。<ul><li>ASDBLAS_OP_N:不转置</li><li>ASDBLAS_OP_T:转置</li></ul></td>
+      <td>指定对矩阵A执行的操作。<ul><li>ASDBLAS_OP_N:不转置</li><li>ASDBLAS_OP_T:转置</li><li>ASDBLAS_OP_C:共轭转置；对于本接口支持的FLOAT32输入，其效果等同于ASDBLAS_OP_T</li></ul></td>
     </tr>
     <tr>
       <td>m（int64_t）</td>
