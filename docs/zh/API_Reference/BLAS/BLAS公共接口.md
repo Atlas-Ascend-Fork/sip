@@ -25,8 +25,8 @@
   <tbody>
     <tr>
       <td>handle（asdBlasHandle）</td>
-      <td>输入/输出</td>
-      <td>asdBlasCreate接口的句柄。</td>
+      <td>输出</td>
+      <td>用于接收新创建的BLAS句柄。</td>
     </tr>
   </tbody>
     </table>

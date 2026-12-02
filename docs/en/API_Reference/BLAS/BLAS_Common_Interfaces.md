@@ -27,8 +27,8 @@ To use BLAS operators, first create a handle, then call the plan interface of th
   <tbody>
     <tr>
       <td>handle (asdBlasHandle)</td>
-      <td>Input/Output</td>
-      <td>Handle of the <code>asdBlasCreate</code> interface.</td>
+      <td>Output</td>
+      <td>Receives the newly created BLAS handle.</td>
     </tr>
   </tbody>
     </table>
