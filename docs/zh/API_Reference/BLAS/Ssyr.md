@@ -45,7 +45,7 @@ asdBlasSsyr：用于计算单精度向量的外积并将结果加到一个矩阵
   - 输入“A”为：\
   [   [ 1, 2 ], \
     [ 3, 4 ]  ]\
-  - 输入“uplo”为：ASDBLAS_FILL_MODE_LOWER\
+  - 输入“uplo”为：ASDBLAS_FILL_MODE_UPPER\
   - 输入“n”为：2，输入“lda”为：2，输入“incx”为：1。\
   - 输入“alpha”为：2.0。\
   - 调用“asdBlasSsyr”算子后，算子更新上三角数据，输出“A”为：\
