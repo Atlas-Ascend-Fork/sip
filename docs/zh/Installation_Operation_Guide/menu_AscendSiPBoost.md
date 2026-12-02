@@ -13,6 +13,9 @@
     - [asdMul](../API_Reference/base/asdMul.md)
     - [asdKaiserWindow](../API_Reference/base/asdKaiserWindow.md)
     <!-- end id1 -->
+    <!-- npu="A3,910b" id37 -->
+    - [solve](../API_Reference/base/solve.md)
+    <!-- end id37 -->
   - [BLAS](./BLAS.md)
     - [BLAS公共接口](../API_Reference/BLAS/BLAS公共接口.md)
     <!-- npu="A3,910b" id3 -->
