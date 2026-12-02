@@ -282,8 +282,8 @@ int main(int argc, char **argv)
     std::cout << "------- input matY -------" << std::endl;
     printTensor(tensorInMatYData.data(), m, n);
 
-    std::vector<int64_t> xShape = {matSize};
-    std::vector<int64_t> yShape = {matSize};
+    std::vector<int64_t> xShape = {m, n};
+    std::vector<int64_t> yShape = {m, n};
 
     aclTensor *inputX = nullptr;
     aclTensor *inputY = nullptr;
