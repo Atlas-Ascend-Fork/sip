@@ -152,13 +152,13 @@ AspbStatus asdBlasStrmv(
     </tr>
     <tr>
       <td>A (aclTensor *)</td>
-      <td>Input/Output</td>
+      <td>Input</td>
       <td><ul><li>Corresponds to "A" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
       <li>shape: [n, n]</li></ul></td>
     </tr>
     <tr>
       <td>x (aclTensor *)</td>
-      <td>Input</td>
+      <td>Input/Output</td>
       <td><ul><li>Corresponds to "x" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
       <li>shape: [n]</li></ul></td>
     </tr>
