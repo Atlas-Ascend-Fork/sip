@@ -189,8 +189,8 @@
     </tr>
     <tr>
       <td>fftType（asdFftType）</td>
-      <td>输入/输出</td>
-      <td>用于接收FFT类型的值。</td>
+      <td>输出</td>
+      <td>用于接收当前句柄绑定的FFT类型。</td>
     </tr>
   </tbody>
     </table>

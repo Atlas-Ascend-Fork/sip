@@ -191,8 +191,8 @@
     </tr>
     <tr>
       <td>fftType (asdFftType)</td>
-      <td>Input/Output</td>
-      <td>Used to receive the FFT type value.</td>
+      <td>Output</td>
+      <td>Receives the FFT type bound to the handle.</td>
     </tr>
   </tbody>
     </table>
