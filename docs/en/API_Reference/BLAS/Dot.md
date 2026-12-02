@@ -39,7 +39,7 @@
   $$
   result=\sum _{i=1}^n((x[i]) * y[i])
   $$
-  where `x[i]` and `y[i]` are complex numbers, and `conj` denotes the conjugate operation.\
+  where `x[i]` and `y[i]` are complex numbers.\
   Example:\
   The input `x` is:\
   [ 0.1554+0.8840j, -0.3564-0.2552j]\
