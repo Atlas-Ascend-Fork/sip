@@ -195,7 +195,7 @@ AspbStatus asdBlasCgemmBatched(
     <tr>
       <td>batchCount（int64_t）</td>
       <td>输入</td>
-      <td>批次数量。取值范围为[2 - 26208]。</td>
+      <td>批次数量。取值范围为[1 - 26208]。</td>
     </tr>
     </tbody>
     </table>

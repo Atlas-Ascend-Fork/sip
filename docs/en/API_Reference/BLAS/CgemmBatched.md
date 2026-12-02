@@ -182,7 +182,7 @@ AspbStatus asdBlasCgemmBatched(
     <tr>
       <td>batchCount (int64_t)</td>
       <td>Input</td>
-      <td>Number of batches. The value range is [2, 26208].</td>
+      <td>Number of batches. The value range is [1, 26208].</td>
     </tr>
     </tbody>
     </table>
