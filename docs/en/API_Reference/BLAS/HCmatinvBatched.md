@@ -134,7 +134,7 @@ AspbStatus asdBlasHCmatinvBatched(
     <tr>
       <td>A (aclTensor *)</td>
       <td>Input</td>
-      <td><ul><li>Input matrix, corresponding to "A" in the formula.</li><li>Row-major order.</li><li>Supported data type: <code>COMPLEX32</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, n, n].</li></ul></td>
+      <td><ul><li>Input matrix, corresponding to "A" in the formula.</li><li>Row-major order.</li><li>Supported data type: <code>COMPLEX32</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batchSize, n, n].</li></ul></td>
     </tr>
     <tr>
       <td>lda (int64_t)</td>
@@ -144,7 +144,7 @@ AspbStatus asdBlasHCmatinvBatched(
     <tr>
       <td>Ainv (aclTensor *)</td>
       <td>Output</td>
-      <td><ul><li>Output inverse matrix.</li><li>Supported data type: <code>COMPLEX32</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, n, n].</li></ul></td>
+      <td><ul><li>Output inverse matrix.</li><li>Supported data type: <code>COMPLEX32</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batchSize, n, n].</li></ul></td>
     </tr>
     <tr>
       <td>lda_inv (int64_t)</td>
