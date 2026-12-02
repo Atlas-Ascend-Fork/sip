@@ -186,6 +186,7 @@ AspbStatus asdBlasCmatinvBatched(
 - lda、lda_inv参数必须为正值且等于n；info参数在当前版本未启用，会被忽略。
 - 输入参数n小于等于256。
 - 输入参数batchSize小于等于3000。
+- 执行接口的n必须与创建plan时的n一致。当n大于等于32时，batchSize也必须与创建plan时的batchSize一致，否则执行失败，须重新创建plan；当n小于32时，执行batchSize可以与创建plan时不同。
 
 ## 调用示例
 

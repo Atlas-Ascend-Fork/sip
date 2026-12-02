@@ -173,6 +173,7 @@ AspbStatus asdBlasCmatinvBatched(
 - The `lda` and `lda_inv` parameters must be positive and equal to `n`. The `info` parameter is not enabled in the current version and is ignored.
 - The input parameter `n` is less than or equal to 256.
 - The input parameter `batchSize` is less than or equal to 3000.
+- The execution API must use the same `n` value that was used to create the plan. When `n >= 32`, `batchSize` must also match the plan value; otherwise, execution fails and the plan must be recreated. When `n < 32`, `batchSize` may differ from the value used to create the plan.
 
 ## Calling Example
 
