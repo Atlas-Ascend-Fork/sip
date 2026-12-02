@@ -154,7 +154,7 @@ AspbStatus asdBlasCsrot(
 
 ## Constraints
 
-- The number of input elements `n` is currently supported in the range [1, 2.50e+06].
+- The number of input elements `n` is currently supported in the range [1, (2^31-1)/2] (`INT32_MAX/2`); each complex element is carried as two `FLOAT32` elements internally.
 - The operator input shape is [n], and the output shape is [n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
