@@ -145,7 +145,7 @@ int main(int argc, char** argv)
     }
     std::cout << std::endl;
 
-    std::vector<int64_t> aShape = {tensorASize};
+    std::vector<int64_t> aShape = {n, n};
     std::vector<int64_t> xShape = {tensorXSize};
 
     aclTensor* inputA = nullptr;
