@@ -317,6 +317,7 @@ AspbStatus asdFftExecC2CSeparated(
   - All FFT input and output tensors must use contiguous row-major `ND` storage. The implementation consumes each tensor base storage address and does not interpret arbitrary view strides; non-contiguous tensor views are unsupported.
 - asdFftExecC2CSeparated
   The signal length ranges from 2 to 256.
+  - 3D `ASCEND_FFT_C2C_SEP` plans are not supported on Ascend 950PR/Ascend 950DT. For otherwise valid plan parameters, `asdFftMakePlan3D` returns `ACL_ERROR_INVALID_PARAM`.
 
 ## Calling Example
 

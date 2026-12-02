@@ -330,6 +330,7 @@ AspbStatus asdFftExecC2CSeparated(
   - 所有 FFT 输入和输出 tensor 必须使用连续的行主序 `ND` 存储。实现直接使用 tensor 的底层存储地址，不解析任意视图 stride，因此不支持非连续 tensor 视图。
 - asdFftExecC2CSeparated
   信号长度范围[2,256]。
+  - Ascend 950PR/950DT 不支持 3D `ASCEND_FFT_C2C_SEP` plan；其他 plan 参数合法时，`asdFftMakePlan3D` 返回 `ACL_ERROR_INVALID_PARAM`。
 
 ## 调用示例
 
