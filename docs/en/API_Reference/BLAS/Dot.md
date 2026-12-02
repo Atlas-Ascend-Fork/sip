@@ -178,7 +178,7 @@ AspbStatus asdBlasCdotc(
     <tr>
       <td>result (aclTensor *)</td>
       <td>Output</td>
-      <td><ul><li>Output result, corresponding to "result" in the formula.</li><li>Supported data type: <code>FLOAT32</code>, containing only one element.</li><li>Data format: <code>ND</code>.</li><li>shape: [1].</li></ul></td>
+      <td><ul><li>Output result, corresponding to "result" in the formula.</li><li>Supported data type for <code>asdBlasSdot</code>: <code>FLOAT32</code>; for <code>asdBlasCdotu</code> and <code>asdBlasCdotc</code>: <code>COMPLEX64</code>. The output contains one element.</li><li>Data format: <code>ND</code>.</li><li>shape: [1].</li></ul></td>
     </tr>
     </tbody>
     </table>

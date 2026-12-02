@@ -193,7 +193,7 @@ AspbStatus asdBlasCdotc(
     <tr>
       <td>result（aclTensor *）</td>
       <td>输出</td>
-      <td><ul><li>表示输出的结果，对应公式中的'result'。</li><li>数据类型支持FLOAT32，只包含一个元素。</li><li>数据格式支持ND。</li><li>shape为[1]。</li></ul></td>
+      <td><ul><li>表示输出的结果，对应公式中的'result'。</li><li>asdBlasSdot的数据类型支持FLOAT32；asdBlasCdotu和asdBlasCdotc的数据类型支持COMPLEX64。输出只包含一个元素。</li><li>数据格式支持ND。</li><li>shape为[1]。</li></ul></td>
     </tr>
     </tbody>
     </table>
