@@ -84,7 +84,8 @@
     | TensorName |  DataType  | DataFormat |      Shape      |
     | :--------: | :--------: | :--------: | :-------------: |
     |     x      |  float32   |     nd     |       [n]       |
-    |   alpha    |  float32   |     nd     |       [1]       |
+
+    `alpha` 为主机端 `float32` 标量参数，不是 Tensor 输入。
 
     ---
 
@@ -97,7 +98,8 @@
     | TensorName |   DataType   | DataFormat |      Shape      |
     | :--------: | :----------: | :--------: | :-------------: |
     |     x      |  complex64   |     nd     |       [n]       |
-    |   alpha    |   float32    |     nd     |       [1]       |
+
+    `alpha` 为主机端 `float32` 标量参数，不是 Tensor 输入。
 
     ---
 
@@ -110,4 +112,5 @@
     | TensorName |   DataType   | DataFormat |      Shape      |
     | :--------: | :----------: | :--------: | :-------------: |
     |     x      |  complex64   |     nd     |       [n]       |
-    |   alpha    |  complex64   |     nd     |       [1]       |
+
+    `alpha` 为主机端 `complex64` 标量参数，不是 Tensor 输入。
