@@ -63,12 +63,12 @@ AspbStatus asdBlasCgemm(
   const int64_t             m,
   const int64_t             n,
   const int64_t             k,
-  const std::complex<float> *alpha,
+  const std::complex<float> &alpha,
   aclTensor *               A,
   const int64_t             lda,
   aclTensor *               B,
   const int64_t             ldb,
-  const std::complex<float> *beta,
+  const std::complex<float> &beta,
   aclTensor *               C,
   const int64_t             ldc)
 ```
@@ -217,7 +217,7 @@ AspbStatus asdBlasCgemm(
       <td><ul><li>Input/output matrix, corresponding to "C" in the formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [m, n].</li></ul></td>
     </tr>
     <tr>
-      <td>alpha (std::complex&lt;float&gt; *)</td>
+      <td>alpha (std::complex&lt;float&gt; &amp;)</td>
       <td>Input</td>
       <td>Corresponds to alpha in the formula. A complex scalar used to multiply the result of the matrix multiplication.</td>
     </tr>
