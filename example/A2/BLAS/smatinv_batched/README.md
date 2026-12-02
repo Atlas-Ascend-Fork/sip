@@ -14,8 +14,8 @@
     $$
 
     其中：
-    - $A[k]$ 为实数方阵（行主序，lda = n），fp32 或 fp16
-    - 支持规模：n < 256，batchSize <= 3000
+    - $A[k]$ 为实数方阵（行主序，`lda = n`），fp32 或 fp16
+    - 支持规模：fp32 为 `1 <= n <= 256`，fp16 为 `1 <= n < 32`，`1 <= batchSize <= 3000`
 - 内部实现（对用户透明，按 n 与 batchSize 自动选择）：
   - n < 32：Smatinv Gauss-Jordan 消元 kernel（fp32/fp16 原生）
   - 32 <= n <= 256：SgetriBatched LU 分解求逆 kernel（fp32；fp16 升 fp32 计算后回转）
@@ -63,7 +63,7 @@
 
 ## 额外说明
 
-- 示例中 n=64/batch=2 为演示规模，可根据实际场景修改（n < 256）。
+- 示例中 n=64/batch=2 为演示规模，可根据实际场景修改（fp32 的 `1 <= n <= 256`）。
 - 对角加扰（对角占优）保证示例矩阵可逆；实际场景请保证输入矩阵非奇异（info 指示）。
 - PyTorch 场景接入请使用 `torch_sip.npu_inv`（自动路由到本算子，含反向），参考 sip_pta 侧 `test/blas/smatinv_batched.py` 与 docs。
 

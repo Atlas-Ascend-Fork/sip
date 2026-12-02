@@ -183,9 +183,9 @@ AspbStatus asdBlasSmatinvBatched(
 
 ## 约束说明
 
-- lda、lda_inv、info参数在当前版本实际未启用。
-- 输入参数n小于等于256。
-- 输入参数batchSize小于等于3000。
+- `lda`和`lda_inv`必须为正数且等于`n`，否则返回`ACL_ERROR_INVALID_PARAM`。`info`参数为预留参数，当前版本会忽略。
+- 输入参数`n`必须满足`1 <= n <= 256`。
+- 输入参数`batchSize`必须满足`1 <= batchSize <= 3000`。
 - 执行接口的n、batchSize必须与asdBlasMakeSmatinvBatchedPlan创建plan时的参数一致（n大于等于32时还要求batchSize一致），不一致时返回ACL_ERROR_INVALID_PARAM，须重新创建plan后再执行。
 - 内部实现自动按矩阵规模分流：n小于32走Gauss-Jordan消元kernel，n大于等于32走LU分解求逆kernel（其中n对16求余为0或8、且batchSize大于等于2或n小于等于128时，走每核独立矩阵的高性能kernel），对用户透明。
 

@@ -183,9 +183,9 @@ AspbStatus asdBlasSmatinvBatched(
 
 ## Constraints
 
-- The lda, lda_inv and info parameters are not actually used in the current version.
-- Input parameter n must be less than or equal to 256.
-- Input parameter batchSize must be less than or equal to 3000.
+- `lda` and `lda_inv` must be positive and equal to `n`; other leading dimensions are rejected with `ACL_ERROR_INVALID_PARAM`. The `info` parameter is reserved and is currently ignored.
+- Input parameter `n` must satisfy `1 <= n <= 256`.
+- Input parameter `batchSize` must satisfy `1 <= batchSize <= 3000`.
 - The n and batchSize passed to the execution API must be identical to those used when creating the plan with asdBlasMakeSmatinvBatchedPlan (batchSize must also match when n >= 32); otherwise ACL_ERROR_INVALID_PARAM is returned and the plan must be re-created before execution.
 - Internally, the implementation automatically dispatches by matrix size: Gauss-Jordan elimination kernel for n < 32, LU-decomposition-based inversion kernel for n >= 32 (with a high-performance per-core-matrix kernel for n%16 ∈ {0, 8} combined with batchSize >= 2 or n <= 128). This is transparent to users.
 

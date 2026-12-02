@@ -95,7 +95,7 @@ int main(int argc, char** argv)
     auto ret = Init(deviceId, &stream);
     CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("Init acl failed. ERROR: %d\n", ret); return ret);
 
-    // 演示规模: batch=2, n=64 (LU 分解路径); 可按需修改 (n < 256)
+    // 演示规模: batch=2, n=64 (LU 分解路径); 可按需修改 (fp32 的 1 <= n <= 256)
     const int64_t batch = 2;
     const int64_t n = 64;
     const int64_t lda = n;
