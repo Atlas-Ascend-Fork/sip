@@ -340,9 +340,9 @@ int main(int argc, char **argv)
         std::cout << std::endl;
     }
 
-    std::vector<int64_t> aShape = {tensorASize};
-    std::vector<int64_t> bShape = {tensorBSize};
-    std::vector<int64_t> cShape = {tensorCSize};
+    std::vector<int64_t> aShape = {m, m};
+    std::vector<int64_t> bShape = {m, n};
+    std::vector<int64_t> cShape = {m, n};
 
     aclTensor *inputA = nullptr;
     aclTensor *inputB = nullptr;
