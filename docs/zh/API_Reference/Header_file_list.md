@@ -28,7 +28,7 @@
     </tr>
     <tr>
       <td>include/domain/rs_api.h</td>
-      <td>插值算子类接口定义。</td>
+      <td>面向雷达信号处理等领域的专用算子类接口定义。</td>
     </tr>
     <tr>
       <td>include/filter_api.h</td>

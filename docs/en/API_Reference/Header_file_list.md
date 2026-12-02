@@ -30,7 +30,7 @@
     </tr>
     <tr>
       <td>include/domain/rs_api.h</td>
-      <td>Defines the interfaces of the interpolation operator class.</td>
+      <td>Defines the interfaces of the Domain-specific operator class, such as radar signal processing.</td>
     </tr>
     <tr>
       <td>include/filter_api.h</td>
