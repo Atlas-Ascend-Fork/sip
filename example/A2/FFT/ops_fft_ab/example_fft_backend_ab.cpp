@@ -143,13 +143,32 @@ static AspbStatus ProbeOpsFftBackend(int n, int batch, const std::vector<c64>& i
     const int64_t strides[2] = {n, 1};
     void* inDev = nullptr;
     void* outDev = nullptr;
-    aclrtMalloc(&inDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST);
-    aclrtMalloc(&outDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST);
+    // 设备内存分配失败时释放已申请资源并返回错误，避免空设备指针被后续接口使用（issue #584）
+    if (aclrtMalloc(&inDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) != ::ACL_SUCCESS) {
+        aclrtDestroyStream(stream);
+        if (wsDev != nullptr) {
+            aclrtFree(wsDev);
+        }
+        asdFftDestroy(handle);
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    if (aclrtMalloc(&outDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) != ::ACL_SUCCESS) {
+        aclrtFree(inDev);
+        aclrtDestroyStream(stream);
+        if (wsDev != nullptr) {
+            aclrtFree(wsDev);
+        }
+        asdFftDestroy(handle);
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     aclTensor* inT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, inDev);
     aclTensor* outT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, outDev);
 
     status = asdFftExecC2C(handle, inT, outT);
-    aclrtSynchronizeStream(stream);
+    // 同步失败不得被静默吞掉：exec 已失败时保留其错误码，否则升级为内部错误（issue #584）
+    if (aclrtSynchronizeStream(stream) != ::ACL_SUCCESS && status == ErrorType::ACL_SUCCESS) {
+        status = ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
 
     aclDestroyTensor(inT);
     aclDestroyTensor(outT);
