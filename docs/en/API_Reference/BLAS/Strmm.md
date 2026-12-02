@@ -196,6 +196,7 @@ AspbStatus asdBlasStrmm(
   - When side = ASDBLAS_SIDE_LEFT, the operator input shapes are [m, m] and [m, n], and the output shape is [m, n].
   - When side = ASDBLAS_SIDE_RIGHT, the operator input shapes are [n, n] and [m, n], and the output shape is [m, n].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
+  - Passing an enum value outside the supported domain for `side`, `uplo`, or `trans` returns `ACL_ERROR_INVALID_PARAM`.
 
 ## Calling Example
 

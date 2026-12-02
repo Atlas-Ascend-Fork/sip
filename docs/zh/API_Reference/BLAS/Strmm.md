@@ -209,6 +209,7 @@ AspbStatus asdBlasStrmm(
   - 当side = ASDBLAS_SIDE_LEFT时，算子输入shape为[m,m]、[m,n]，输出shape为[m,n]。
   - 当side = ASDBLAS_SIDE_RIGHT时，算子输入shape为[n,n]、[m,n]，输出shape为[m，n]。
   - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
+  - `side`、`uplo`或`trans`超出本接口支持的枚举范围时，返回`ACL_ERROR_INVALID_PARAM`。
 
 ## 调用示例
 
