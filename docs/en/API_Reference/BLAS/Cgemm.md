@@ -230,6 +230,7 @@ AspbStatus asdBlasCgemm(
 ## Constraints
 
 - The number of input elements `m`, `n`, and `k` is currently supported in the range [1, 8192].
+- For the same handle, `transa`, `transb`, `m`, `n`, `k`, `lda`, `ldb`, and `ldc` passed to `asdBlasCgemm` must match the values passed to `asdBlasMakeCgemmPlan`. A mismatch is rejected by the plan-match check with `ACL_ERROR_INVALID_PARAM`.
 - The operator input data is in column-major order. The input shapes are [m, k], [k, n], and [m, n], and the output shape is [m, n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 

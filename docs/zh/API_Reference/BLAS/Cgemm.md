@@ -248,6 +248,7 @@ AspbStatus asdBlasCgemm(
 ## 约束说明
 
 - 输入的元素个数m，n，k当前覆盖支持[1,8192]。
+- 同一 handle 上，`asdBlasCgemm` 执行调用中的 `transa`、`transb`、`m`、`n`、`k`、`lda`、`ldb`、`ldc` 必须与 `asdBlasMakeCgemmPlan` 创建 plan 时传入的值逐项一致；plan 参数匹配检查发现不一致时，执行调用返回 `ACL_ERROR_INVALID_PARAM`。
 - 算子输入数据为列主序，输入shape为[m,k]、[k,n]、[m,n]，输出shape为[m,n]。
 - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
 
