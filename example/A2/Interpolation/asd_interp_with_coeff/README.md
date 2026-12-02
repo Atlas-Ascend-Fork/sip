@@ -9,16 +9,16 @@
 - 算子功能：支持向量插值操作能力，主要用于数据符号的信道估计，或者均衡系数插值。
 - 计算公式：
     $$
-    y[b,i] = \sum_{j=0}^{L-1} \text{coefficient}[b,i,j] \cdot x[b, \text{base}[b,i] + j]
+    y[b,i,j] = \sum_{k=0}^{nRs-1} \text{coefficient}[b,i,k] \cdot x[b,k,j]
     $$
 
-    其中：
-    - $x$: 输入复数信号（批量）
-    - $\text{coefficient}$: 插值系数矩阵（批量）
-    - $y$: 输出复数信号（批量）
-    - $b = 0, 1, \dots, B-1$ 为批次索引
-    - $i = 0, 1, \dots, M-1$ 为输出位置索引
-    - $j = 0, 1, \dots, L-1$ 为系数索引
+    其中 $x$ 的shape为 `[batch, nRs, totalSubcarrier]`，
+    $\text{coefficient}$ 的shape为 `[batch, 14-nRs, nRs]`，
+    $y$ 的shape为 `[batch, 14-nRs, totalSubcarrier]`。求和沿参考信号维 $nRs$ 进行。
+    - $b = 0, 1, \dots, batch-1$ 为批次索引
+    - $i = 0, 1, \dots, 14-nRs-1$ 为输出位置索引
+    - $j = 0, 1, \dots, totalSubcarrier-1$ 为子载波索引
+    - $k = 0, 1, \dots, nRs-1$ 为参考信号索引
 
 ## 使用说明
 
