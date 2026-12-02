@@ -17,9 +17,9 @@
 
 - API function:\
 `asdBlasMakeColwiseMulPlan`: initializes the ColwiseMul operator configuration for the handle.\
-`asdBlasColwiseMul`: performs column-wise element-wise multiplication of a complex matrix and a complex vector, and returns a complex matrix with the same shape and size as the input matrix.
+`asdBlasColwiseMul`: performs element-wise multiplication of each column of a complex matrix by a complex vector, and returns a complex matrix with the same shape and size as the input matrix.
 - Formula:
- ![Formula](../figures/colwise.png)
+For a matrix `A` with shape `[m,n]` and a vector `X` with shape `[m]`, each element in row `i` is multiplied by `X[i]`: $B_{ij}=A_{ij}\times X_i$ for $0 \le i < m$ and $0 \le j < n$.
   Example:\
 The input `A` is:\
 [ [ 1+1i, 1+1i ],\

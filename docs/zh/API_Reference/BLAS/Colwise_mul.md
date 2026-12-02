@@ -30,9 +30,9 @@
 
 - 接口功能：\
 asdBlasMakeColwiseMulPlan：初始化该句柄对应的ColwiseMul算子配置。\
-asdBlasColwiseMul：复数矩阵与复数向量按列逐点乘，返回一个和输入矩阵同样形状大小的复数矩阵。
+asdBlasColwiseMul：将复数矩阵的每一列分别与复数向量按元素相乘，返回一个和输入矩阵同样形状大小的复数矩阵。
 - 计算公式：\
- ![公式](../figures/colwise.png)
+对于 shape 为 `[m,n]` 的矩阵 `A` 和 shape 为 `[m]` 的向量 `X`，矩阵第 `i` 行的每个元素都与 `X[i]` 相乘：$B_{ij}=A_{ij}\times X_i$，其中 $0 \le i < m$ 且 $0 \le j < n$。
   示例：\
 输入“A”为：\
 [ [ 1+1i, 1+1i ],\
