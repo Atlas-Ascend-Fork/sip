@@ -416,3 +416,32 @@ TEST(TestFftIstftHost, ExecRejectUnplannedHandle)
     TensorContext context;
     OpTestEnd(0, context, stream);
 }
+
+// 非 istft 的裸 1D C2R plan 句柄调 asdFftExecIstft 必须拒绝（issue #608）：istft plan 的
+// fftType 恒为 C2C（returnComplex=false 在 makePlan 参数检查阶段强制改写为 true），
+// 原 MatchIstftC2R else 分支删除后由显式 fftType 守卫保持拦截口径，错误码不变
+TEST(TestFftIstftHost, ExecRejectNonIstftC2RPlanHandle)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* inputAddr = nullptr;
+    void* windowAddr = nullptr;
+    void* outputAddr = nullptr;
+    aclTensor* input = MakeInputTensor(1, 128, 6, aclDataType::ACL_COMPLEX64, &inputAddr);
+    ASSERT_NE(input, nullptr);
+    aclTensor* window = MakeWindowTensor(128, aclDataType::ACL_FLOAT, &windowAddr);
+    ASSERT_NE(window, nullptr);
+    aclTensor* output = MakeOutputTensor(1, 160, 2, aclDataType::ACL_COMPLEX64, &outputAddr);
+    ASSERT_NE(output, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdFftMakePlan1D(handle, 128, asdFftType::ASCEND_FFT_C2R, asdFftDirection::ASCEND_FFT_FORWARD, 6),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftExecIstft(handle, input, window, output), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    DestroyAclTensorWithAddr(window, windowAddr);
+    DestroyAclTensorWithAddr(output, outputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}

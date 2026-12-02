@@ -132,50 +132,6 @@ void InitIstftSteps(FFTPlan& plan, struct IstftDesc& istftAnyParms)
     plan.markInitialized();
 }
 
-// c2r 运行前参数校验
-bool MatchIstftC2R(const FFTPlan& plan, const aclTensor* input)
-{
-    aclDataType dataType = aclDataType::ACL_DT_UNDEFINED;
-    auto ret = aclGetDataType(input, &dataType);
-    if (ret != ::ACL_SUCCESS || dataType != aclDataType::ACL_COMPLEX64) {
-        ASDSIP_LOG(ERROR) << "Invalid input or invalid input dtype! Only Support complex64!";
-        return false;
-    }
-
-    int64_t* realInputDims = nullptr;
-    uint64_t realDim = 0;
-    ret = aclGetViewShape(input, &realInputDims, &realDim);
-    if (ret != ::ACL_SUCCESS || realDim != INPUT_SUPPORTED_DIM) {
-        if (realInputDims != nullptr) {
-            delete[] realInputDims;
-            realInputDims = nullptr;
-        }
-        ASDSIP_LOG(ERROR) << "Invalid input! Only 3-dimensional tensors are supported!";
-        return false;
-    }
-
-    int64_t channel = realInputDims[CHANNEL_DIM];
-    int64_t fftSize = realInputDims[FFT_SIZE_DIM];
-    int64_t nFrames = realInputDims[N_FRAME_DIM];
-
-    delete[] realInputDims;
-    realInputDims = nullptr;
-
-    // 校验 俩次的input shape是否一样
-    if (channel != plan.istftDesc.channel || fftSize != plan.istftDesc.fftSize || nFrames != plan.istftDesc.nFrames) {
-        ASDSIP_LOG(ERROR) << "The input shape is not equal to the shape recorded by plan!";
-        return false;
-    }
-
-    // 校验1d fft n_fft 和 fft_size 关系约束
-    if (fftSize != (plan.fftSizes[0] / ISTFT_K_FACTOR_2 + 1)) {
-        ASDSIP_LOG(ERROR) << "Invalid input shape!";
-        return false;
-    }
-
-    return true;
-}
-
 // c2c 运行前参数校验
 bool MatchIstftC2C(const FFTPlan& plan, const aclTensor* input)
 {
@@ -608,12 +564,14 @@ AspbStatus asdFftExecIstft(asdFftHandle handle, const aclTensor* input, const ac
     }
     FFTPlan& plan = FFTPlanCache::getPlan(handle);
 
-    // plan and input check
-    if (plan.fftType == asdFftType::ASCEND_FFT_C2C) {
-        ASDSIP_ECHECK(MatchIstftC2C(plan, input), "input does not match c2c plan", ErrorType::ACL_ERROR_INVALID_PARAM);
-    } else {
-        ASDSIP_ECHECK(MatchIstftC2R(plan, input), "input does not match c2r plan", ErrorType::ACL_ERROR_INVALID_PARAM);
-    }
+    // istft plan 由 asdFftIstftMakePlan 创建，returnComplex=false 已在 IstftParamsCheck
+    // 无条件强制改写为 true，plan.fftType 恒为 C2C；原 else 分支（MatchIstftC2R）仅能被
+    // 非 istft 的裸 C2R plan 句柄触达且必被 istftDesc 比对拒绝，其契约自相矛盾
+    // （fftSize 维须同时等于 nFft 与 nFft/2+1），删除死代码并显式拒绝非 C2C plan 保持
+    // 拦截口径（issue #608）
+    ASDSIP_ECHECK(plan.fftType == asdFftType::ASCEND_FFT_C2C, "plan is not an istft c2c plan",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(MatchIstftC2C(plan, input), "input does not match c2c plan", ErrorType::ACL_ERROR_INVALID_PARAM);
 
     // window and out check
     ASDSIP_ECHECK(IstftWindowAndOutTensorCheck(plan.istftDesc, windowOpt, output), "Invalid window or out param!",
