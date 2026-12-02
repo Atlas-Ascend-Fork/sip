@@ -104,7 +104,7 @@ AspbStatus asdMul(
 
 ## Constraints
 
-  - The number of input elements `n` is theoretically supported in the range [1, 9.22e+18].
+  - The input element count `n` must be positive and fit the public `int` parameter (up to 2,147,483,647 on supported builds).
 
 ## Calling Example
 
