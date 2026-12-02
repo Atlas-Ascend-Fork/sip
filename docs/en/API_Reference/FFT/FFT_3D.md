@@ -280,25 +280,25 @@ AspbStatus asdFftExecC2CSeparated(
       <td>inputReal (aclTensor *)</td>
       <td>Input</td>
       <td><ul><li>Real part of "x" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
-      <li>Input shape: (batchSize, fftSize).</li></ul></td>
+      <li>Input shape: (batchSize, fftSizeX, fftSizeY, fftSizeZ).</li></ul></td>
     </tr>
     <tr>
       <td>inputImag (aclTensor *)</td>
       <td>Input</td>
       <td><ul><li>Imaginary part of "x" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
-      <li>Input shape: (batchSize, fftSize).</li></ul></td>
+      <li>Input shape: (batchSize, fftSizeX, fftSizeY, fftSizeZ).</li></ul></td>
     </tr>
     <tr>
       <td>outputReal (aclTensor *)</td>
       <td>Output</td>
       <td><ul><li>Real part of "y" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
-      <li>Output shape: (batchSize, fftSize).</li></ul></td>
+      <li>Output shape: (batchSize, fftSizeX, fftSizeY, fftSizeZ).</li></ul></td>
     </tr>
     <tr>
       <td>outputImag (aclTensor *)</td>
       <td>Output</td>
       <td><ul><li>Imaginary part of "y" in the formula.</li><li>Supported data type: <code>FLOAT32</code>.</li><li>Data format: <code>ND</code>.</li>
-      <li>Output shape: (batchSize, fftSize).</li></ul></td>
+      <li>Output shape: (batchSize, fftSizeX, fftSizeY, fftSizeZ).</li></ul></td>
     </tr>
     </tbody>
     </table>
