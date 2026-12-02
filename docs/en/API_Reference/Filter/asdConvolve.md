@@ -97,7 +97,7 @@ AspbStatus asdConvolve(
 
 ## Constraints
 
-None
+`signal`, `kernel`, and `output` must be contiguous in memory. Non-contiguous tensor views are not supported.
 
 ## Calling Example
 

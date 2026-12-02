@@ -110,7 +110,7 @@ AspbStatus asdConvolve(
 
 ## 约束说明
 
-无
+`signal`、`kernel` 和 `output` 均须连续存储。`asdConvolve` 不支持非连续 Tensor 视图。
 
 ## 调用示例
 
