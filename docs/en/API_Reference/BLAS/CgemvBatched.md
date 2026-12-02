@@ -170,8 +170,8 @@ AspbStatus asdBlasCgemvBatched(
     </tr>
     <tr>
       <td>y (aclTensor *)</td>
-      <td>Input/Output</td>
-      <td><ul><li>Corresponds to "y" in the formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>When "trans" is set to non-transpose: shape: [batchCount, m].</li><li>When "trans" is set to conjugate transpose: shape: [batchCount, n].</li></ul></td>
+      <td>Output</td>
+      <td><ul><li>Output vector, corresponding to "y" in the formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>When "trans" is set to non-transpose: shape: [batchCount, m].</li><li>When "trans" is set to conjugate transpose: shape: [batchCount, n].</li></ul></td>
     </tr>
     <tr>
       <td>incy (int64_t)</td>

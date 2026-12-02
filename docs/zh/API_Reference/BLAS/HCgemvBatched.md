@@ -184,8 +184,8 @@ AspbStatus asdBlasHCgemvBatched(
     </tr>
     <tr>
       <td>y（aclTensor *）</td>
-      <td>输入/输出</td>
-      <td><ul><li>对应公式中的'y'。</li><li>数据类型支持COMPLEX32。</li><li>数据格式支持ND。</li><li>当“trans”取值为非转置：shape为[batchCount,m]。</li><li>当“trans”取值为共轭转置：shape为[batchCount, n]。</li></ul></td>
+      <td>输出</td>
+      <td><ul><li>输出向量，对应公式中的'y'。</li><li>数据类型支持COMPLEX32。</li><li>数据格式支持ND。</li><li>当“trans”取值为非转置：shape为[batchCount,m]。</li><li>当“trans”取值为共轭转置：shape为[batchCount, n]。</li></ul></td>
     </tr>
     <tr>
       <td>incy（int64_t）</td>
