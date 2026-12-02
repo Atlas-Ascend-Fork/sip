@@ -42,7 +42,7 @@ After the `rsInterpolationBySinc` operator is called, the output `outputTensor` 
 
 ## Function Prototype
 
-To use the `rsInterpolationBySinc` operator, first call the `rsInterpolationBySincGetWorkspaceSize` API to obtain the required workspace size and the executor that contains the operator computation flow, and then call the `rsInterpolationBySinc` API to execute the computation.
+To use the `rsInterpolationBySinc` operator, first call the `rsInterpolationBySincGetWorkspaceSize` API to obtain the required workspace size, and then call the `rsInterpolationBySinc` API to execute the computation.
 
 ```Cpp
 AspbStatus rsInterpolationBySincGetWorkspaceSize(
@@ -83,7 +83,7 @@ AspbStatus rsInterpolationBySinc(
     <tr>
       <td>workspaceSize (size_t &)</td>
       <td>Output</td>
-      <td>Address of the workspace.</td>
+      <td>Workspace size required by the operator, in bytes.</td>
     </tr>
   </tbody>
     </table>
