@@ -51,7 +51,7 @@ AspbStatus asdBlasSsyr(
   asdBlasHandle         handle,
   asdBlasFillMode_t     uplo,
   const int64_t         n,
-  const float *         alpha,
+  const float &         alpha,
   aclTensor *           x,
   const int64_t         incx,
   aclTensor *           A,
@@ -118,7 +118,7 @@ AspbStatus asdBlasSsyr(
       <td>Number of elements in vector x, and the number of rows and columns of matrix A.</td>
     </tr>
     <tr>
-      <td>alpha (float *)</td>
+      <td>alpha (const float &)</td>
       <td>Input</td>
       <td>alpha in the formula, a scalar, the scaling factor for the vector product.</td>
     </tr>
