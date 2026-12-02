@@ -165,12 +165,12 @@ AspbStatus asdBlasStrmv(
     <tr>
       <td>lda (int64_t)</td>
       <td>Input</td>
-      <td>Element stride of tensor A.</td>
+      <td>Element stride of tensor A (constrained to <code>n</code> in the current version).</td>
     </tr>
     <tr>
       <td>incx (int64_t)</td>
       <td>Input</td>
-      <td>Element stride in vector <code>x</code>.</td>
+      <td>Element stride in vector <code>x</code> (constrained to <code>1</code> in the current version).</td>
     </tr>
     </tbody>
     </table>
@@ -182,6 +182,7 @@ AspbStatus asdBlasStrmv(
 
   - The number of input elements `n` is currently supported in the range [1, 8192].
   - The input shapes of the operator are [n, n] and [n], and the output shape is [n].
+  - The current version requires `lda = n` and `incx = 1`.
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
 ## Calling Example
