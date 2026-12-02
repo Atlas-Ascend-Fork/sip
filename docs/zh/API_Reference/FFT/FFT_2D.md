@@ -128,6 +128,8 @@ AspbStatus asdFftExecR2C(
 
   返回状态码，具体参见[SiP返回码](../../context/sip_return_codes.md)。
 
+  每个句柄只能通过 `asdFftMakePlan1D`、`asdFftMakePlan2D` 或 `asdFftMakePlan3D` 接口初始化一次。对已初始化的句柄再次调用这些接口中的任意一个时，返回 `ACL_ERROR_INVALID_PARAM`。
+
 ## asdFftExecC2C
 
 - **参数说明：**

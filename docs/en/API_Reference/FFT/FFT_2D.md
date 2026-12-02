@@ -115,6 +115,8 @@ AspbStatus asdFftExecR2C(
 
   For details about the return values, see [SiP Return Codes](../../context/sip_return_codes.md).
 
+  Each handle may be initialized only once by the `asdFftMakePlan1D`, `asdFftMakePlan2D`, or `asdFftMakePlan3D` APIs. Reusing an initialized handle with any of these APIs returns `ACL_ERROR_INVALID_PARAM`.
+
 ## asdFftExecC2C
 
 - **Parameter description:**
