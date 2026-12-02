@@ -250,7 +250,8 @@ void printTensor(const std::complex<float> *tensorData, int64_t rows, int64_t co
 {
     for (int64_t i = 0; i < rows; i++) {
         for (int64_t j = 0; j < cols; j++) {
-            std::cout << tensorData[i * cols + j] << " ";
+            // A 按列主序存储：元素 (i, j) 位于 j * rows + i。
+            std::cout << tensorData[j * rows + i] << " ";
         }
         std::cout << std::endl;
     }
@@ -301,10 +302,10 @@ int CreateAclTensor(const std::vector<T> &hostData, const std::vector<int64_t> &
     ret = aclrtMemcpy(*deviceAddr, size, hostData.data(), size, ACL_MEMCPY_HOST_TO_DEVICE);
     CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); return ret);
 
-    // 计算连续tensor的strides
+    // 计算矩阵 A 的列主序 strides
     std::vector<int64_t> strides(shape.size(), 1);
-    for (int64_t i = shape.size() - 2; i >= 0; i--) {
-        strides[i] = shape[i + 1] * strides[i + 1];
+    for (size_t i = 1; i < shape.size(); i++) {
+        strides[i] = shape[i - 1] * strides[i - 1];
     }
 
     // 调用aclCreateTensor接口创建aclTensor
@@ -344,7 +345,7 @@ int main(int argc, char **argv)
     tensorInAData.resize(aSize);
     for (int64_t i = 0; i < m; i++) {
         for (int64_t j = 0; j < n; j++) {
-            tensorInAData[i * n + j] = std::complex<float>(i + 0.0, i + 0.0);
+            tensorInAData[j * m + i] = std::complex<float>(i + 0.0, i + 0.0);
         }
     }
     std::vector<std::complex<float>> tensorInXData;
