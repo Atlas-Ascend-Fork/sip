@@ -118,7 +118,7 @@ AspbStatus asdBlasCgerc(
       <td>Number of complex elements in vector y and the number of columns of matrix A.</td>
     </tr>
     <tr>
-      <td>alpha (std::complex&lt;float&gt; *)</td>
+      <td>alpha (const std::complex&lt;float&gt; &amp;)</td>
       <td>Input</td>
       <td><ul><li>Alpha in the formula, the input complex scalar.</li><li>Supported data type: <code>COMPLEX64</code>.</li></ul></td>
     </tr>
