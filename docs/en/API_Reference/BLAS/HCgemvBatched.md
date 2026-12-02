@@ -25,7 +25,7 @@
 
   $$
 
-  where `op` indicates whether matrix A undergoes a conjugate transpose or non-transpose operation.\
+  where `op(A)` can be A (no transpose), A^T (transpose), or A^H (conjugate transpose).\
   Example:\
   The input `A[i]` is:\
   [   [ 1+i, 1+2i ],\

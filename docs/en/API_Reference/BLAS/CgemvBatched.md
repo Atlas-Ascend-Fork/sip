@@ -25,7 +25,7 @@
 
   $$
 
-  where op indicates whether matrix A undergoes a Conjugate Transpose or no transpose operation. \
+  where `op(A)` can be A (no transpose), A^T (transpose), or A^H (conjugate transpose). \
   Example: \
 The input `inTensorA[i]` is: \
 [   [ 1+i, 1+2i ],\
