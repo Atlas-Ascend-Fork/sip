@@ -232,7 +232,8 @@ AspbStatus asdBlasCscal(
 
 ## 约束说明
 
-- 输入的元素个数当前支持[1,6.71e+06]。
+- `asdBlasSscal` 的 `n` 当前支持范围为[1, 2^31-1]（INT32_MAX）。
+- `asdBlasCsscal` 和 `asdBlasCscal` 的 `n` 当前支持范围为[1, (2^31-1)/2]（INT32_MAX/2）；复数向量在底层按 2n 个 FLOAT32 元素承载。
 - 算子输入shape为[n]，输出shape为[n]。
 - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
 

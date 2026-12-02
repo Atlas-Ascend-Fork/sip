@@ -217,7 +217,8 @@ AspbStatus asdBlasCscal(
 
 ## Constraints
 
-- The number of input elements is currently supported in the range [1, 6.71e+06].
+- `asdBlasSscal` supports `n` in the range [1, 2^31-1] (`INT32_MAX`).
+- `asdBlasCsscal` and `asdBlasCscal` support `n` in the range [1, (2^31-1)/2] (`INT32_MAX/2`); complex vectors are carried as `2n` `FLOAT32` elements internally.
 - The operator input shape is [n], and the output shape is [n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
