@@ -159,7 +159,8 @@ AspbStatus asdBlasCswap(
 ## Constraints
 
   - The input and output data formats, data types, and shapes must remain consistent.
-  - The number of input elements `n` is currently supported in the range [1, 6.71e+07].
+  - For `asdBlasSswap`, `n` is currently supported in the range [1, 2^31 - 1] (`INT32_MAX`).
+  - For `asdBlasCswap`, `n` is currently supported in the range [1, (2^31 - 1) / 2] (`INT32_MAX / 2`), because each complex element is carried as two `FLOAT32` elements internally.
   - The operator input shapes are [n] and [n], and the output shapes are [n] and [n].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
