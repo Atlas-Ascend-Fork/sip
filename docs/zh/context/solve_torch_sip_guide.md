@@ -90,6 +90,8 @@ x.backward(torch.randn_like(x))               # 上游梯度 dL/dX
 with torch.no_grad():
     x = torch_sip.solve(a, b)          # 前向（保存 X 供反向使用）
 
+# 上游梯度 dL/dX（手动反向调用必须显式提供 gX）
+gx = torch.randn_like(x)
 with torch.no_grad():
     gb, ga = torch_sip.solve_backward(a, x, gx)   # gB 同 X 形状, gA [batch, n, n]
 ```
