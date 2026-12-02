@@ -145,7 +145,7 @@ AspbStatus asdBlasCgerc(
     </tr>
     <tr>
       <td>A (aclTensor *)</td>
-      <td>Input</td>
+      <td>Input/Output</td>
       <td><ul><li>Corresponds to "A" in the corresponding formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [m, n].</li></ul></td>
     </tr>
     <tr>
