@@ -108,6 +108,52 @@ AspbStatus asdConvolve(
 
   返回状态码，具体参见[SiP返回码](../../context/sip_return_codes.md)。
 
+## asdConvolveGetWorkspaceSize
+
+- **函数原型：**
+
+```Cpp
+AspbStatus asdConvolveGetWorkspaceSize(
+  int64_t signalLen,
+  int64_t kernelLen,
+  size_t &size)
+```
+
+- **参数说明：**
+
+  <table style="undefined;table-layout: fixed; width: 880px"><colgroup>
+    <col style="width: 250px">
+    <col style="width: 120px">
+    <col style="width: 510px">
+  </colgroup>
+  <thead>
+      <tr>
+        <th>参数名</th>
+        <th>输入/输出</th>
+        <th>描述</th>
+      </tr></thead>
+  <tbody>
+    <tr>
+      <td>signalLen（int64_t）</td>
+      <td>输入</td>
+      <td>输入信号长度，必须大于0。</td>
+    </tr>
+    <tr>
+      <td>kernelLen（int64_t）</td>
+      <td>输入</td>
+      <td>卷积核长度，必须大于0。</td>
+    </tr>
+    <tr>
+      <td>size（size_t &amp;）</td>
+      <td>输出</td>
+      <td><code>asdConvolve</code> 所需的Workspace大小，单位为字节。</td>
+    </tr>
+    </tbody>
+    </table>
+- **返回值**：
+
+  返回状态码，具体参见[SiP返回码](../../context/sip_return_codes.md)。
+
 ## 约束说明
 
 `signal`、`kernel` 和 `output` 均须连续存储。`asdConvolve` 不支持非连续 Tensor 视图。

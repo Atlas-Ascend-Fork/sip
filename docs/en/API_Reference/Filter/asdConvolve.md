@@ -95,6 +95,52 @@ AspbStatus asdConvolve(
 
   For details about the return values, see [SiP Return Codes](../../context/sip_return_codes.md).
 
+## asdConvolveGetWorkspaceSize
+
+- **Function Prototype:**
+
+```Cpp
+AspbStatus asdConvolveGetWorkspaceSize(
+  int64_t signalLen,
+  int64_t kernelLen,
+  size_t &size)
+```
+
+- **Parameter description:**
+
+  <table style="undefined;table-layout: fixed; width: 880px"><colgroup>
+    <col style="width: 250px">
+    <col style="width: 120px">
+    <col style="width: 510px">
+  </colgroup>
+  <thead>
+      <tr>
+        <th>Parameter</th>
+        <th>Input/Output</th>
+        <th>Description</th>
+      </tr></thead>
+  <tbody>
+    <tr>
+      <td>signalLen (int64_t)</td>
+      <td>Input</td>
+      <td>Length of the input signal. The value must be greater than 0.</td>
+    </tr>
+    <tr>
+      <td>kernelLen (int64_t)</td>
+      <td>Input</td>
+      <td>Length of the convolution kernel. The value must be greater than 0.</td>
+    </tr>
+    <tr>
+      <td>size (size_t &amp;)</td>
+      <td>Output</td>
+      <td>Required workspace size in bytes for <code>asdConvolve</code>.</td>
+    </tr>
+    </tbody>
+    </table>
+- **Return value:**
+
+  Returns a status code. For details about the return values, see [SiP Return Codes](../../context/sip_return_codes.md).
+
 ## Constraints
 
 `signal`, `kernel`, and `output` must be contiguous in memory. Non-contiguous tensor views are not supported.
