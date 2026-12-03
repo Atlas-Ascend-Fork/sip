@@ -508,8 +508,14 @@ AspbStatus asdFftIstftMakePlan(asdFftHandle handle, const aclTensor* input, cons
                                const bool normalized, const bool onesidedOpt, int64_t lengthOpt,
                                const bool returnComplex)
 {
-    ASDSIP_ECHECK(FFTPlanCache::doesPlanExist(handle), "fft istft get cached plan failed.",
-                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 入口存在性查询与 asdFftCreate/asdFftDestroy 互斥（issue #715）：plans 容器的无锁读
+    // 与并发 insert/erase 构成数据竞争（UB）；此处尚未持有任何锁，与下方 MakePlan1DFft
+    // 内部的加锁无自锁风险
+    {
+        std::lock_guard<std::mutex> lock(fft_mtx);
+        ASDSIP_ECHECK(FFTPlanCache::doesPlanExist(handle), "fft istft get cached plan failed.",
+                      ErrorType::ACL_ERROR_INVALID_PARAM);
+    }
 
     struct IstftDesc istftAnyParms = {0,
                                       0,
@@ -533,13 +539,20 @@ AspbStatus asdFftIstftMakePlan(asdFftHandle handle, const aclTensor* input, cons
     ASDSIP_ECHECK(MakePlan1DFft(handle, istftAnyParms), "fft istft make plan failed.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-    FFTPlan& plan = FFTPlanCache::getPlan(handle);
-    // 对共享 plan 的突变段加锁（issue #188）：istftDesc 赋值与 InitIstftSteps 对
+    // 对共享 plan 的查询与突变段加锁（issue #188/#715）：istftDesc 赋值与 InitIstftSteps 对
     // plan.steps 的 push_back/swap 须与各 exec 入口互斥，避免并发数据竞争；
+    // getPlan 亦须在锁内完成——MakePlan1DFft 释放锁后 handle 可能已被并发 asdFftDestroy
+    // 销毁，无锁的 plans.at(handle) 会抛 std::out_of_range 穿透 extern "C" 边界导致宿主
+    // terminate；锁内先复核存在性再取 plan，使查询与突变对 create/destroy 原子。
     // 注意不能包住整个函数——上方 MakePlan1DFft 已调用持非递归 fft_mtx 的
     // asdFftMakePlan1D，外层再加锁会自锁死锁
     {
         std::lock_guard<std::mutex> lock(fft_mtx);
+        if (!FFTPlanCache::doesPlanExist(handle)) {
+            ASDSIP_LOG(ERROR) << "fft istft cached plan destroyed concurrently.";
+            return ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
+        FFTPlan& plan = FFTPlanCache::getPlan(handle);
         plan.istftDesc = istftAnyParms;
 
         // getIstftCore 初始化失败会抛异常，在 API 边界统一翻译为错误码（issue #131 同类加固）

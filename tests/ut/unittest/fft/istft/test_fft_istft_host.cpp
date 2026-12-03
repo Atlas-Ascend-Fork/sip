@@ -445,3 +445,24 @@ TEST(TestFftIstftHost, ExecRejectNonIstftC2RPlanHandle)
     TensorContext context;
     OpTestEnd(0, context, stream);
 }
+
+// 已销毁句柄调 asdFftIstftMakePlan 必须返回错误码而非崩溃（issue #715）：plan 缓存查询
+// 与 create/destroy 互斥后，destroyed handle 在入口存在性检查即被拒绝，不进入 getPlan；
+// 并发 create/destroy 交叉场景的容器数据竞争与 out_of_range 穿透由锁内复核消灭（无法在
+// 单线程 UT 中确定性复现竞争窗口，见 PR 说明）
+TEST(TestFftIstftHost, PlanRejectDestroyedHandle)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* inputAddr = nullptr;
+    aclTensor* input = MakeInputTensor(1, 128, 6, aclDataType::ACL_COMPLEX64, &inputAddr);
+    ASSERT_NE(input, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    asdFftDestroy(handle);
+    EXPECT_EQ(asdFftIstftMakePlan(handle, input, 128, 32, 128, true, false, false, 0, true),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
