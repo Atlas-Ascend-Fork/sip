@@ -81,6 +81,11 @@ add_library(test_src_fft_workspace_neg OBJECT
 add_library(test_src_thetensor_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/base/thetensor/test_thetensor_negative.cpp)
 
+# blasplan FreeTensor 判空守卫负向用例（issue #717）
+add_library(test_src_blasplan_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/blas/blasplan/test_blas_plan_free_tensor_negative.cpp)
+target_include_directories(test_src_blasplan_neg PRIVATE $ENV{CODE_ROOT}/core/blas/blasplan/include)
+
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/base/asd_mul TEST_SRC_ASD_MUL)
 add_library(test_src_asd_mul OBJECT ${TEST_SRC_ASD_MUL})
 
@@ -242,6 +247,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_fft_zerodim_neg>
     $<TARGET_OBJECTS:test_src_fft_workspace_neg>
     $<TARGET_OBJECTS:test_src_thetensor_neg>
+    $<TARGET_OBJECTS:test_src_blasplan_neg>
     # $<TARGET_OBJECTS:test_src_swaplast2axes>
     # $<TARGET_OBJECTS:test_src_function>
     $<TARGET_OBJECTS:test_src_conj>

@@ -75,8 +75,13 @@ AsdSip::AspbStatus BlasHCgemmBatchedPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasHCgemmBatchedPlan::FreeTensor()
 {
-    aclDestroyTensor(gatherOffsets);
-    gatherOffsets = nullptr;
+    // 判空后再销毁（issue #717）：CreateTensor 中途失败早退时成员保持 nullptr，析构链
+    // DestroyPlanData→FreeTensor 会以 nullptr 调 aclDestroyTensor，依赖 ACL 内部容错
+    // 行为属未定义契约，对齐 BlasSmatinvBatchedPlan 的判空写法
+    if (gatherOffsets != nullptr) {
+        aclDestroyTensor(gatherOffsets);
+        gatherOffsets = nullptr;
+    }
     if (gatherOffsetsDeviceAddr != nullptr) {
         aclrtFree(gatherOffsetsDeviceAddr);
         gatherOffsetsDeviceAddr = nullptr;
@@ -149,8 +154,13 @@ AsdSip::AspbStatus BlasCgemmBatchedPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasCgemmBatchedPlan::FreeTensor()
 {
-    aclDestroyTensor(gatherOffsets);
-    gatherOffsets = nullptr;
+    // 判空后再销毁（issue #717）：CreateTensor 中途失败早退时成员保持 nullptr，析构链
+    // DestroyPlanData→FreeTensor 会以 nullptr 调 aclDestroyTensor，依赖 ACL 内部容错
+    // 行为属未定义契约，对齐 BlasSmatinvBatchedPlan 的判空写法
+    if (gatherOffsets != nullptr) {
+        aclDestroyTensor(gatherOffsets);
+        gatherOffsets = nullptr;
+    }
     if (gatherOffsetsDeviceAddr != nullptr) {
         aclrtFree(gatherOffsetsDeviceAddr);
         gatherOffsetsDeviceAddr = nullptr;
