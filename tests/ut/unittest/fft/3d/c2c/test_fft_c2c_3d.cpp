@@ -205,3 +205,25 @@ TEST(TestFftPlanNegative, ExecC2C3DInputBatchMismatchRejected)
     TensorContext context;
     OpTestEnd(deviceId, context, stream);
 }
+
+// ---- 负向校验（issue #718）：init3DSteps 乘前溢出守卫平台无关 ----
+// 守卫此前仅 950 平台生效，910B 路径 batchSize(INT32_MAX) * fftSizeX(2^27) * fftSizeY(2^27)
+// 的连乘在 int64 域有符号溢出（UB），回绕值可能骗过 addFFTSteps 内部守卫产出错误 plan；
+// 修复后所有平台乘前校验派生 batch 是否超限，超限组合在 plan 创建期即拒绝
+TEST(TestFftPlanNegative, MakePlan3DDerivedBatchOverflowRejected)
+{
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    constexpr int32_t maxBatch = 2147483647; // INT32_MAX
+    // batchSize(≈2^31) * fftSizeX(2^27) * fftSizeY(2^27) ≈ 2^85，远超 int64 表示范围
+    EXPECT_EQ(asdFftMakePlan3D(handle, 1 << 27, 1 << 27, 2, asdFftType::ASCEND_FFT_C2C,
+                               asdFftDirection::ASCEND_FFT_FORWARD, maxBatch),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+
+    TensorContext context;
+    OpTestEnd(deviceId, context, stream);
+}

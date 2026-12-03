@@ -1014,8 +1014,11 @@ void init3DSteps(FFTPlan& plan)
     int64_t fftSizeY = plan.fftSizes[1];
     int64_t fftSizeZ = plan.fftSizes[2];
 
-    if (plan.fftType != ASCEND_FFT_C2C_SEP &&
-        Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
+    // 平台无关守卫（issue #718）：乘前检查此前仅 950 生效，910B 等其他平台直接跳过，
+    // batchSize≤INT32_MAX 与 fftSize≤2^27 组合的连乘在 int64 域有符号溢出（UB），回绕值
+    // 可能 ≤INT32_MAX 骗过 addFFTSteps 内部守卫，产出步骤 batch 语义错误的 plan。
+    // 仅豁免 C2C_SEP 单步路径（不派生 batch），所有平台统一乘前校验派生 batch 是否超限。
+    if (plan.fftType != ASCEND_FFT_C2C_SEP) {
         // Check before multiplying three extents. Complex passes of a real transform use only the half spectrum.
         const int64_t complexZ = plan.fftType == ASCEND_FFT_C2C ? fftSizeZ : fftSizeZ / 2 + 1;
         const int64_t limit = std::numeric_limits<int32_t>::max() / batchSize;
