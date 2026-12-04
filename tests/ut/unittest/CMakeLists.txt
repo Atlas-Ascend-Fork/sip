@@ -154,8 +154,8 @@ add_library(test_src_scnrm2 OBJECT ${TEST_SRC_SCNRM2})
 # aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/blas/csscal TEST_SRC_CSSCAL)
 # add_library(test_src_csscal OBJECT ${TEST_SRC_CSSCAL})
 
-# aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/blas/cscal TEST_SRC_CSCAL)
-# add_library(test_src_cscal OBJECT ${TEST_SRC_CSCAL})
+aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/blas/cscal TEST_SRC_CSCAL)
+add_library(test_src_cscal OBJECT ${TEST_SRC_CSCAL})
 
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/blas/scopy TEST_SRC_SCOPY)
 add_library(test_src_scopy OBJECT ${TEST_SRC_SCOPY})
@@ -277,7 +277,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_scnrm2>
     # $<TARGET_OBJECTS:test_src_sscal>
     # $<TARGET_OBJECTS:test_src_csscal>
-    # $<TARGET_OBJECTS:test_src_cscal>
+    $<TARGET_OBJECTS:test_src_cscal>
     $<TARGET_OBJECTS:test_src_scopy>
     $<TARGET_OBJECTS:test_src_ccopy>
     # $<TARGET_OBJECTS:test_src_caxpy>

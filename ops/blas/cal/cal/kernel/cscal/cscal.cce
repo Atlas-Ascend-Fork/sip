@@ -133,7 +133,10 @@ __aicore__ __inline__ void get_local_info(LocalInfo *local_info, int vector_len)
         cores_num = vector_len / elnum_per_core;
     }
 
-    int32_t tail = (vector_len - elnum_per_core * cores_num + 3) / 4 * 4;
+    // 尾块取真实余量（issue #725）：原对余量上取整到 4 复数（32B 对齐）把搬运对齐需求
+    // 转嫁成越界——尾块 element_count 超出向量末尾最多 3 个复数，搬入/写回均越界；
+    // 修复后搬运对齐由 _cacl 的 DataCopyPad 尾部精确收尾处理，尾块不再越过向量末尾
+    int32_t tail = vector_len - elnum_per_core * cores_num;
     bool tail_only = false;  // 最后一个core仅处理tail
     if (tail > 0 && cores_num < total_cores) {
         cores_num += 1;
@@ -176,14 +179,30 @@ __aicore__ __inline__ void _cacl(Param param, int32_t ping_pong_flag, UB_FOR_CAC
         (ping_pong_flag == 0) ? ub_buf.pp_buf_for_final_complex_fp32_0 : ub_buf.pp_buf_for_final_complex_fp32_1;
 
     /*copy data**/
-    gm_to_ub<ArchType::ASCEND_V220, float>(
-        ub_buf.pp_buf_for_load_vector_fp32,
-        vector_x[param.data_offset * 2],
-        0,  //sid 一般0
-        1,  //burst_number 搬运几块(连续拷贝，只搬运一块)
-        param.data_count / COMPLEX_DATA_NUM_PER_BLOCK,  //burst_len 32B unit
-        0,   //src stride 即burst stride (incx通过这里表达)
-        0);  // //dts stride
+    // 32B 块搬运按 4 复数对齐段处理（issue #725）：data_count 非 4 倍数时对齐段整块搬运，
+    // 尾余量（1~3 个复数）经 DataCopyPad 按字节精确收尾（对齐 sscal 路径精确搬运口径），
+    // 不再把尾块上取整到 4 复数导致读写越出 x 末尾
+    int32_t aligned_count = param.data_count / COMPLEX_DATA_NUM_PER_BLOCK * COMPLEX_DATA_NUM_PER_BLOCK;
+    int32_t tail_count = param.data_count - aligned_count;
+    if (aligned_count > 0) {
+        gm_to_ub<ArchType::ASCEND_V220, float>(
+            ub_buf.pp_buf_for_load_vector_fp32,
+            vector_x[param.data_offset * 2],
+            0,  //sid 一般0
+            1,  //burst_number 搬运几块(连续拷贝，只搬运一块)
+            aligned_count / COMPLEX_DATA_NUM_PER_BLOCK,  //burst_len 32B unit
+            0,   //src stride 即burst stride (incx通过这里表达)
+            0);  // //dts stride
+    }
+    if (tail_count > 0) {
+        AscendC::DataCopyExtParams tailCopyParams{1, static_cast<uint32_t>(tail_count * 2 * sizeof(float)), 0, 0, 0};
+        AscendC::DataCopyPadExtParams<float> tailPadParams{true, 0,
+            static_cast<uint8_t>((COMPLEX_DATA_NUM_PER_BLOCK * 2 - (tail_count * 2) % (COMPLEX_DATA_NUM_PER_BLOCK * 2)) %
+                                 (COMPLEX_DATA_NUM_PER_BLOCK * 2)),
+            0};
+        AscendC::DataCopyPad(ub_buf.pp_buf_for_load_vector_fp32[aligned_count * 2],
+                             vector_x[(param.data_offset + aligned_count) * 2], tailCopyParams, tailPadParams);
+    }
 
     SET_FLAG(MTE2, V, event_id);
     WAIT_FLAG(MTE2, V, event_id);
@@ -256,11 +275,18 @@ __aicore__ __inline__ void _cacl(Param param, int32_t ping_pong_flag, UB_FOR_CAC
     SET_FLAG(V, MTE3, event_id);
     WAIT_FLAG(V, MTE3, event_id);
 
-    ub_to_gm<ArchType::ASCEND_V220, float>(
-        vector_y[param.data_offset * 2], ub_buf.pp_buf_for_final_complex_fp32, 0, 1,
-        param.data_count / COMPLEX_DATA_NUM_PER_BLOCK,  // burst_len 32B unit
-        0,                                              // src stride 即burst stride
-        0);                                             // dts stride (incx通过这里表达)
+    if (aligned_count > 0) {
+        ub_to_gm<ArchType::ASCEND_V220, float>(
+            vector_y[param.data_offset * 2], ub_buf.pp_buf_for_final_complex_fp32, 0, 1,
+            aligned_count / COMPLEX_DATA_NUM_PER_BLOCK,  // burst_len 32B unit
+            0,                                           // src stride 即burst stride
+            0);                                          // dts stride (incx通过这里表达)
+    }
+    if (tail_count > 0) {
+        AscendC::DataCopyExtParams tailOutParams{1, static_cast<uint32_t>(tail_count * 2 * sizeof(float)), 0, 0, 0};
+        AscendC::DataCopyPad(vector_y[(param.data_offset + aligned_count) * 2],
+                             ub_buf.pp_buf_for_final_complex_fp32[aligned_count * 2], tailOutParams);
+    }
 
     SET_FLAG(MTE3, MTE2, event_id);
 }
@@ -376,7 +402,7 @@ __aicore__ __inline__ void cscal_mix_aiv(__gm__ uint8_t *__restrict__ ffts_addr,
     AscendC::GlobalTensor<float> x_tensor;
     AscendC::GlobalTensor<float> workspace_tensor;
     AscendC::GlobalTensor<uint32_t> maskBuf_device_tensor;
- 
+
     x_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(x));
     workspace_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(workspace));
     maskBuf_device_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ uint32_t *>(maskBuf_device));
