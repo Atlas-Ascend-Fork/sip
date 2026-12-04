@@ -64,7 +64,7 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
     AscendC::GlobalTensor<float> d_x_tensor;
     AscendC::GlobalTensor<float> d_y_tensor;
     AscendC::GlobalTensor<uint32_t> maskBuf_device_tensor;
- 
+
     d_A_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(d_A));
     d_x_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(d_x));
     d_y_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ float *>(d_y));
@@ -95,7 +95,7 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
     uint64_t UB_NOW = 0;
 
     AsdopsBuffer<ArchType::ASCEND_V220> buf;
-    // For convinient `vgather`, we arrange the output at head of ubuf.
+    // For convenient `vgather`, we arrange the output at head of ubuf.
     AscendC::LocalTensor<float> Ybase_r = buf.GetBuffer<BufferType::ASCEND_UB, float>(UB_NOW);  // 4kb
     UB_NOW += 4 * 1024;
     AscendC::LocalTensor<float> Ybase_i = buf.GetBuffer<BufferType::ASCEND_UB, float>(UB_NOW);  // 4kb
@@ -162,7 +162,7 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
             continue;  // 不是当前AIV负责的loop，略过
 
         // Read y
-        /* considering the last task in vertical. when this task is the last task, we use substraction to get the real
+        /* considering the last task in vertical. when this task is the last task, we use subtraction to get the real
         * number of data we need to handle. NOTICE: the data is ascComplex, and we are float-oriented programming.
         *
         * why we padding szHorz? because for vector unit, it's recommended to applied to memories that 256Bytes
@@ -204,6 +204,16 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
             WAIT_FLAG(MTE2, V, EVENT_ID0);
 
             split_CVector(Abase_r, Abase_i, tmpbuf, szHorz_real_pad * szVert_real);
+
+            // OP_C 共轭处理（issue #722 UT 覆盖发现）：转置路径原解析 transA 后未消费，
+            // OP_C 静默按 OP_T 计算，y 虚部符号错误；对 A 虚部分量整体取负实现共轭，
+            // 与 rr/ri/ii/ir 四路累加组合出 conj(A) 转置语义（实部 rr+ii、虚部 ir+ri）
+            if (transA == ASCBLAS_OP_C) {
+                muls_v<ArchType::ASCEND_V220, float>(
+                    Abase_i, Abase_i, -1, (szHorz_real_pad * szVert_real + VEC_MIN_SIZE - 1) / VEC_MIN_SIZE, 1, 1, 8,
+                    8);
+                PIPE_BARRIER(V);
+            }
 
             ascblas_cvec_gm2ubuf(Xbase_r, Xbase_i, Xtemp, x_gmptr, szHorz_real, incx);
 
@@ -269,7 +279,7 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
                 {
                     mul_v<ArchType::ASCEND_V220, float>(  // rr
                         tmpbuf_r,
-                        Xbase_r, 
+                        Xbase_r,
                         Abase_r,
                         szVert_real,                    // repeat
                         1,                              // dstBlockStride
@@ -290,9 +300,11 @@ extern "C" __global__ __aicore__ void cgemv_do_trans(
                         8,                              // dstRepeatStride
                         0,                              // src0RepeatStride,
                         szHorz_real_pad / BLOCK_SIZE);  // src1RepeatStride
-                } else {                    
+                } else {
+                    // rr 部分积必须累加进 tmpbuf_r（issue #722）：原写法 dst 误写 Xbase_r，
+                    // slide≥1 的实部×实部乘积不参与 cadd_v 归约，m>64（numSlide≥2）时 y 实部静默缺项
                     vmla(  // rr
-                    (__ubuf__ float*)Xbase_r.GetPhyAddr(),
+                    (__ubuf__ float*)tmpbuf_r.GetPhyAddr(),
                     (__ubuf__ float*)Xbase_r[slide_offset].GetPhyAddr(),
                     (__ubuf__ float*)Abase_r[slide_offset].GetPhyAddr(), szVert_real, 1, 1, 1, 8, 0,
                     szHorz_real_pad / BLOCK_SIZE);
