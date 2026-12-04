@@ -56,6 +56,12 @@ AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outT
     }
     std::vector<aclTensor*> tmp{inAclTensorA, inAclTensorB};
     aclTensorList* tensorList = aclCreateTensorList(tmp.data(), tmp.size());
+    if (tensorList == nullptr) {
+        aclDestroyTensor(inAclTensorA);
+        aclDestroyTensor(inAclTensorB);
+        ASDSIP_LOG(ERROR) << "Fail to create aclTensorList.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     toAclTensor(outTensor, outAclTensor);
     if (outAclTensor == nullptr) {
         aclDestroyTensorList(tensorList);
@@ -66,6 +72,9 @@ AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outT
     auto ret = aclnnCatGetWorkspaceSize(tensorList, concatDim, outAclTensor, &workspaceSize, &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnCatGetWorkspaceSize failed. ERROR: " << ret;
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+        }
         aclDestroyTensorList(tensorList);
         aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
