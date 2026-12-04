@@ -126,6 +126,15 @@ TEST(TestBlasCmatinvBatchedNegative, LdaValidation)
               AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     asdBlasDestroy(handle);
+
+    // asdBlasHCmatinvBatched 必须拒绝非 ACL_COMPLEX32（如 ACL_COMPLEX64）输入张量
+    asdBlasHandle handleHc;
+    ASSERT_EQ(asdBlasCreate(handleHc), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasMakeHCmatinvBatchedPlan(handleHc, n, batchSize), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasHCmatinvBatched(handleHc, n, aclA, n, aclAinv, n, nullptr, batchSize),
+              AsdSip::ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
+    asdBlasDestroy(handleHc);
+
     aclDestroyTensor(aclA);
     aclDestroyTensor(aclAinv);
     aclrtFree(aAddr);

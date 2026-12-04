@@ -212,6 +212,15 @@ AspbStatus asdBlasHCmatinvBatched(asdBlasHandle handle, const int64_t n, aclTens
 {
     (void)info;
     std::lock_guard<std::mutex> lock(blas_mtx);
+    aclDataType dataType = aclDataType::ACL_DT_UNDEFINED;
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(A, &dataType), "asdBlasHCmatinvBatched: aclGetDataType");
+    ASDSIP_ECHECK(dataType == aclDataType::ACL_COMPLEX32, "blas asdBlasHCmatinvBatched get wrong x tensor dtype.",
+                  ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
+
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(Ainv, &dataType), "asdBlasHCmatinvBatched: aclGetDataType");
+    ASDSIP_ECHECK(dataType == aclDataType::ACL_COMPLEX32, "blas asdBlasHCmatinvBatched get wrong y tensor dtype.",
+                  ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
+
     ASDSIP_ECHECK(n > 0 && batchSize > 0, "blas asdBlasHCmatinvBatched get n <= 0 || batchSize <= 0.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
 
