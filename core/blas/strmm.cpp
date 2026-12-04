@@ -82,6 +82,17 @@ AspbStatus asdBlasStrmm(asdBlasHandle handle, asdBlasSideMode_t side, asdBlasFil
     ASDSIP_ECHECK(ldb > 0, "blas asdBlasStrmm get ldb <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(ldc > 0, "blas asdBlasStrmm get ldc <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
 
+    // 非紧凑 leading dimension 显式拒绝（issue #724，对齐 strmv lda==n / cgemv lda==m 口径）：
+    // 内核硬编码紧凑主维（AIC lda=M/ldb=K/ldc=M、AIV ldc=M），用户 ld 实参未被消费，
+    // 带 padding 的合法 ld（如 8x8 子块存于 8x16 缓冲）会按紧凑布局解释数据静默算错
+    int64_t ldaMainDim = (side == asdBlasSideMode_t::ASDBLAS_SIDE_LEFT) ? m : n;
+    ASDSIP_ECHECK(lda == ldaMainDim, "blas asdBlasStrmm only supports lda == main dim of A (compact layout).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(ldb == m, "blas asdBlasStrmm only supports ldb == m (compact layout).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(ldc == m, "blas asdBlasStrmm only supports ldc == m (compact layout).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+
     try {
         AsdSip::BlasStrmmPlan& plan = dynamic_cast<AsdSip::BlasStrmmPlan&>(BlasPlanCache::getPlan(handle));
         ASDSIP_ECHECK(plan.IsInitialized(), "Strmm plan init Error!.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
@@ -156,7 +167,11 @@ AspbStatus asdBlasStrmm(asdBlasHandle handle, asdBlasSideMode_t side, asdBlasFil
 
         SVector<aclTensor*> strmmOutTensors{C};
 
-        strmmStatus = RunAsdOpsV2(plan.GetStream(), opDesc, strmmInTensors, strmmOutTensors, plan.GetWorkspace());
+        // workspace 传 nullptr 走框架按 tiling scratch 精确分配并同步后释放的路径（issue #721）：
+        // 三角掩码暂存量随 m/n 变化（m*m 或 n*n 个 float），plan 级 GetWorkspaceSize 在 MakePlan
+        // 时尚无维度信息无法给出准确值，用户按固定查询值绑定的缓冲可能远小于实际需求，
+        // 直接作为 scratch 会造成越界；框架路径按 tiling 推送的 scratch 精确分配
+        strmmStatus = RunAsdOpsV2(plan.GetStream(), opDesc, strmmInTensors, strmmOutTensors, nullptr);
         ASDSIP_ECHECK(strmmStatus.Ok(), strmmStatus.Message(), ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
         ASDSIP_LOG(INFO) << "Execute asdBlasStrmm success.";

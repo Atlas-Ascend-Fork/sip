@@ -21,14 +21,14 @@ constexpr int32_t K_FACTOR_1024 = 1024;
 namespace AsdSip {
 using namespace Mki;
 
-AsdSip::AspbStatus StrmmTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AsdSip::AspbStatus StrmmTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
-    void *tilingData = kernelInfo.GetTilingHostAddr();
+    void* tilingData = kernelInfo.GetTilingHostAddr();
 
-    StrmmTilingData *tilingDataPtr = (StrmmTilingData *)(tilingData);
+    StrmmTilingData* tilingDataPtr = (StrmmTilingData*)(tilingData);
 
     ASDSIP_CHECK(tilingData != nullptr, "tilingDataPtr should not be empty",
-              return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     uint32_t cubeCoreNum = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
     if (cubeCoreNum == 0) {
@@ -57,10 +57,19 @@ AsdSip::AspbStatus StrmmTiling(const LaunchParam &launchParam, KernelInfo &kerne
     tilingDataPtr->lessFlag = lessFlag;
     tilingDataPtr->alpha = alpha;
 
-    kernelInfo.SetBlockDim(cubeCoreNum);  // 16 * 16 matmul, use single cube core.
-    kernelInfo.GetScratchSizes().push_back(K_FACTOR_1024);
+    // 三角掩码预传递的暂存量（issue #721）：side=LEFT 掩码矩阵为 m*m，side=RIGHT 为 n*n，
+    // AIV 掩码写 workspace、AIC 读 workspace，scratch 按掩码矩阵字节数 + 原有 1KB 余量分配；
+    // triDim 上限 INT32_MAX/2 防 triDim*triDim*4 溢出 int64 正域（与 #462 家族口径一致）
+    constexpr uint32_t STRMM_TRIDIM_MAX = 2147483647u / 2;
+    uint32_t triDim = (side == 0) ? m : n;
+    ASDSIP_CHECK(triDim > 0 && triDim <= STRMM_TRIDIM_MAX, "StrmmTiling get tri matrix dim invalid",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    int64_t maskBytes = static_cast<int64_t>(triDim) * static_cast<int64_t>(triDim) * sizeof(float) + K_FACTOR_1024;
+
+    kernelInfo.SetBlockDim(cubeCoreNum); // 16 * 16 matmul, use single cube core.
+    kernelInfo.GetScratchSizes().push_back(maskBytes);
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
-}
+} // namespace AsdSip
