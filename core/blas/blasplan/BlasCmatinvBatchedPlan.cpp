@@ -94,6 +94,7 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::CreateTensor()
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    uniMatReal.hostData = nullptr;
     if (!toAclTensor(uniMatReal, uniMatAclReal).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCmatinvBatchedPlan uniMatReal toAclTensor failed";
         FreeTensor();
@@ -108,6 +109,7 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::CreateTensor()
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    uniMatImag.hostData = nullptr;
     if (!toAclTensor(uniMatImag, uniMatAclImag).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCmatinvBatchedPlan uniMatImag toAclTensor failed";
         FreeTensor();
@@ -122,6 +124,7 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::CreateTensor()
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    offsetTensor.hostData = nullptr;
     if (!toAclTensor(offsetTensor, offsetAclTensor).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCmatinvBatchedPlan offsetTensor toAclTensor failed";
         FreeTensor();
@@ -157,9 +160,18 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::FreeTensor()
         offsetTensor.hostData = nullptr;
     }
 
-    aclDestroyTensor(uniMatAclReal);
-    aclDestroyTensor(uniMatAclImag);
-    aclDestroyTensor(offsetAclTensor);
+    if (uniMatAclReal != nullptr) {
+        aclDestroyTensor(uniMatAclReal);
+        uniMatAclReal = nullptr;
+    }
+    if (uniMatAclImag != nullptr) {
+        aclDestroyTensor(uniMatAclImag);
+        uniMatAclImag = nullptr;
+    }
+    if (offsetAclTensor != nullptr) {
+        aclDestroyTensor(offsetAclTensor);
+        offsetAclTensor = nullptr;
+    }
 
     return ErrorType::ACL_SUCCESS;
 }
