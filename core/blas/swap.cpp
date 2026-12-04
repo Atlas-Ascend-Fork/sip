@@ -80,8 +80,13 @@ AspbStatus asdBlasSwapImpl(asdBlasHandle handle, SwapImplParam implParam, int64_
 
     // 非正步长显式拒绝（issue #385，对齐 asum/copy 显式拒绝口径）：原仅打 INFO 日志后
     // 静默改写为 1 继续计算并返回成功，实际计算另一组连续元素，结果静默错误
-    ASDSIP_ECHECK(implParam.incx > 0, "blas asdBlasSwapImpl get incx <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(implParam.incy > 0, "blas asdBlasSwapImpl get incy <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 非约定步长显式拒绝（issue #726，对齐 copy.cpp:85 的 !=1 口径）：OpParam::Swap 仅含 n、
+    // sswap/cswap tiling 无步长字段，步长未被消费，恒按连续内存交换，
+    // incx=2/incy=2 等合法语义但非约定步长静默算错（docs Swap.md incx/incy 当前约束为 1）
+    ASDSIP_ECHECK(implParam.incx == 1, "blas asdBlasSwapImpl get incx <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(implParam.incy == 1, "blas asdBlasSwapImpl get incy <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     Status status;
     OpDesc opDesc;

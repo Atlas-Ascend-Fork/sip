@@ -175,7 +175,7 @@ AspbStatus asdBlasCtrmv(
 - The number of input elements `n` is currently supported in the range [1, INT32_MAX/2].
 - The input shapes of the operator are [n, n] and [n], and the output shape is [n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
-- Currently, only compact storage is supported: `lda` must be equal to `n`; any other value returns ACL_ERROR_INVALID_PARAM. `incx` must be a positive value (`incx > 0`); non-positive values return ACL_ERROR_INVALID_PARAM.
+- Currently, only compact storage is supported: `lda` must be equal to `n`; any other value returns ACL_ERROR_INVALID_PARAM. `incx` supports only unit stride (`incx != 1` returns ACL_ERROR_INVALID_PARAM).
 - `trans` supports only ASDBLAS_OP_N / ASDBLAS_OP_T / ASDBLAS_OP_C, `uplo` supports only ASDBLAS_FILL_MODE_LOWER / ASDBLAS_FILL_MODE_UPPER, and `diag` supports only ASDBLAS_DIAG_NON_UNIT / ASDBLAS_DIAG_UNIT. Other values return ACL_ERROR_INVALID_PARAM.
 - The `uplo` and `n` values passed to `asdBlasCtrmv` must match the values used to create the plan with `asdBlasMakeCtrmvPlan` on the same handle. A mismatch returns `ACL_ERROR_INVALID_PARAM`; to use different `uplo` or `n` values, create a new handle and plan.
 

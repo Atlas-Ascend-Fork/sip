@@ -188,7 +188,7 @@ AspbStatus asdBlasCtrmv(
 - 输入的元素个数n当前覆盖支持[1, INT32_MAX/2]。
 - 算子输入shape为[n,n]、[n]，输出shape为[n]。
 - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
-- 当前仅支持紧凑存储：要求lda == n，传入其他取值将返回ACL_ERROR_INVALID_PARAM；incx需为正值（incx > 0），传入非正值将返回ACL_ERROR_INVALID_PARAM。
+- 当前仅支持紧凑存储：要求lda == n，传入其他取值将返回ACL_ERROR_INVALID_PARAM；incx仅支持步长1（incx != 1将返回ACL_ERROR_INVALID_PARAM）。
 - trans仅支持ASDBLAS_OP_N / ASDBLAS_OP_T / ASDBLAS_OP_C，uplo仅支持ASDBLAS_FILL_MODE_LOWER / ASDBLAS_FILL_MODE_UPPER，diag仅支持ASDBLAS_DIAG_NON_UNIT / ASDBLAS_DIAG_UNIT，传入其他取值将返回ACL_ERROR_INVALID_PARAM。
 - 在同一句柄上，asdBlasCtrmv执行接口传入的uplo和n必须与asdBlasMakeCtrmvPlan创建plan时的对应参数一致。不一致时返回 ACL_ERROR_INVALID_PARAM；若需使用不同的uplo或n，请创建新的句柄和plan。
 

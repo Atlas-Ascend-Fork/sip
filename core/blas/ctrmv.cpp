@@ -36,7 +36,13 @@ AspbStatus CtrmvShapeCheck(CtrmvTensorParam param, const int64_t n, const int64_
     // 对齐 Ccopy/Cswap/Caxpy 的 INT32_MAX/2 口径，防 n > INT32_MAX/2 时 2n 越过 int32 正域
     ASDSIP_ECHECK(n > 0 && n <= INT32_MAX / 2, "blas asdBlasCtrmv get n <= 0 or n > INT32_MAX / 2.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(incx > 0, "blas asdBlasCtrmv get incx < 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 非约定步长显式拒绝（issue #723，对齐 copy.cpp:85 的 !=1 口径）：内核按 incx 步长
+    // 跨度原地读写 x（loda_vector_gm2ub 的 inc 分支按 len*inc 覆盖读取、copy_wksp_to_x 按
+    // x[k*incx] 原地回写），而 x 张量契约 numel == n，incx>1 时读写越出 x 末尾；
+    // 且 strided 输入（numel=1+(n-1)*incx）又被 numel==n 校验拒绝，incx>1 既不安全也不可用，
+    // 显式拒绝并提示仅支持步长 1
+    ASDSIP_ECHECK(incx == 1, "blas asdBlasCtrmv get incx != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(lda > 0, "blas asdBlasCtrmv get lda <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(lda == n, "blas asdBlasCtrmv only supports lda == n.", ErrorType::ACL_ERROR_INVALID_PARAM);
     auto ret = ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;

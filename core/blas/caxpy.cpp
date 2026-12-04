@@ -59,10 +59,15 @@ AspbStatus asdBlasCaxpy(asdBlasHandle handle, const int64_t n, const std::comple
     ASDSIP_CHECK(shapeRet == ErrorType::ACL_SUCCESS, "blas asdBlasCaxpy shape check failed.", return shapeRet);
 
     // 非正步长显式拒绝（issue #260，统一口径）：原静默改写为 1 返回成功，实际计算另一组连续元素，结果静默错误
-    ASDSIP_ECHECK(incx > 0, "blas asdBlasCaxpy get incx <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 非约定步长显式拒绝（issue #726，对齐 copy.cpp:85 的 !=1 口径）：incx/incy 虽写入
+    // OpParam::Caxpy，但 CaxpyTilingData 无步长字段，tiling/kernel 未消费，恒按连续内存计算，
+    // incx=2/incy=2 等合法语义但非约定步长静默算错（docs Caxpy.md incx/incy 当前约束为 1）
+    ASDSIP_ECHECK(incx == 1, "blas asdBlasCaxpy get incx <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     // 非正步长显式拒绝（issue #260，统一口径）：原静默改写为 1 返回成功，实际计算另一组连续元素，结果静默错误
-    ASDSIP_ECHECK(incy > 0, "blas asdBlasCaxpy get incy <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(incy == 1, "blas asdBlasCaxpy get incy <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     try {
         AsdSip::BlasCaxpyPlan& plan = dynamic_cast<AsdSip::BlasCaxpyPlan&>(BlasPlanCache::getPlan(handle));
