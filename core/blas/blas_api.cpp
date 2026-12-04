@@ -83,6 +83,8 @@ AspbStatus asdBlasGetWorkspaceSize(asdBlasHandle handle, size_t& workspaceSize)
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
     BlasPlan& plan = BlasPlanCache::getPlan(handle);
     workspaceSize = static_cast<size_t>(plan.GetWorkspaceSize());
+    // 记录需求量供 asdBlasSetWorkspace 门禁使用（issue #716，对齐 FFT 侧 #486 口径）
+    plan.MarkWorkspaceSizeQueried(static_cast<int64_t>(workspaceSize));
     ASDSIP_LOG(INFO) << "Blas get workspaceSize success.";
     return ErrorType::ACL_SUCCESS;
 }
@@ -93,6 +95,12 @@ AspbStatus asdBlasSetWorkspace(asdBlasHandle handle, void* workSpace)
     ASDSIP_ECHECK(BlasPlanCache::doesPlanExist(handle), "blas plan does not exist.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
     BlasPlan& plan = BlasPlanCache::getPlan(handle);
+    // 未查询需求量即绑定工作区直接拒绝（issue #716）：SetWorkspace 仅接收指针、无尺寸
+    // 入参，未查询即绑定的缓冲容量语义未知，执行期 kernel 按 tiling 声明的 scratch 尺寸
+    // 写入会静默越界破坏相邻显存；先 asdBlasGetWorkspaceSize 再绑定是文档契约
+    ASDSIP_ECHECK(plan.HasWorkspaceSizeQueried(),
+                  "workspace size has not been queried, call asdBlasGetWorkspaceSize before asdBlasSetWorkspace.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
     plan.SetWorkspace((uint8_t*)workSpace);
     ASDSIP_LOG(INFO) << "Blas set workspace success.";
     return ErrorType::ACL_SUCCESS;

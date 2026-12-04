@@ -14,11 +14,7 @@
 #include "utils/aspb_status.h"
 
 namespace AsdSip {
-enum class AsdBlasPlanStatus {
-    PLAN_UNINITIALIZED = 0,
-    PLAN_INITIALIZED = 1,
-    PLAN_FAILED = 2
-};
+enum class AsdBlasPlanStatus { PLAN_UNINITIALIZED = 0, PLAN_INITIALIZED = 1, PLAN_FAILED = 2 };
 
 class BlasPlan {
 public:
@@ -29,22 +25,28 @@ public:
     bool IsInitialized() const;
 
     virtual int64_t GetWorkspaceSize();
-    void SetWorkspace(uint8_t *workspacePtr);
-    uint8_t *GetWorkspace();
+    void SetWorkspace(uint8_t* workspacePtr);
+    uint8_t* GetWorkspace();
     bool HasWorkSpace() const;
+    // 需求量记录（issue #716）：asdBlasGetWorkspaceSize 时记录，asdBlasSetWorkspace
+    // 门禁"未查询需求量即绑定工作区"的用法（对齐 FFT 侧 #486 守卫口径）
+    void MarkWorkspaceSizeQueried(int64_t workspaceSize);
+    bool HasWorkspaceSizeQueried() const;
+    int64_t GetQueriedWorkspaceSize() const;
 
     virtual AsdSip::AspbStatus CreateTensor();
     virtual AsdSip::AspbStatus FreeTensor();
 
-    void *GetStream();
-    void SetStream(void *asdBalsStream);
+    void* GetStream();
+    void SetStream(void* asdBalsStream);
 
     void DestroyPlanData();
 
 protected:
     AsdBlasPlanStatus blasStatus;
-    void *stream;
-    uint8_t *workspace = nullptr;
+    void* stream;
+    uint8_t* workspace = nullptr;
+    int64_t queriedWorkspaceSize = 0;
 };
 
-}
+} // namespace AsdSip

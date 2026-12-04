@@ -17,63 +17,40 @@ constexpr uint32_t BLAS_DEFAULT_WORKSPACE_SIZE = 1024;
 
 namespace AsdSip {
 
-BlasPlan::BlasPlan() : blasStatus(AsdSip::AsdBlasPlanStatus::PLAN_UNINITIALIZED), stream(nullptr){};
+BlasPlan::BlasPlan() : blasStatus(AsdSip::AsdBlasPlanStatus::PLAN_UNINITIALIZED), stream(nullptr) {}
 
-void BlasPlan::MarkInitialized()
-{
-    blasStatus = AsdSip::AsdBlasPlanStatus::PLAN_INITIALIZED;
-}
+void BlasPlan::MarkInitialized() { blasStatus = AsdSip::AsdBlasPlanStatus::PLAN_INITIALIZED; }
 
-void BlasPlan::MarkFailed()
-{
-    blasStatus = AsdSip::AsdBlasPlanStatus::PLAN_FAILED;
-}
+void BlasPlan::MarkFailed() { blasStatus = AsdSip::AsdBlasPlanStatus::PLAN_FAILED; }
 
-bool BlasPlan::IsInitialized() const
-{
-    return blasStatus == AsdSip::AsdBlasPlanStatus::PLAN_INITIALIZED;
-}
+bool BlasPlan::IsInitialized() const { return blasStatus == AsdSip::AsdBlasPlanStatus::PLAN_INITIALIZED; }
 
-int64_t BlasPlan::GetWorkspaceSize()
-{
-    return BLAS_DEFAULT_WORKSPACE_SIZE;
-}
+int64_t BlasPlan::GetWorkspaceSize() { return BLAS_DEFAULT_WORKSPACE_SIZE; }
 
-bool BlasPlan::HasWorkSpace() const
-{
-    return workspace != nullptr;
-}
+bool BlasPlan::HasWorkSpace() const { return workspace != nullptr; }
 
-void BlasPlan::SetWorkspace(uint8_t *workspacePtr)
-{
-    this->workspace = workspacePtr;
-}
+void BlasPlan::SetWorkspace(uint8_t* workspacePtr) { this->workspace = workspacePtr; }
 
-uint8_t *BlasPlan::GetWorkspace()
-{
-    return workspace;
-}
+uint8_t* BlasPlan::GetWorkspace() { return workspace; }
 
-AsdSip::AspbStatus BlasPlan::CreateTensor()
-{
-    return ErrorType::ACL_SUCCESS;
-}
+// 记录 GetWorkspaceSize 返回的需求量（issue #716）：供 asdBlasSetWorkspace 门禁
+// "未查询需求量即绑定工作区"使用；asdFftSetWorkspace 仅接收指针、无尺寸入参，
+// "绑定小于需求量缓冲"在现有 C API 下无法主机侧识别，能落地的是查询-绑定门禁
+// （仓内 FFT 侧 #195/#486 已沉淀同款结论）
+void BlasPlan::MarkWorkspaceSizeQueried(int64_t workspaceSize) { queriedWorkspaceSize = workspaceSize; }
+
+bool BlasPlan::HasWorkspaceSizeQueried() const { return queriedWorkspaceSize > 0; }
+
+int64_t BlasPlan::GetQueriedWorkspaceSize() const { return queriedWorkspaceSize; }
+
+AsdSip::AspbStatus BlasPlan::CreateTensor() { return ErrorType::ACL_SUCCESS; }
 
 // 释放中间存储的tensor
-AsdSip::AspbStatus BlasPlan::FreeTensor()
-{
-    return ErrorType::ACL_SUCCESS;
-}
+AsdSip::AspbStatus BlasPlan::FreeTensor() { return ErrorType::ACL_SUCCESS; }
 
-void *BlasPlan::GetStream()
-{
-    return stream;
-}
+void* BlasPlan::GetStream() { return stream; }
 
-void BlasPlan::SetStream(void *asdBalsStream)
-{
-    this->stream = asdBalsStream;
-}
+void BlasPlan::SetStream(void* asdBalsStream) { this->stream = asdBalsStream; }
 
 // 释放Plan相关的data
 void BlasPlan::DestroyPlanData()
@@ -82,8 +59,5 @@ void BlasPlan::DestroyPlanData()
     FreeTensor();
 }
 
-BlasPlan::~BlasPlan()
-{
-    DestroyPlanData();
-}
-}
+BlasPlan::~BlasPlan() { DestroyPlanData(); }
+} // namespace AsdSip
