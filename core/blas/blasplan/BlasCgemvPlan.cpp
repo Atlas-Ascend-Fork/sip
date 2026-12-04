@@ -133,6 +133,8 @@ AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
     ret = aclrtMemcpy(yInTensor.data, ySize, Mki::GetStorageAddr(y), ySize, ACL_MEMCPY_DEVICE_TO_DEVICE);
     if (ret != 0) {
         ASDSIP_LOG(ERROR) << "Memcpy input y device to device y_in failed.";
+        FreeTensorInDevice(yInTensor);
+        yInTensor.data = nullptr;
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
@@ -146,6 +148,8 @@ AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
     toAclTensor(yInTensor, yInAclTensor);
     if (yInAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensorInDevice(yInTensor);
+        yInTensor.data = nullptr;
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     return ErrorType::ACL_SUCCESS;
