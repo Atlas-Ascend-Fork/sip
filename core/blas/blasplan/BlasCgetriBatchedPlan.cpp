@@ -42,6 +42,10 @@ BlasCgetriBatchedPlan::BlasCgetriBatchedPlan(int64_t n, int64_t batchSize, int64
     gather3Offset.hostData = nullptr;
     eyeBatchMatTensor.data = nullptr;
     eyeBatchMatTensor.hostData = nullptr;
+    aWorkTensor.data = nullptr;
+    aWorkTensor.hostData = nullptr;
+    workGmTensor.data = nullptr;
+    workGmTensor.hostData = nullptr;
 };
 
 void BlasCgetriBatchedPlan::GenOffsetAndEyeMatData(std::vector<uint32_t>& gatherBuf1, std::vector<uint32_t>& gatherBuf2,
@@ -113,10 +117,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::GenBatchWAclTensor()
     wBatchTensor.hostData = wBatchData.data();
     wBatchTensor.dataSize = wEleNum * sizeof(uint32_t);
     if (!MallocTensorInDevice(wBatchTensor).Ok()) {
+        wBatchTensor.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan wBatchTensor malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    wBatchTensor.hostData = nullptr;
     if (!toAclTensor(wBatchTensor, wBatchAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan wBatchTensor toAclTensor failed";
         FreeTensor();
@@ -162,10 +168,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::GenWorkAclTensor()
     aWorkTensor.hostData = aWorkData.data();
     aWorkTensor.dataSize = aMatWorkEleNum * sizeof(float);
     if (!MallocTensorInDevice(aWorkTensor).Ok()) {
+        aWorkTensor.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan aWorkTensor malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    aWorkTensor.hostData = nullptr;
     if (!toAclTensor(aWorkTensor, aWorkAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan aWorkTensor toAclTensor failed";
         FreeTensor();
@@ -176,10 +184,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::GenWorkAclTensor()
     workGmTensor.hostData = workGmData.data();
     workGmTensor.dataSize = workEleNum * sizeof(float);
     if (!MallocTensorInDevice(workGmTensor).Ok()) {
+        workGmTensor.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan workGmTensor malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    workGmTensor.hostData = nullptr;
     if (!toAclTensor(workGmTensor, workGmAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan workGmTensor toAclTensor failed";
         FreeTensor();
@@ -222,10 +232,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::CreateTensor()
     gather1Offset.hostData = gatherOffset1.data();
     gather1Offset.dataSize = gatherEleNum * sizeof(uint32_t);
     if (!MallocTensorInDevice(gather1Offset).Ok()) {
+        gather1Offset.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather1Offset malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    gather1Offset.hostData = nullptr;
     if (!toAclTensor(gather1Offset, gather1OffsetAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather1Offset toAclTensor failed";
         FreeTensor();
@@ -236,10 +248,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::CreateTensor()
     gather2Offset.hostData = gatherOffset2.data();
     gather2Offset.dataSize = gatherEleNum * sizeof(uint32_t);
     if (!MallocTensorInDevice(gather2Offset).Ok()) {
+        gather2Offset.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather2Offset malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    gather2Offset.hostData = nullptr;
     if (!toAclTensor(gather2Offset, gather2OffsetAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather2Offset toAclTensor failed";
         FreeTensor();
@@ -250,10 +264,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::CreateTensor()
     gather3Offset.hostData = gatherOffset3.data();
     gather3Offset.dataSize = gatherEleNum * sizeof(uint32_t);
     if (!MallocTensorInDevice(gather3Offset).Ok()) {
+        gather3Offset.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather3Offset malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    gather3Offset.hostData = nullptr;
     if (!toAclTensor(gather3Offset, gather3OffsetAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan gather3Offset toAclTensor failed";
         FreeTensor();
@@ -264,10 +280,12 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::CreateTensor()
     eyeBatchMatTensor.hostData = eyeBatchMatData.data();
     eyeBatchMatTensor.dataSize = batchNum * eyeMatEleNum * sizeof(float);
     if (!MallocTensorInDevice(eyeBatchMatTensor).Ok()) {
+        eyeBatchMatTensor.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan eyeBatchMatTensor malloc failed";
         FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    eyeBatchMatTensor.hostData = nullptr;
     if (!toAclTensor(eyeBatchMatTensor, eyeBatchMatAcl).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan eyeBatchMatTensor toAclTensor failed";
         FreeTensor();
@@ -288,6 +306,14 @@ void BlasCgetriBatchedPlan::FreeTensorData(Tensor& input) const
     }
 }
 
+static void DestroyAclTensor(aclTensor*& tensor)
+{
+    if (tensor != nullptr) {
+        aclDestroyTensor(tensor);
+        tensor = nullptr;
+    }
+}
+
 AsdSip::AspbStatus BlasCgetriBatchedPlan::FreeTensor()
 {
     FreeTensorData(wBatchTensor);
@@ -299,14 +325,14 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::FreeTensor()
     FreeTensorData(aWorkTensor);
     FreeTensorData(workGmTensor);
 
-    aclDestroyTensor(wBatchAcl);
-    aclDestroyTensor(gather1OffsetAcl);
-    aclDestroyTensor(gather2OffsetAcl);
-    aclDestroyTensor(gather3OffsetAcl);
-    aclDestroyTensor(eyeBatchMatAcl);
+    DestroyAclTensor(wBatchAcl);
+    DestroyAclTensor(gather1OffsetAcl);
+    DestroyAclTensor(gather2OffsetAcl);
+    DestroyAclTensor(gather3OffsetAcl);
+    DestroyAclTensor(eyeBatchMatAcl);
 
-    aclDestroyTensor(aWorkAcl);
-    aclDestroyTensor(workGmAcl);
+    DestroyAclTensor(aWorkAcl);
+    DestroyAclTensor(workGmAcl);
 
     return ErrorType::ACL_SUCCESS;
 }
