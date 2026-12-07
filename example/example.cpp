@@ -17,6 +17,27 @@
 
 using namespace AsdSip;
 
+#define ASD_STATUS_CHECK(err)                            \
+    do {                                                 \
+        AsdSip::AspbStatus err_ = (err);                 \
+        if (err_ != AsdSip::ErrorType::ACL_SUCCESS) {    \
+            std::cout << "Execute failed." << std::endl; \
+            return -1;                                   \
+        }                                                \
+    } while (0)
+
+#define CHECK_RET(cond, return_expr) \
+    do {                             \
+        if (!(cond)) {               \
+            return_expr;             \
+        }                            \
+    } while (0)
+
+#define LOG_PRINT(message, ...)         \
+    do {                                \
+        printf(message, ##__VA_ARGS__); \
+    } while (0)
+
 int64_t GetShapeSize(const std::vector<int64_t>& shape)
 {
     int64_t shapeSize = 1;
@@ -30,17 +51,11 @@ int Init(int32_t deviceId, aclrtStream* stream)
 {
     // 固定写法，acl初始化
     auto ret = aclInit(nullptr);
-    if (ret != ACL_SUCCESS) {
-        return ret;
-    }
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclInit failed. ERROR: %d\n", ret); return ret);
     ret = aclrtSetDevice(deviceId);
-    if (ret != ACL_SUCCESS) {
-        return ret;
-    }
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", ret); return ret);
     ret = aclrtCreateStream(stream);
-    if (ret != ACL_SUCCESS) {
-        return ret;
-    }
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", ret); return ret);
     return 0;
 }
 
@@ -51,16 +66,10 @@ int CreateAclTensor(const std::vector<T>& hostData, const std::vector<int64_t>& 
     auto size = GetShapeSize(shape) * sizeof(T);
     // 调用aclrtMalloc申请device侧内存
     auto ret = aclrtMalloc(deviceAddr, size, ACL_MEM_MALLOC_HUGE_FIRST);
-    if (ret != ACL_SUCCESS) {
-        return ret;
-    }
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMalloc failed. ERROR: %d\n", ret); return ret);
     // 调用aclrtMemcpy将host侧数据复制到device侧内存上
     ret = aclrtMemcpy(*deviceAddr, size, hostData.data(), size, ACL_MEMCPY_HOST_TO_DEVICE);
-    if (ret != ACL_SUCCESS) {
-        aclrtFree(*deviceAddr);
-        *deviceAddr = nullptr;
-        return ret;
-    }
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); return ret);
 
     // 计算连续tensor的strides
     std::vector<int64_t> strides(shape.size(), 1);
@@ -71,6 +80,13 @@ int CreateAclTensor(const std::vector<T>& hostData, const std::vector<int64_t>& 
     // 调用aclCreateTensor接口创建aclTensor
     *tensor = aclCreateTensor(shape.data(), shape.size(), dataType, strides.data(), 0, aclFormat::ACL_FORMAT_ND,
                               shape.data(), shape.size(), *deviceAddr);
+    // aclTensor 创建失败时释放设备内存并返回错误码，避免空指针以成功码向外传播
+    if (*tensor == nullptr) {
+        LOG_PRINT("aclCreateTensor failed.\n");
+        aclrtFree(*deviceAddr);
+        *deviceAddr = nullptr;
+        return static_cast<int>(AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    }
     return 0;
 }
 
@@ -85,7 +101,8 @@ int main(int argc, char** argv)
     }
     // （固定写法）创建执行流
     aclrtStream stream;
-    Init(deviceId, &stream);
+    auto ret = Init(deviceId, &stream);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("Init acl failed. ERROR: %d\n", ret); return ret);
 
     // 创造tensor的Host侧数据
     int64_t n = 5;
@@ -132,37 +149,42 @@ int main(int argc, char** argv)
     void* inputXDeviceAddr = nullptr;
     void* inputYDeviceAddr = nullptr;
     void* resultDeviceAddr = nullptr;
-    CreateAclTensor(tensorInXData, xShape, &inputXDeviceAddr, aclDataType::ACL_FLOAT, &inputX);
-    CreateAclTensor(tensorInYData, yShape, &inputYDeviceAddr, aclDataType::ACL_FLOAT, &inputY);
-    CreateAclTensor(resultData, resultShape, &resultDeviceAddr, aclDataType::ACL_FLOAT, &result);
+    ret = CreateAclTensor(tensorInXData, xShape, &inputXDeviceAddr, aclDataType::ACL_FLOAT, &inputX);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("CreateAclTensor inputX failed. ERROR: %d\n", ret); return ret);
+    ret = CreateAclTensor(tensorInYData, yShape, &inputYDeviceAddr, aclDataType::ACL_FLOAT, &inputY);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("CreateAclTensor inputY failed. ERROR: %d\n", ret); return ret);
+    ret = CreateAclTensor(resultData, resultShape, &resultDeviceAddr, aclDataType::ACL_FLOAT, &result);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("CreateAclTensor result failed. ERROR: %d\n", ret); return ret);
 
     // 创建算子执行句柄
     asdBlasHandle handle;
-    asdBlasCreate(handle);
+    ASD_STATUS_CHECK(asdBlasCreate(handle));
 
     // 创造算子执行所需workspace
     size_t lwork = 0;
     void* buffer = nullptr;
-    asdBlasMakeDotPlan(handle);
-    asdBlasGetWorkspaceSize(handle, lwork);
+    ASD_STATUS_CHECK(asdBlasMakeDotPlan(handle));
+    ASD_STATUS_CHECK(asdBlasGetWorkspaceSize(handle, lwork));
     if (lwork > 0) {
-        aclrtMalloc(&buffer, static_cast<int64_t>(lwork), ACL_MEM_MALLOC_HUGE_FIRST);
+        ret = aclrtMalloc(&buffer, static_cast<int64_t>(lwork), ACL_MEM_MALLOC_HUGE_FIRST);
+        CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("allocate workspace failed. ERROR: %d\n", ret); return ret);
     }
-    asdBlasSetWorkspace(handle, buffer);
+    ASD_STATUS_CHECK(asdBlasSetWorkspace(handle, buffer));
 
     // 配置算子执行信息
-    asdBlasSetStream(handle, stream);
+    ASD_STATUS_CHECK(asdBlasSetStream(handle, stream));
 
     // 调用接口执行算子（固定调用逻辑）
-    asdBlasSdot(handle, n, inputX, incx, inputY, incy, result);
-    asdBlasSynchronize(handle);
+    ASD_STATUS_CHECK(asdBlasSdot(handle, n, inputX, incx, inputY, incy, result));
+    ASD_STATUS_CHECK(asdBlasSynchronize(handle));
 
     // 调用算子后销毁算子句柄
-    asdBlasDestroy(handle);
+    ASD_STATUS_CHECK(asdBlasDestroy(handle));
 
     // 将输出tensor的Device侧数据复制到Host侧内存上
-    aclrtMemcpy(resultData.data(), resultSize * sizeof(float), resultDeviceAddr, resultSize * sizeof(float),
-                ACL_MEMCPY_DEVICE_TO_HOST);
+    ret = aclrtMemcpy(resultData.data(), resultSize * sizeof(float), resultDeviceAddr, resultSize * sizeof(float),
+                      ACL_MEMCPY_DEVICE_TO_HOST);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("copy result from device to host failed. ERROR: %d\n", ret); return ret);
 
     std::cout << "------- result -------" << std::endl;
     for (int64_t i = 0; i < 1; i++) {

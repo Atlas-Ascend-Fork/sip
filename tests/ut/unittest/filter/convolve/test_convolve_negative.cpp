@@ -15,6 +15,10 @@
 // - output 空指针（issue #572）：原实现 signal/kernel 校验后对三张量裸解引用 GetDataType，
 //   output 全程无 ACL 校验，误传空指针宿主侧直接崩溃；修复后经 aclGetDataType 校验，
 //   空指针返回 ACL_ERROR_INTERNAL_ERROR 而非崩溃。
+// - signalLen>0 口径对齐（issue #746）：执行入口原仅校验 batch 维与维度数，[batch, 0]
+//   形状 signal 直达内核空跑返回成功，与 asdConvolveGetWorkspaceSize 的 signalLen>0
+//   校验口径不一致；修复后执行入口显式拒绝 [batch, 0] 输入。signal 校验先于
+//   kernel/output 使用，两者传 nullptr 以聚焦被测分支。
 
 #include <gtest/gtest.h>
 #include <complex>
@@ -95,6 +99,32 @@ TEST(TestConvolveNullOutputGuard, RejectNullOutput)
 
     DestroyAclTensorWithAddr(signal, signalAddr);
     DestroyAclTensorWithAddr(kernel, kernelAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+// [batch, 0] 形状 signal 应被显式拒绝（issue #746）：描述符张量仅声明 shape 不分配
+// 真实内存（元数据指向 64 字节缓冲），signalLen=0 时执行入口在 kernel/output 使用前
+// 即返回 ACL_ERROR_OP_INPUT_NOT_MATCH
+TEST(TestConvolveSignalLenGuard, RejectZeroSignalLen)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* tinyBuf = nullptr;
+    ASSERT_EQ(aclrtMalloc(&tinyBuf, 64, ACL_MEM_MALLOC_HUGE_FIRST), ::ACL_SUCCESS);
+
+    std::vector<int64_t> zeroLenShape = {1, 0};
+    std::vector<int64_t> zeroLenStrides = {0, 1};
+    aclTensor* signal = aclCreateTensor(zeroLenShape.data(), zeroLenShape.size(), aclDataType::ACL_COMPLEX64,
+                                        zeroLenStrides.data(), 0, aclFormat::ACL_FORMAT_ND, zeroLenShape.data(),
+                                        zeroLenShape.size(), tinyBuf);
+    ASSERT_NE(signal, nullptr);
+
+    EXPECT_EQ(asdConvolve(signal, nullptr, nullptr, asdConvolveMode_t::ASD_CONVOLVE_SAME, static_cast<void*>(stream),
+                          nullptr),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+
+    aclDestroyTensor(signal);
+    aclrtFree(tinyBuf);
     TensorContext context;
     OpTestEnd(0, context, stream);
 }

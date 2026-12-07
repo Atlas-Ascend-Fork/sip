@@ -41,7 +41,10 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
         aclGetStorageShape(static_cast<const aclTensor*>(signal), &storageDims, &storageDimsNum),
         "asdConvolve: aclGetStorageShape");
     // 先判空再解引用（issue #245）：0 维张量 dims 为空指针
-    if (storageDims == nullptr || storageDimsNum < 1 || *storageDims <= 0 || storageDimsNum != DIMS_TWO) {
+    // signalLen>0 校验（issue #746）：执行入口与 asdConvolveGetWorkspaceSize 的
+    // signalLen>0 校验口径对齐，[batch, 0] 形状输入原可直达内核空跑返回成功
+    if (storageDims == nullptr || storageDimsNum < 1 || *storageDims <= 0 || storageDimsNum != DIMS_TWO ||
+        storageDims[1] <= 0) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdConvolve get wrong inputs.";
