@@ -53,7 +53,7 @@ __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_ub2gm(
 __aicore__ __inline__ __attribute__((always_inline)) void vec_single_core_compute_lower(
     AscendC::GlobalTensor<float> gm_x, AscendC::GlobalTensor<float> gm_y, AscendC::LocalTensor<float> ub_x,
     AscendC::LocalTensor<float> ub_y, AscendC::LocalTensor<float> ub_out, AscendC::GlobalTensor<float> gm_A,
-    float alpha, uint32_t ub_offset, uint32_t gm_offset, uint32_t len, uint32_t event_id)
+    float alpha, uint32_t ub_offset, uint64_t gm_offset, uint32_t len, uint32_t event_id)
 {
     uint32_t repeat_num = (len + 63) / 64;
     float temp_x = ub_x.GetValue(ub_offset);
@@ -118,7 +118,11 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_lower_aiv(
 
         if (vec_idx < use_core_num) {
             for (uint32_t col_block_idx = 0; col_block_idx < row_block_idx + 1; col_block_idx++) {
-                uint32_t outOffset = row_block_idx * max_data_count * n + col_block_idx * max_data_count;
+                // 块基址按 64 位计算（issue #732）：max_data_count=12160、host n 上界 INT32_MAX，
+                // (row_block_num-1)*max_data_count*n 在 n >= 约 7 万时越过 uint32 正域回绕，
+                // ub_to_gm_align/原子加写错 A 的其他区域，结果静默破坏
+                uint64_t outOffset =
+                    static_cast<uint64_t>(row_block_idx) * max_data_count * n + static_cast<uint64_t>(col_block_idx) * max_data_count;
 
                 uint32_t x_offset = row_block_idx * max_data_count;
                 uint32_t start_row_idx =
@@ -162,7 +166,8 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_lower_aiv(
                         WAIT_FLAG(MTE3, V, event_id);
 
                         vec_single_core_compute_lower(x, y, ub_x, ub_y, ub_out, A, alpha, i,
-                                                      outOffset + (start_row_idx + i) * n, start_row_idx + i + 1,
+                                                      outOffset + static_cast<uint64_t>(start_row_idx + i) * n,
+                                                      start_row_idx + i + 1,
                                                       event_id);
 
                         SET_FLAG(MTE3, V, event_id);
@@ -177,7 +182,8 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_lower_aiv(
                         WAIT_FLAG(MTE3, V, event_id);
 
                         vec_single_core_compute_lower(x, y, ub_x, ub_y, ub_out, A, alpha, i,
-                                                      outOffset + (start_row_idx + i) * n, y_copy_num, event_id);
+                                                      outOffset + static_cast<uint64_t>(start_row_idx + i) * n,
+                                                      y_copy_num, event_id);
 
                         SET_FLAG(MTE3, V, event_id);
                         ping_flag = 1 - ping_flag;
@@ -196,7 +202,7 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_lower_aiv(
 __aicore__ __inline__ __attribute__((always_inline)) void vec_single_core_compute_upper(
     AscendC::GlobalTensor<float> gm_x, AscendC::GlobalTensor<float> gm_y, AscendC::LocalTensor<float> ub_x,
     AscendC::LocalTensor<float> ub_y, AscendC::LocalTensor<float> ub_temp, AscendC::GlobalTensor<float> gm_A,
-    float alpha, uint32_t total_n, uint32_t ub_offset, uint32_t gm_offset, uint32_t len,
+    float alpha, uint32_t total_n, uint32_t ub_offset, uint64_t gm_offset, uint32_t len,
     uint32_t event_id, AscendC::LocalTensor<float> ub_mask)
 {
     /*
@@ -299,7 +305,9 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_upper_aiv(
                 else
                     curr_compute_col_num = max_data_count;
 
-                uint32_t outOffset = row_block_idx * max_data_count * n + col_block_idx * max_data_count;
+                // 块基址按 64 位计算（issue #732，与下三角路径同口径）
+                uint64_t outOffset =
+                    static_cast<uint64_t>(row_block_idx) * max_data_count * n + static_cast<uint64_t>(col_block_idx) * max_data_count;
 
                 uint32_t x_offset = row_block_idx * max_data_count;
 
@@ -347,7 +355,7 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_upper_aiv(
                         WAIT_FLAG(MTE3, V, event_id);
 
                         vec_single_core_compute_upper(x, y, ub_x, ub_y, ub_out, A, alpha, curr_compute_col_num, i,
-                                                      outOffset + (start_row_idx + i) * n,
+                                                      outOffset + static_cast<uint64_t>(start_row_idx + i) * n,
                                                       y_copy_num - start_row_idx - i, event_id, ub_mask);
 
                         SET_FLAG(MTE3, V, event_id);
@@ -362,7 +370,8 @@ __aicore__ __inline__ __attribute__((always_inline)) void ssyr2_upper_aiv(
                         WAIT_FLAG(MTE3, V, event_id);
 
                         vec_single_core_compute_lower(x, y, ub_x, ub_y, ub_out, A, alpha, i,
-                                                      outOffset + (start_row_idx + i) * n, y_copy_num, event_id);
+                                                      outOffset + static_cast<uint64_t>(start_row_idx + i) * n,
+                                                      y_copy_num, event_id);
 
                         SET_FLAG(MTE3, V, event_id);
                         ping_flag = 1 - ping_flag;
