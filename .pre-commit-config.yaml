@@ -71,3 +71,16 @@ repos:
         pass_filenames: true
         stages: [pre-commit]
         verbose: true
+
+  - repo: local
+    hooks:
+      - id: comparison-cli-host-regressions
+        name: Comparison CLI Host regressions
+        entry: python tests/host/run_comparison_host_regressions.py
+        language: python
+        additional_dependencies:
+          - numpy
+          - pytest
+        pass_filenames: false
+        files: >-
+          ^(\.pre-commit-config\.yaml|tests/(host/(run_comparison_host_regressions|test_comparison_(file_lists|array_counts))\.py|ut/unittest/.*/compare_data\.py))$
