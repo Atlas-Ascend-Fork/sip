@@ -28,6 +28,7 @@ constexpr int32_t REPEAT_32 = 64;
 constexpr int32_t REPEAT_64 = 32;
 constexpr int32_t BASE_MATMUL_SIZE = 16;
 constexpr int32_t L0_SIZE = 65536;
+constexpr int32_t DEFAULT_CUBE_NUM = 20;
 
 void LogTiling(InterpByCoeffTilingData tilingDataPtr)
 {
@@ -93,6 +94,12 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
     if (cubeCoreNum == 0) {
         cubeCoreNum = 1;
     }
+    // 核数收敛（issue #733，对齐姊妹算子 interpolation_tiling.cpp 与 cgerc/caxpy 等同款口径）：
+    // 宿主入口 asdInterpWithCoeff 按固定 20 核尺寸 advertise 用户工作区
+    // （asdInterpWithCoeff.cpp INTERP_WORKSPACE_SIZE = 65536*20*2 字节），框架把调用方
+    // 缓冲指针直接透传为内核 scratch；平台报告 cube 核数 > 20 时按实际核数划分
+    // ping/pong 区会越过 advertised 缓冲尾部越界写，须按宿主固定口径以 20 收敛
+    cubeCoreNum = cubeCoreNum > DEFAULT_CUBE_NUM ? DEFAULT_CUBE_NUM : cubeCoreNum;
 
     TensorDType inDtype = launchParam.GetInTensor(0).desc.dtype;
     AsdSip::OpParam::InterpByCoeff param = AnyCast<OpParam::InterpByCoeff>(launchParam.GetParam());
