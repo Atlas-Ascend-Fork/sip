@@ -52,7 +52,7 @@ private:
     TQue<QuePosition::VECIN, BUFFER_NUM> inQueue;
     TQue<QuePosition::VECIN, BUFFER_NUM> outQueue;
 
-    uint32_t n = 0;  // total elements num(float32)
+    uint32_t n = 0; // total elements num(float32)
     uint32_t useCoreNum = 0;
     uint32_t calNum = 0;
     uint32_t startOffset = 0;
@@ -73,28 +73,30 @@ __aicore__ inline void Nrm2AIV<T>::Init(GM_ADDR x, GM_ADDR result, GM_ADDR workS
 
     ParseTilingData(tilingGm);
 
-    inGM.SetGlobalBuffer((__gm__ T *)x, this->n);
-    outGM.SetGlobalBuffer((__gm__ T *)result, 1);
+    inGM.SetGlobalBuffer((__gm__ T*)x, this->n);
+    outGM.SetGlobalBuffer((__gm__ T*)result, 1);
 
-    workGM.SetGlobalBuffer((__gm__ T *)(workSpace), this->blockNum);
+    workGM.SetGlobalBuffer((__gm__ T*)(workSpace), this->blockNum);
 
-    this->maxDataCount = 90 * 1024 / BYTENUM_PER_FLOAT32;  // 90kb / 4b
+    this->maxDataCount = 90 * 1024 / BYTENUM_PER_FLOAT32; // 90kb / 4b
 
     // Compute the min space size for ReduceSum
-    int firstMaxRepeat = maxDataCount / elementsPerRepeat;  // 376
+    int firstMaxRepeat = maxDataCount / elementsPerRepeat; // 376
     int iter1OutputCount = firstMaxRepeat;
     int iter1AlignEnd = (iter1OutputCount + elementsPerBlock - 1) / elementsPerBlock * elementsPerBlock;
     int finalWorkLocalNeedSize = iter1AlignEnd;
 
-    pipe.InitBuffer(workBuf, finalWorkLocalNeedSize * sizeof(T));  // 1504bytes
+    pipe.InitBuffer(workBuf, finalWorkLocalNeedSize * sizeof(T)); // 1504bytes
     pipe.InitBuffer(inQueue, BUFFER_NUM, maxDataCount * sizeof(T));
     pipe.InitBuffer(outQueue, BUFFER_NUM, elementsPerBlock * sizeof(T));
-    pipe.InitBuffer(zeroBuf, UB_BYTENUM_PER_BLOCK);  // 32bytes
+    pipe.InitBuffer(zeroBuf, UB_BYTENUM_PER_BLOCK); // 32bytes
 
     // Set zero for ubuf
     SetZeroBuf();
-    // Clear workspace
-    ClearGM(workGM[this->vecIdx]);
+    // Clear workspace（仅 [0, useCoreNum) 槽位上下文，mix 模式多余上下文不越界写工作区）
+    if (this->vecIdx >= 0 && this->vecIdx < static_cast<int32_t>(this->useCoreNum)) {
+        ClearGM(workGM[this->vecIdx]);
+    }
 
     return;
 }
@@ -123,14 +125,23 @@ __aicore__ inline void Nrm2AIV<T>::ClearGM(GlobalTensor<T> dstGM)
 template <typename T>
 __aicore__ inline void Nrm2AIV<T>::ParseTilingData(GM_ADDR tilingGm)
 {
-    auto tilingBuf = reinterpret_cast<__gm__ uint8_t *>(tilingGm);
+    auto tilingBuf = reinterpret_cast<__gm__ uint8_t*>(tilingGm);
 
-    this->n = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingBuf));
-    this->useCoreNum = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingBuf + sizeof(uint32_t)));
-    this->startOffset =
-        (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingBuf + 2 * sizeof(uint32_t) + sizeof(uint32_t) * this->vecIdx));
-    this->calNum = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingBuf + 2 * sizeof(uint32_t) +
-                                         this->totalVecCoreNum * sizeof(uint32_t) + sizeof(uint32_t) * this->vecIdx));
+    this->n = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf));
+    this->useCoreNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + sizeof(uint32_t)));
+    // tiling 数组槽位守卫（issue #730）：mix 模式下 AIV 上下文成对出现，GetBlockIdx
+    // 实际范围为 [0, 2*blockDim)，超出 totalVecCoreNum 槽位的上下文按 0 处理，
+    // 不再越界读取相邻内存
+    if (this->vecIdx >= 0 && this->vecIdx < static_cast<int32_t>(this->totalVecCoreNum)) {
+        this->startOffset = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + 2 * sizeof(uint32_t) +
+                                                 sizeof(uint32_t) * this->vecIdx));
+        this->calNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingBuf + 2 * sizeof(uint32_t) +
+                                            this->totalVecCoreNum * sizeof(uint32_t) +
+                                            sizeof(uint32_t) * this->vecIdx));
+    } else {
+        this->startOffset = 0;
+        this->calNum = 0;
+    }
 }
 
 template <typename T>
@@ -195,7 +206,12 @@ __aicore__ inline void Nrm2AIV<T>::PostProcess()
 template <typename T>
 __aicore__ inline void Nrm2AIV<T>::Process()
 {
-    if (this->calNum <= 0) {
+    // 硬同步必须在提前 return 前（issue #730，对照 iamax.h 同款守卫范式）：mix 模式下
+    // AIV 上下文成对出现，blockIdx 实际可能比 useCoreNum 多，超出 [0, useCoreNum)
+    // 槽位的上下文不参与计算，直接 return 前必须先全设备同步，否则参与计算的
+    // 上下文停在下方 SyncAll 全设备屏障上等待已退出的上下文
+    if (this->vecIdx < 0 || this->vecIdx + 1 > static_cast<int32_t>(this->useCoreNum)) {
+        SyncAll();
         return;
     }
 
@@ -285,6 +301,6 @@ __aicore__ inline void Nrm2AIV<T>::CopyOut(GlobalTensor<T> dstGM)
     DataCopyPad(dstGM, outLocal, copyParams);
     outQueue.FreeTensor(outLocal);
 }
-}
+} // namespace Nrm2
 
-#endif  // NRM2_AIV_H
+#endif // NRM2_AIV_H
