@@ -63,6 +63,7 @@ AsdSip::AspbStatus BlasComplexMatDotPlan::CreateTensor()
     toAclTensor(augDotTensor, augAclTensor);
     if (augAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     augData = nullptr;

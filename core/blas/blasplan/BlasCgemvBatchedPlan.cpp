@@ -126,9 +126,18 @@ void BlasCgemvBatchedPlan::SetMaskTensor()
 
     if (!MallocTensorInDevice(maskTensor).Ok()) {
         ASDSIP_LOG(ERROR) << "BlasCgemvBatchedPlan malloc mask tensor in device failed.";
+        delete[] maskData;
+        maskData = nullptr;
+        maskTensor.hostData = nullptr;
         return;
     }
     toAclTensor(maskTensor, maskAclTensor);
+    if (maskAclTensor == nullptr) {
+        ASDSIP_LOG(ERROR) << "BlasCgemvBatchedPlan convert to aclTensor fail.";
+        FreeTensor();
+        maskData = nullptr;
+        return;
+    }
     maskData = nullptr;
 }
 

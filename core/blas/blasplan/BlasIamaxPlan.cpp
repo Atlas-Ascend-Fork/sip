@@ -55,6 +55,7 @@ AsdSip::AspbStatus BlasIamaxPlan::CreateTensor()
     toAclTensor(zeroTensor, zeroAclTensor);
     if (zeroAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     zeroData = nullptr;
