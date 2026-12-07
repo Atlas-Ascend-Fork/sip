@@ -1,4 +1,3 @@
-
 /**
  * Copyright (c) 2025 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -29,6 +28,8 @@ AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outT
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     int32_t dimSize = static_cast<int32_t>(dims.size());
+    ASDSIP_ECHECK(concatDim >= 0 && concatDim < dimSize, "Concat: concatDim must be in [0, dims.size())",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
     for (int32_t i = 0; i < dimSize; i++) {
         if (i != concatDim && dims.at(i) != dimsB.at(i)) {
             ASDSIP_LOG(ERROR) << "Non-concatenated dimensions are inconsistent.";

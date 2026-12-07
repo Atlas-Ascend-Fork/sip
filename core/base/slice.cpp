@@ -22,6 +22,9 @@ namespace AsdSip {
 AspbStatus Slice(const Tensor& inTensor, Tensor& outTensor, int64_t dim, int64_t start, int64_t end, int64_t step,
                  void* stream, uint8_t* deviceBuffer)
 {
+    ASDSIP_ECHECK(dim >= 0 && dim < static_cast<int64_t>(inTensor.desc.dims.size()),
+                  "Slice: dim must be in [0, dims.size())", ErrorType::ACL_ERROR_INVALID_PARAM);
+
     SVector<int64_t> outDims = inTensor.desc.dims;
     outDims.at(dim) = end - start;
 

@@ -86,6 +86,10 @@ add_library(test_src_blasplan_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/blas/blasplan/test_blas_plan_free_tensor_negative.cpp)
 target_include_directories(test_src_blasplan_neg PRIVATE $ENV{CODE_ROOT}/core/blas/blasplan/include)
 
+# Slice/Concat dim/concatDim 范围校验负向用例（issue #749）
+add_library(test_src_dimrange_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/base/dimrange/test_base_dimrange_negative.cpp)
+
 # BLAS workspace 查询-绑定门禁负向用例（issue #716）
 add_library(test_src_blas_workspace_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/blas/blasworkspace/test_blas_workspace_negative.cpp)
@@ -253,6 +257,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_thetensor_neg>
     $<TARGET_OBJECTS:test_src_blasplan_neg>
     $<TARGET_OBJECTS:test_src_blas_workspace_neg>
+    $<TARGET_OBJECTS:test_src_dimrange_neg>
     # $<TARGET_OBJECTS:test_src_swaplast2axes>
     # $<TARGET_OBJECTS:test_src_function>
     $<TARGET_OBJECTS:test_src_conj>
