@@ -51,6 +51,9 @@ AsdSip::AspbStatus UnfoldGrad(const Mki::Tensor& inTensor, Mki::Tensor& outTenso
     auto ret = aclnnUnfoldGradGetWorkspaceSize(inAclTensor, inputSizes, dim, size, step, outAclTensor, &workspaceSize,
                                                &executor);
     if (ret != ::ACL_SUCCESS) {
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+        }
         aclDestroyTensor(inAclTensor);
         aclDestroyTensor(outAclTensor);
         aclDestroyIntArray(inputSizes);

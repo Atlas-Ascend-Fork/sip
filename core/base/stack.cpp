@@ -1,4 +1,3 @@
-
 /**
  * Copyright (c) 2025 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -40,6 +39,12 @@ AspbStatus MakeComplex(const Tensor& realTensor, const Tensor& imagTensor, Tenso
     }
     std::vector<aclTensor*> tmp{aclRealTensor, aclImagTensor};
     aclTensorList* tensorList = aclCreateTensorList(tmp.data(), tmp.size());
+    if (tensorList == nullptr) {
+        aclDestroyTensor(aclRealTensor);
+        aclDestroyTensor(aclImagTensor);
+        ASDSIP_LOG(ERROR) << "Fail to create aclTensorList.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     toAclTensor(outTensor, outAclTensor);
     if (outAclTensor == nullptr) {
         aclDestroyTensorList(tensorList);
@@ -50,6 +55,9 @@ AspbStatus MakeComplex(const Tensor& realTensor, const Tensor& imagTensor, Tenso
     auto ret = aclnnStackGetWorkspaceSize(tensorList, dim, outAclTensor, &workspaceSize, &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnStackGetWorkspaceSize failed. ERROR: " << ret;
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+        }
         aclDestroyTensorList(tensorList);
         aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
