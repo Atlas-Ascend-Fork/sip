@@ -10,6 +10,7 @@
 
 #pragma once
 
+#include <stdexcept>
 #include <vector>
 #include "log/log.h"
 
@@ -94,8 +95,11 @@ private:
     size_t compute_size(const std::vector<int64_t>& shape) const
     {
         size_t size = 1;
-        for (size_t dim : shape) {
-            size *= dim;
+        for (int64_t dim : shape) {
+            if (dim < 0) {
+                throw std::invalid_argument("Tensor dimensions must be non-negative.");
+            }
+            size *= static_cast<size_t>(dim);
         }
 
         return size;

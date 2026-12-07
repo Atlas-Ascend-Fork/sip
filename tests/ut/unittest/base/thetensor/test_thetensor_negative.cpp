@@ -9,6 +9,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <utility>
 #include "utils/the_tensor.h"
 
@@ -71,4 +72,20 @@ TEST(TestTheTensorNegative, TestMoveCtorThenMoveAssignChain)
     EXPECT_EQ(c[3], 3.0f);
     EXPECT_EQ(b.data(), nullptr);
     EXPECT_EQ(b.size(), 0U);
+}
+
+TEST(TestTheTensorNegative, TestConstructorRejectsNegativeDimensions)
+{
+    auto construct_invalid = [] { return wten::TheTensor<float>(std::vector<int64_t>{-1, -1}); };
+    EXPECT_THROW(construct_invalid(), std::invalid_argument);
+}
+
+TEST(TestTheTensorNegative, TestReshapeRejectsNegativeDimensions)
+{
+    wten::TheTensor<float> tensor({4});
+    const std::vector<int64_t> invalid_shape{-1, -1};
+
+    EXPECT_THROW(tensor.reshape(invalid_shape), std::invalid_argument);
+    EXPECT_EQ(tensor.size(), 4U);
+    EXPECT_EQ(tensor.shape()[0], 4);
 }
