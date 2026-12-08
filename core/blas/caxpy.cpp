@@ -71,7 +71,7 @@ AspbStatus asdBlasCaxpy(asdBlasHandle handle, const int64_t n, const std::comple
 
     try {
         AsdSip::BlasCaxpyPlan& plan = dynamic_cast<AsdSip::BlasCaxpyPlan&>(BlasPlanCache::getPlan(handle));
-        ASDSIP_ECHECK(plan.IsInitialized(), "Cal plan init Error!.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+        ASDSIP_ECHECK(plan.IsInitialized(), "Caxpy plan init Error!.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
         Status caxpyStatus;
         OpDesc opDesc;
