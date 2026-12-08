@@ -10,6 +10,7 @@
 
 #include <iostream>
 #include <complex>
+#include <limits>
 
 #include <mki/utils/status/status.h>
 #include <mki/utils/platform/platform_info.h>
@@ -63,21 +64,49 @@ int32_t CalcBatchNumsPerLoop(int32_t x, int32_t y)
     }
 }
 
+bool CalcDdWorkspaceSize(size_t batchSize, size_t fftX, size_t fftY, uint64_t& workspaceSize)
+{
+    if (batchSize == 0 || fftX == 0 || fftY == 0) {
+        return false;
+    }
+    constexpr uint64_t kMaxU64 = std::numeric_limits<uint64_t>::max();
+    constexpr uint64_t kElemBytes = sizeof(std::complex<float>);
+    if (static_cast<uint64_t>(batchSize) > kMaxU64 / static_cast<uint64_t>(fftX)) {
+        return false;
+    }
+    uint64_t elems = static_cast<uint64_t>(batchSize) * static_cast<uint64_t>(fftX);
+    if (elems > kMaxU64 / static_cast<uint64_t>(fftY)) {
+        return false;
+    }
+    elems *= static_cast<uint64_t>(fftY);
+    if (elems > kMaxU64 / kElemBytes) {
+        return false;
+    }
+    workspaceSize = elems * kElemBytes;
+    return true;
 }
+
+} // namespace
 
 namespace AsdSip {
 using namespace Mki;
-AsdSip::AspbStatus DdTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AsdSip::AspbStatus DdTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
-    const auto &param = AnyCast<OpParam::Dd>(launchParam.GetParam());
+    const auto& param = AnyCast<OpParam::Dd>(launchParam.GetParam());
 
-    DdTilingData *tilingDataPtr = reinterpret_cast<AsdSip::DdTilingData *>(kernelInfo.GetTilingHostAddr());
+    DdTilingData* tilingDataPtr = reinterpret_cast<AsdSip::DdTilingData*>(kernelInfo.GetTilingHostAddr());
     ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be empty",
-            return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int64_t batchNumsPerLoop = CalcBatchNumsPerLoop(param.fftX, param.fftY);
 
     ASDSIP_CHECK(batchNumsPerLoop > 0, "Unsupported fft sizes", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    ASDSIP_CHECK(param.batchSize > 0, "batchSize must be positive", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    uint64_t workspaceSize = 0;
+    ASDSIP_CHECK(CalcDdWorkspaceSize(param.batchSize, param.fftX, param.fftY, workspaceSize),
+                 "workspaceSize overflows uint64", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     tilingDataPtr->batchSize = param.batchSize;
     tilingDataPtr->fftX = param.fftX;
@@ -85,7 +114,9 @@ AsdSip::AspbStatus DdTiling(const LaunchParam &launchParam, KernelInfo &kernelIn
     tilingDataPtr->batchNumsPerLoop = batchNumsPerLoop;
 
     uint32_t maxCore = static_cast<uint32_t>(PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE));
-    uint64_t workspaceSize = param.batchSize * param.fftX * param.fftY * sizeof(std::complex<float>);
+    if (maxCore == 0) {
+        maxCore = 1;
+    }
 
     kernelInfo.SetBlockDim(maxCore);
     kernelInfo.GetScratchSizes().push_back(workspaceSize);
@@ -94,4 +125,4 @@ AsdSip::AspbStatus DdTiling(const LaunchParam &launchParam, KernelInfo &kernelIn
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
-}  // namespace AsdSip
+} // namespace AsdSip
