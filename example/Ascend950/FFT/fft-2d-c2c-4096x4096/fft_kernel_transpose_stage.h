@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 // ===========================================================================
 // 转置 stage 的 header 版本 —— 供多 TU 内联复用（避免跨编译单元设备符号链接）。
 // 原实现见 fft_kernel_transpose.cpp；此处抽出的目的：
@@ -41,26 +51,26 @@ using namespace Catlass;
 // ─── 64×64 复 tile 几何（读侧也上 512B）：读/写侧单块均 512B。───
 // tile 语义：源 = TR_TILE_R 行 × TR_TILE_C 复列；转置后 = TR_TILE_C 行 ×
 // TR_TILE_R 复列。square tile（C==R==64），读/写侧每行 512B。
-constexpr uint32_t TR_TILE_C = 64;                          // 复列（源列数 = 目标行数）
-constexpr uint32_t TR_TILE_R = 64;                          // 复行（源行数 = 目标列数）
-constexpr uint32_t TR_W_IN  = TR_TILE_C * 2;                // 128 floats/源行（读块长 512B）
-constexpr uint32_t TR_W_OUT = TR_TILE_R * 2;                // 128 floats/目标行（写块长 512B）
-constexpr uint32_t TR_TILE_FLOATS = TR_TILE_R * TR_W_IN;    // 8192 floats/tile
+constexpr uint32_t TR_TILE_C = 64;                       // 复列（源列数 = 目标行数）
+constexpr uint32_t TR_TILE_R = 64;                       // 复行（源行数 = 目标列数）
+constexpr uint32_t TR_W_IN = TR_TILE_C * 2;              // 128 floats/源行（读块长 512B）
+constexpr uint32_t TR_W_OUT = TR_TILE_R * 2;             // 128 floats/目标行（写块长 512B）
+constexpr uint32_t TR_TILE_FLOATS = TR_TILE_R * TR_W_IN; // 8192 floats/tile
 // pad 修正（profiling 轮）：v2 的 pad=2 复（行距 68 floats）在相位 2 读有
 // 2-way subbank 冲突——(2tx+ty) mod 4 只取 2 值。复元素 8B 对齐按 float4
 // bank 交织，需行距 ≡ 2 mod 4 复（=4 mod 8 float）才使 2tx+ty mod 4 遍历
 // 全部 4 值。pad=3 复 → 行距 67 复=134 floats：134 mod 8 = 6，(2tx+ty) mod 4
 // 取 {0,1,2,3} 全值，相位 2 无冲突。
-constexpr uint32_t TR_PAD_COMPLEX = TR_TILE_C + 3;            // 67 复行距（pad 3 复消冲突）
-constexpr uint32_t TR_SHARED_STRIDE = TR_PAD_COMPLEX * 2;   // 134 floats 行距
-constexpr uint32_t TR_TILES_PER_AIV = 1;                    // 每 vf_call 处理 1 个 64×64 tile
-constexpr uint32_t TR_TILE_HALF = TR_TILE_R / 2;            // 32（square：行列半区同为 32）
+constexpr uint32_t TR_PAD_COMPLEX = TR_TILE_C + 3;        // 67 复行距（pad 3 复消冲突）
+constexpr uint32_t TR_SHARED_STRIDE = TR_PAD_COMPLEX * 2; // 134 floats 行距
+constexpr uint32_t TR_TILES_PER_AIV = 1;                  // 每 vf_call 处理 1 个 64×64 tile
+constexpr uint32_t TR_TILE_HALF = TR_TILE_R / 2;          // 32（square：行列半区同为 32）
 // 线程数：1024 = 32×32（tx,ty 各为半区 0..31，每线程覆盖 2×2=4 复元素）。
-constexpr uint32_t TR_THREADS = TR_TILE_HALF * TR_TILE_HALF; // 1024
-constexpr uint32_t TR_SHARED_FLOATS = TR_TILE_R * TR_SHARED_STRIDE;  // 64*134 = 8576
+constexpr uint32_t TR_THREADS = TR_TILE_HALF * TR_TILE_HALF;        // 1024
+constexpr uint32_t TR_SHARED_FLOATS = TR_TILE_R * TR_SHARED_STRIDE; // 64*134 = 8576
 
 // ─── 双深 buffer 布局（每深 = src(1 tile) + dst(1 tile) + shared）───
-constexpr uint32_t TR_GROUP_FLOATS = TR_TILE_FLOATS;        // 8192
+constexpr uint32_t TR_GROUP_FLOATS = TR_TILE_FLOATS;                       // 8192
 constexpr uint32_t TR_BUF_FLOATS = 2 * TR_GROUP_FLOATS + TR_SHARED_FLOATS; // 24960
 // UB 容量核对（每 AIV 216KB=55296 floats，双深 2×24960=49920 ≈ 195KB ✓ 余量 21KB）
 
@@ -74,39 +84,36 @@ __simt_vf__ __launch_bounds__(TR_THREADS) inline void simt_transpose_c2_64x64(
     const __ubuf__ float* src,  // 源：TR_TILE_R 行 × TR_W_IN floats（8192）
     __ubuf__ float* sharedTile) // padded：TR_TILE_R 行 × TR_SHARED_STRIDE floats
 {
-    uint32_t ty = threadIdx.y;   // 0..31 半区行
-    uint32_t tx = threadIdx.x;   // 0..31 半区列
+    uint32_t ty = threadIdx.y; // 0..31 半区行
+    uint32_t tx = threadIdx.x; // 0..31 半区列
 
     const __ubuf__ float2* src2 = (const __ubuf__ float2*)src;
     __ubuf__ float2* shared2 = (__ubuf__ float2*)sharedTile;
     __ubuf__ float2* dst2 = (__ubuf__ float2*)dst;
 
     // Phase 1: 读 src 4 元素 → 写 padded shared（行内连续）
-    shared2[(ty * TR_SHARED_STRIDE + tx * 2) >> 1] =
-        src2[(ty * TR_W_IN + tx * 2) >> 1];
-    shared2[(ty * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] =
-        src2[(ty * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
-    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + tx * 2) >> 1] =
-        src2[((ty + TR_TILE_HALF) * TR_W_IN + tx * 2) >> 1];
-    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] =
-        src2[((ty + TR_TILE_HALF) * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
+    shared2[(ty * TR_SHARED_STRIDE + tx * 2) >> 1] = src2[(ty * TR_W_IN + tx * 2) >> 1];
+    shared2[(ty * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] = src2[(ty * TR_W_IN + (tx + TR_TILE_HALF) * 2) >>
+                                                                           1];
+    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + tx * 2) >> 1] = src2[((ty + TR_TILE_HALF) * TR_W_IN + tx * 2) >>
+                                                                           1];
+    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >>
+            1] = src2[((ty + TR_TILE_HALF) * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
 
     asc_syncthreads();
 
     // Phase 2: 读 shared 转置（stride 跨行，pad 消冲突）→ 写 dst（行内连续 512B）
-    dst2[(ty * TR_W_OUT + tx * 2) >> 1] =
-        shared2[(tx * TR_SHARED_STRIDE + ty * 2) >> 1];
-    dst2[(ty * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] =
-        shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + ty * 2) >> 1];
-    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + tx * 2) >> 1] =
-        shared2[(tx * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
-    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] =
-        shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
+    dst2[(ty * TR_W_OUT + tx * 2) >> 1] = shared2[(tx * TR_SHARED_STRIDE + ty * 2) >> 1];
+    dst2[(ty * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] = shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + ty * 2) >>
+                                                                   1];
+    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + tx * 2) >> 1] = shared2[(tx * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >>
+                                                                   1];
+    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >>
+         1] = shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
 }
 
 // 转置 stage（原 FftTransposeKernel 主体，AIC 空转，仅 AIV 工作）。
-__aicore__ inline void RunTransposeStage(
-    GM_ADDR input, GM_ADDR output, GM_ADDR tiling, int32_t vecCoreNumIn)
+__aicore__ inline void RunTransposeStage(GM_ADDR input, GM_ADDR output, GM_ADDR tiling, int32_t vecCoreNumIn)
 {
     // AIC 无工作：转置是纯 AIV 任务
     if ASCEND_IS_AIC {
@@ -116,11 +123,11 @@ __aicore__ inline void RunTransposeStage(
 
     if ASCEND_IS_AIV {
         __gm__ FftTilingData* td = (__gm__ FftTilingData*)tiling;
-        const int64_t fftN = td->inputParams.signalLen[0];     // 4096
-        const int64_t rowFloats = fftN * 2;                    // 8192
+        const int64_t fftN = td->inputParams.signalLen[0]; // 4096
+        const int64_t rowFloats = fftN * 2;                // 8192
         const uint32_t vecCoreNum = static_cast<uint32_t>(vecCoreNumIn);
 
-        uint32_t vecIdx = AscendC::GetBlockIdx();   // mix: 2*blockIdx + subIdx (0..55)
+        uint32_t vecIdx = AscendC::GetBlockIdx(); // mix: 2*blockIdx + subIdx (0..55)
         if (vecIdx >= vecCoreNum) {
             AscendC::PipeBarrier<PIPE_ALL>();
             return;
@@ -131,8 +138,8 @@ __aicore__ inline void RunTransposeStage(
         __gm__ float* gmIn = (__gm__ float*)(input);
         __gm__ float* gmOut = (__gm__ float*)(output);
 
-        constexpr uint32_t TPD = static_cast<uint32_t>(4096 / TR_TILE_C);  // 128 列块
-        constexpr uint32_t TPR = static_cast<uint32_t>(4096 / TR_TILE_R);  // 64 行块
+        constexpr uint32_t TPD = static_cast<uint32_t>(4096 / TR_TILE_C); // 128 列块
+        constexpr uint32_t TPR = static_cast<uint32_t>(4096 / TR_TILE_R); // 64 行块
         const uint32_t totalTiles = TPR * TPD;                            // 8192
 
         uint32_t tilesPerAiv = totalTiles / vecCoreNum;
@@ -148,15 +155,16 @@ __aicore__ inline void RunTransposeStage(
         __ubuf__ float* dstAddr[2];
         __ubuf__ float* shAddr[2];
         for (uint32_t b = 0; b < 2; b++) {
-            srcTensor[b] = resource.ubBuf.template GetBufferByByte<float>(
-                static_cast<int64_t>(b) * TR_BUF_FLOATS * sizeof(float));
+            srcTensor[b] = resource.ubBuf.template GetBufferByByte<float>(static_cast<int64_t>(b) * TR_BUF_FLOATS *
+                                                                          sizeof(float));
             dstTensor[b] = resource.ubBuf.template GetBufferByByte<float>(
                 (static_cast<int64_t>(b) * TR_BUF_FLOATS + TR_GROUP_FLOATS) * sizeof(float));
             srcAddr[b] = (__ubuf__ float*)srcTensor[b].GetPhyAddr();
             dstAddr[b] = (__ubuf__ float*)dstTensor[b].GetPhyAddr();
-            shAddr[b]  = (__ubuf__ float*)resource.ubBuf.template
-                GetBufferByByte<float>((static_cast<int64_t>(b) * TR_BUF_FLOATS
-                    + 2 * TR_GROUP_FLOATS) * sizeof(float)).GetPhyAddr();
+            shAddr[b] = (__ubuf__ float*)resource.ubBuf
+                            .template GetBufferByByte<float>(
+                                (static_cast<int64_t>(b) * TR_BUF_FLOATS + 2 * TR_GROUP_FLOATS) * sizeof(float))
+                            .GetPhyAddr();
         }
 
         constexpr event_t EVT_M2_V = EVENT_ID0;
@@ -164,7 +172,7 @@ __aicore__ inline void RunTransposeStage(
         constexpr event_t EVT_M3_M2 = EVENT_ID2;
 
         for (uint32_t g = 0; g < numGroups; g++) {
-            uint32_t t0 = g * TR_TILES_PER_AIV;               // 组首 tile 序号
+            uint32_t t0 = g * TR_TILES_PER_AIV; // 组首 tile 序号
             uint32_t tilesInGroup = myCount - t0;
             if (tilesInGroup > TR_TILES_PER_AIV) {
                 tilesInGroup = TR_TILES_PER_AIV;
@@ -178,8 +186,7 @@ __aicore__ inline void RunTransposeStage(
                 uint32_t tc = tile - tr * TPD;
 
                 GlobalTensor<float> gmSrc;
-                int64_t rowBase = static_cast<int64_t>(tr * TR_TILE_R) * rowFloats
-                                + static_cast<int64_t>(tc * TR_W_IN);
+                int64_t rowBase = static_cast<int64_t>(tr * TR_TILE_R) * rowFloats + static_cast<int64_t>(tc * TR_W_IN);
                 gmSrc.SetGlobalBuffer(gmIn + rowBase);
 #if TR_GM_READ_L2_PERSISTENT == 1
                 // 消费读 L2 保持提示（见文件头 TR_GM_READ_L2_PERSISTENT）
@@ -187,11 +194,11 @@ __aicore__ inline void RunTransposeStage(
 #endif
 
                 LocalTensor<float> sub = resource.ubBuf.template GetBufferByByte<float>(
-                    (static_cast<int64_t>(bufIdx) * TR_BUF_FLOATS
-                        + static_cast<int64_t>(k) * TR_TILE_FLOATS) * sizeof(float));
+                    (static_cast<int64_t>(bufIdx) * TR_BUF_FLOATS + static_cast<int64_t>(k) * TR_TILE_FLOATS) *
+                    sizeof(float));
                 DataCopyParams cp;
                 cp.blockCount = TR_TILE_R;
-                cp.blockLen = TR_W_IN * sizeof(float) / 32;   // 16 (512B)
+                cp.blockLen = TR_W_IN * sizeof(float) / 32; // 16 (512B)
                 cp.srcGap = static_cast<uint16_t>((rowFloats - TR_W_IN) * sizeof(float) / 32);
                 cp.dstGap = 0;
                 DataCopy(sub, gmSrc, cp);
@@ -206,7 +213,7 @@ __aicore__ inline void RunTransposeStage(
                 if (pCount > TR_TILES_PER_AIV) {
                     pCount = TR_TILES_PER_AIV;
                 }
-                uint32_t prevIdx = 1u - bufIdx;   // 组 g-1 所在 buffer
+                uint32_t prevIdx = 1u - bufIdx; // 组 g-1 所在 buffer
                 AscendC::WaitFlag<HardEvent::V_MTE3>(EVT_V_M3);
                 for (uint32_t k = 0; k < pCount; k++) {
                     uint32_t dtile = myStart + p0 + k;
@@ -214,16 +221,17 @@ __aicore__ inline void RunTransposeStage(
                     uint32_t dtc = dtile - dtr * TPD;
 
                     GlobalTensor<float> gmDst;
-                    int64_t rowBase = static_cast<int64_t>(dtc * TR_TILE_C) * rowFloats
-                                    + static_cast<int64_t>(dtr * TR_W_OUT);
+                    int64_t rowBase = static_cast<int64_t>(dtc * TR_TILE_C) * rowFloats +
+                                      static_cast<int64_t>(dtr * TR_W_OUT);
                     gmDst.SetGlobalBuffer(gmOut + rowBase);
 
                     LocalTensor<float> sub = resource.ubBuf.template GetBufferByByte<float>(
-                        (static_cast<int64_t>(prevIdx) * TR_BUF_FLOATS + TR_GROUP_FLOATS
-                            + static_cast<int64_t>(k) * TR_TILE_FLOATS) * sizeof(float));
+                        (static_cast<int64_t>(prevIdx) * TR_BUF_FLOATS + TR_GROUP_FLOATS +
+                         static_cast<int64_t>(k) * TR_TILE_FLOATS) *
+                        sizeof(float));
                     DataCopyParams cp;
                     cp.blockCount = TR_TILE_C;
-                    cp.blockLen = TR_W_OUT * sizeof(float) / 32;   // 16 (512B)
+                    cp.blockLen = TR_W_OUT * sizeof(float) / 32; // 16 (512B)
                     cp.srcGap = 0;
                     cp.dstGap = static_cast<uint16_t>((rowFloats - TR_W_OUT) * sizeof(float) / 32);
                     DataCopy(gmDst, sub, cp);
@@ -234,9 +242,8 @@ __aicore__ inline void RunTransposeStage(
 
             // ── V stage: 转置组 g（1 tile × 64×64 一次 SIMT，1024 线程）──
             {
-                asc_vf_call<simt_transpose_c2_64x64>(
-                    dim3(TR_TILE_HALF, TR_TILE_HALF, 1),
-                    dstAddr[bufIdx], srcAddr[bufIdx], shAddr[bufIdx]);
+                asc_vf_call<simt_transpose_c2_64x64>(dim3(TR_TILE_HALF, TR_TILE_HALF, 1), dstAddr[bufIdx],
+                                                     srcAddr[bufIdx], shAddr[bufIdx]);
                 AscendC::DataSyncBarrier<AscendC::MemDsbT::UB>();
             }
             AscendC::SetFlag<HardEvent::V_MTE3>(EVT_V_M3);
@@ -257,13 +264,14 @@ __aicore__ inline void RunTransposeStage(
                 uint32_t dtc = dtile - dtr * TPD;
 
                 GlobalTensor<float> gmDst;
-                int64_t rowBase = static_cast<int64_t>(dtc * TR_TILE_C) * rowFloats
-                                + static_cast<int64_t>(dtr * TR_W_OUT);
+                int64_t rowBase = static_cast<int64_t>(dtc * TR_TILE_C) * rowFloats +
+                                  static_cast<int64_t>(dtr * TR_W_OUT);
                 gmDst.SetGlobalBuffer(gmOut + rowBase);
 
                 LocalTensor<float> sub = resource.ubBuf.template GetBufferByByte<float>(
-                    (static_cast<int64_t>(pBuf) * TR_BUF_FLOATS + TR_GROUP_FLOATS
-                        + static_cast<int64_t>(k) * TR_TILE_FLOATS) * sizeof(float));
+                    (static_cast<int64_t>(pBuf) * TR_BUF_FLOATS + TR_GROUP_FLOATS +
+                     static_cast<int64_t>(k) * TR_TILE_FLOATS) *
+                    sizeof(float));
                 DataCopyParams cp;
                 cp.blockCount = TR_TILE_C;
                 cp.blockLen = TR_W_OUT * sizeof(float) / 32;

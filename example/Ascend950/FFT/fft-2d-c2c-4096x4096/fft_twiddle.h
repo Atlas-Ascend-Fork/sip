@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_TWIDDLE_H
 #define FFT_TWIDDLE_H
 
@@ -15,7 +25,7 @@ inline void BuildWMatrix(float* hostW, int32_t N, int32_t direction)
 {
     int32_t dim = 2 * N;
     double sign = static_cast<double>(direction);
-    double scale = 1.0;   // norm="forward"：正/反变换均不归一化（方向仅影响指数符号）
+    double scale = 1.0; // norm="forward"：正/反变换均不归一化（方向仅影响指数符号）
 
     for (int32_t k = 0; k < N; k++) {
         for (int32_t n = 0; n < N; n++) {
@@ -31,8 +41,7 @@ inline void BuildWMatrix(float* hostW, int32_t N, int32_t direction)
     }
 }
 
-inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction,
-                         int32_t denominator = 0)
+inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction, int32_t denominator = 0)
 {
     // denominator=0 时默认 N1*N2（两级分解语义：T = W_{N1*N2}^{k1·n2}）
     int32_t totalN = (denominator > 0) ? denominator : (N1 * N2);
@@ -55,8 +64,8 @@ inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction
 // 消费端 simd_p1_butterfly 读 dst[m]（Re）/dst[2048+m]（Im）。
 inline void BuildT0TwiddleCompact(float* dst, int32_t direction)
 {
-    constexpr int32_t M = 2048;   // 组数（m∈[0,2048)）
-    constexpr int32_t N = 4096;   // W 的 N（W_4096^m）
+    constexpr int32_t M = 2048; // 组数（m∈[0,2048)）
+    constexpr int32_t N = 4096; // W 的 N（W_4096^m）
     double sign = static_cast<double>(direction);
     for (int32_t m = 0; m < M; m++) {
         double angle = FFT_2PI * static_cast<double>(m) / static_cast<double>(N);
@@ -75,7 +84,7 @@ inline void BuildT0TwiddleCompact(float* dst, int32_t direction)
 inline void BuildP6Radix2TwiddleExpanded(float* hostTE, int32_t direction)
 {
     constexpr int32_t VEC = 64;
-    constexpr int32_t RE = (4 + 2 + 1) * VEC;   // 448（Re 段在前，Im 段在后）
+    constexpr int32_t RE = (4 + 2 + 1) * VEC; // 448（Re 段在前，Im 段在后）
     // 级定义 {twiddle 个数, W 的 N}：L3 W_8(4)、L4 W_4(2)、L5 W_2(1)
     const int32_t cnt[3] = {4, 2, 1};
     const int32_t N[3] = {8, 4, 2};
@@ -101,8 +110,7 @@ inline void BuildP6Radix2TwiddleExpanded(float* hostTE, int32_t direction)
 inline void BuildInterleaveBitrevGatherTable(uint32_t* dst)
 {
     for (int32_t lane = 0; lane < GATHER_TABLE_FLOATS; lane++) {
-        dst[lane] = static_cast<uint32_t>(
-            (lane & 1) * 4096 + ((lane >> 1) & 1) * 256 + ((lane >> 2) & 15) * 16);
+        dst[lane] = static_cast<uint32_t>((lane & 1) * 4096 + ((lane >> 1) & 1) * 256 + ((lane >> 2) & 15) * 16);
     }
 }
 
@@ -117,8 +125,7 @@ inline void BuildP6T2GatherTables(uint32_t* dst)
 {
     constexpr int32_t LANES = 64;
     for (int32_t lane = 0; lane < LANES; lane++) {
-        dst[lane] = static_cast<uint32_t>(
-            (lane >> 5) * 256 + (lane & 1) * 128 + ((lane >> 1) & 15) * 8);
+        dst[lane] = static_cast<uint32_t>((lane >> 5) * 256 + (lane & 1) * 128 + ((lane >> 1) & 15) * 8);
         dst[LANES + lane] = static_cast<uint32_t>(lane & 15);
     }
 }
@@ -131,13 +138,13 @@ inline void BuildP6T2GatherTables(uint32_t* dst)
 //   消费端 simd_p6_t2_expanded 按物理列连续 LoadAlign（零 Gather）。
 inline void BuildT2Expanded(float* hostTE, int32_t direction)
 {
-    constexpr int32_t M2 = 8;         // 平面行 m2 ∈ [0,8)
-    constexpr int32_t COL = 512;      // 物理列 rp ∈ [0,512)
-    constexpr int32_t RE = M2 * COL;  // Re 段 4096
+    constexpr int32_t M2 = 8;        // 平面行 m2 ∈ [0,8)
+    constexpr int32_t COL = 512;     // 物理列 rp ∈ [0,512)
+    constexpr int32_t RE = M2 * COL; // Re 段 4096
     double sign = static_cast<double>(direction);
     for (int32_t m2 = 0; m2 < M2; m2++) {
         for (int32_t rp = 0; rp < COL; rp++) {
-            int32_t k2 = (rp >> 5) & 15;   // 物理列 rp 的 bit5-8 = 逻辑 k2（数学列布局）
+            int32_t k2 = (rp >> 5) & 15; // 物理列 rp 的 bit5-8 = 逻辑 k2（数学列布局）
             double angle = FFT_2PI * static_cast<double>(m2 * k2) / 128.0;
             hostTE[m2 * COL + rp] = static_cast<float>(std::cos(angle));
             hostTE[RE + m2 * COL + rp] = static_cast<float>(std::sin(angle) * sign);
@@ -155,10 +162,8 @@ inline void BuildP4GatherTables(uint32_t* dst)
 {
     constexpr int32_t LANES = 64;
     for (int32_t lane = 0; lane < LANES; lane++) {
-        dst[lane] = static_cast<uint32_t>(
-            (lane >> 3) * 256 + (lane & 7));
-        dst[LANES + lane] = static_cast<uint32_t>(
-            (lane & 7) * 16 + (lane >> 3));
+        dst[lane] = static_cast<uint32_t>((lane >> 3) * 256 + (lane & 7));
+        dst[LANES + lane] = static_cast<uint32_t>((lane & 7) * 16 + (lane >> 3));
     }
 }
 

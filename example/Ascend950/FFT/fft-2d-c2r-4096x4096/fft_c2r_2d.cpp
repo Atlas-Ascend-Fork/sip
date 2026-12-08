@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef K_MAX_SHAPE_DIM
 #define K_MAX_SHAPE_DIM 0
 #endif
@@ -26,16 +36,16 @@
 using namespace Fft;
 
 struct FftC2R2DOptions {
-    static constexpr auto HELPER =
-        "Usage: fft_2d_c2r_4096x4096 fftN [batch] [device_id] [data_dir] [--benchmark] [--perf] [--stage N]\n"
-        "  fftN: 4096 (default) or 2048\n"
-        "  batch: 1 (default), up to 16\n"
-        "  device_id: default 0\n"
-        "  data_dir: directory for input/golden/output bin files (default: data)\n"
-        "  --benchmark: skip verification for clean profiling.\n"
-        "  --perf: performance test mode. 10 warmup + 10 measured iterations.\n"
-        "  --stage N: debug stage execution (0=K1+transpose, 1=K1+transpose, 2=full pipeline)\n"
-        "    Note: K2 is fused into K1. stage 0 and 1 both output K1's transposed complex output.\n";
+    static constexpr auto
+        HELPER = "Usage: fft_2d_c2r_4096x4096 fftN [batch] [device_id] [data_dir] [--benchmark] [--perf] [--stage N]\n"
+                 "  fftN: 4096 (default) or 2048\n"
+                 "  batch: 1 (default), up to 16\n"
+                 "  device_id: default 0\n"
+                 "  data_dir: directory for input/golden/output bin files (default: data)\n"
+                 "  --benchmark: skip verification for clean profiling.\n"
+                 "  --perf: performance test mode. 10 warmup + 10 measured iterations.\n"
+                 "  --stage N: debug stage execution (0=K1+transpose, 1=K1+transpose, 2=full pipeline)\n"
+                 "    Note: K2 is fused into K1. stage 0 and 1 both output K1's transposed complex output.\n";
 
     int64_t fftN{4096};
     int32_t batch{1};
@@ -43,28 +53,45 @@ struct FftC2R2DOptions {
     std::string dataDir{"data"};
     bool benchmark{false};
     bool perf{false};
-    int32_t stage{-1};  // -1 = full pipeline (no debug)
+    int32_t stage{-1}; // -1 = full pipeline (no debug)
 
     int Parse(int argc, const char** argv)
     {
-        if (argc < 2) { std::cerr << HELPER; return -1; }
+        if (argc < 2) {
+            std::cerr << HELPER;
+            return -1;
+        }
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
-            if (arg == "--benchmark" || arg == "-b") benchmark = true;
-            if (arg == "--perf" || arg == "-p") { perf = true; benchmark = true; }
-            if (arg == "--stage" && i + 1 < argc) { stage = std::atoi(argv[++i]); }
+            if (arg == "--benchmark" || arg == "-b")
+                benchmark = true;
+            if (arg == "--perf" || arg == "-p") {
+                perf = true;
+                benchmark = true;
+            }
+            if (arg == "--stage" && i + 1 < argc) {
+                stage = std::atoi(argv[++i]);
+            }
         }
         std::vector<std::string> posArgs;
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
-            if (arg == "--benchmark" || arg == "-b" || arg == "--perf" || arg == "-p") continue;
-            if (arg == "--stage") { i++; continue; }
+            if (arg == "--benchmark" || arg == "-b" || arg == "--perf" || arg == "-p")
+                continue;
+            if (arg == "--stage") {
+                i++;
+                continue;
+            }
             posArgs.push_back(arg);
         }
-        if (posArgs.size() >= 1) fftN = std::atoll(posArgs[0].c_str());
-        if (posArgs.size() >= 2) batch = std::atoi(posArgs[1].c_str());
-        if (posArgs.size() >= 3) deviceId = std::atoi(posArgs[2].c_str());
-        if (posArgs.size() >= 4) dataDir = posArgs[3];
+        if (posArgs.size() >= 1)
+            fftN = std::atoll(posArgs[0].c_str());
+        if (posArgs.size() >= 2)
+            batch = std::atoi(posArgs[1].c_str());
+        if (posArgs.size() >= 3)
+            deviceId = std::atoi(posArgs[2].c_str());
+        if (posArgs.size() >= 4)
+            dataDir = posArgs[3];
         if (fftN != 4096 && fftN != 2048) {
             std::cerr << "Error: fftN must be 4096 or 2048, got " << fftN << std::endl;
             return -1;
@@ -80,10 +107,14 @@ struct FftC2R2DOptions {
 static bool ReadBinFile(const std::string& path, void* buffer, size_t expectedBytes)
 {
     std::ifstream f(path, std::ios::binary);
-    if (!f) { std::cerr << "Cannot open file: " << path << std::endl; return false; }
+    if (!f) {
+        std::cerr << "Cannot open file: " << path << std::endl;
+        return false;
+    }
     f.read(static_cast<char*>(buffer), static_cast<std::streamsize>(expectedBytes));
     if (static_cast<size_t>(f.gcount()) != expectedBytes) {
-        std::cerr << "File size mismatch: " << path << " expected " << expectedBytes << " got " << f.gcount() << std::endl;
+        std::cerr << "File size mismatch: " << path << " expected " << expectedBytes << " got " << f.gcount()
+                  << std::endl;
         return false;
     }
     return true;
@@ -92,7 +123,10 @@ static bool ReadBinFile(const std::string& path, void* buffer, size_t expectedBy
 static bool WriteBinFile(const std::string& path, const void* buffer, size_t bytes)
 {
     std::ofstream f(path, std::ios::binary);
-    if (!f) { std::cerr << "Cannot create file: " << path << std::endl; return false; }
+    if (!f) {
+        std::cerr << "Cannot create file: " << path << std::endl;
+        return false;
+    }
     f.write(static_cast<const char*>(buffer), static_cast<std::streamsize>(bytes));
     return f.good();
 }
@@ -134,8 +168,8 @@ static void Run(const FftC2R2DOptions& options)
         }
         std::cout << "[benchmark] Generated random input (" << inputSize << " bytes)" << std::endl;
     } else {
-        std::string inputPath = options.dataDir + "/input_" + std::to_string(fftN) + "_" +
-                                std::to_string(batch) + ".bin";
+        std::string inputPath = options.dataDir + "/input_" + std::to_string(fftN) + "_" + std::to_string(batch) +
+                                ".bin";
         if (!ReadBinFile(inputPath, hostInput.data(), inputSize)) {
             std::cerr << "Failed to read input. Run gen_data.py first." << std::endl;
             ACL_CHECK(aclrtDestroyStream(stream));
@@ -155,14 +189,14 @@ static void Run(const FftC2R2DOptions& options)
         for (int64_t r = 0; r < fftN; ++r) {
             int64_t srcOff = (b * fftN + r) * halfN * 2;
             int64_t dstOff = (b * fftN + r) * padHalf * 2;
-            std::memcpy(&hostInputPadded[dstOff], &hostInput[srcOff],
-                        static_cast<size_t>(halfN * 2 * sizeof(float)));
+            std::memcpy(&hostInputPadded[dstOff], &hostInput[srcOff], static_cast<size_t>(halfN * 2 * sizeof(float)));
         }
     }
 
     ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceInput), paddedInputSize, ACL_MEM_MALLOC_HUGE_FIRST));
     ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&deviceOutput), outputSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMemcpy(deviceInput, paddedInputSize, hostInputPadded.data(), paddedInputSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    ACL_CHECK(
+        aclrtMemcpy(deviceInput, paddedInputSize, hostInputPadded.data(), paddedInputSize, ACL_MEMCPY_HOST_TO_DEVICE));
 
     FftC2R2DPlan plan;
     if (!FftC2R2DPlanCreate(plan, fftN, batch, options.deviceId, cubeCoreNum)) {
@@ -179,8 +213,7 @@ static void Run(const FftC2R2DOptions& options)
         constexpr int WARMUP_ITERS = 10;
         constexpr int MEASURE_ITERS = 10;
         std::cout << "=== Performance Test ===" << std::endl;
-        std::cout << "  fftN: " << fftN << "  batch: " << batch
-                  << "  cubeCores: " << cubeCoreNum << std::endl;
+        std::cout << "  fftN: " << fftN << "  batch: " << batch << "  cubeCores: " << cubeCoreNum << std::endl;
 
         std::cout << "Warmup (" << WARMUP_ITERS << " iters)..." << std::flush;
         for (int i = 0; i < WARMUP_ITERS; ++i) {
@@ -221,8 +254,7 @@ static void Run(const FftC2R2DOptions& options)
 
     if (options.stage >= 0) {
         std::cout << "Starting 2D C2R FFT (stage=" << options.stage
-                  << (options.stage <= 1 ? ", K1+fused transpose" : ", full pipeline")
-                  << ")..." << std::endl;
+                  << (options.stage <= 1 ? ", K1+fused transpose" : ", full pipeline") << ")..." << std::endl;
         FftC2R2DExecStage(plan, deviceInput, deviceOutput, stream, cubeCoreNum, options.stage);
         std::cout << "Stage " << options.stage << " complete." << std::endl;
     } else {
@@ -249,8 +281,8 @@ static void Run(const FftC2R2DOptions& options)
         }
 
         // Write output bin for gen_data.py
-        std::string outputPath = options.dataDir + "/output_" + std::to_string(fftN) + "_" +
-                                 std::to_string(batch) + ".bin";
+        std::string outputPath = options.dataDir + "/output_" + std::to_string(fftN) + "_" + std::to_string(batch) +
+                                 ".bin";
         if (WriteBinFile(outputPath, hostOutput.data(), outputSize)) {
             std::cout << "\nWrote output: " << outputPath << std::endl;
         }
@@ -267,7 +299,8 @@ static void Run(const FftC2R2DOptions& options)
 int main(int argc, const char** argv)
 {
     FftC2R2DOptions options;
-    if (options.Parse(argc, argv) != 0) return 1;
+    if (options.Parse(argc, argv) != 0)
+        return 1;
     Run(options);
     return 0;
 }

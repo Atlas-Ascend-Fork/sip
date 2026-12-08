@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_R2C_UNPACK_H
 #define FFT_R2C_UNPACK_H
 
@@ -27,49 +37,47 @@
 constexpr uint32_t RP_THREADS = 2048;
 
 __simt_vf__ __launch_bounds__(RP_THREADS) inline void simt_unpack_two_real_store(
-    __gm__ float* gmOut,          // 输出 base（整块 [batch, 2049] 复交织）
-    __ubuf__ float* sepRe,        // Z.re[k]，自然频率序
-    __ubuf__ float* sepIm,        // Z.im[k]
-    uint32_t signal,              // 复信号号 s（对应实输出行 2s / 2s+1）
-    uint32_t outRowFloats)        // 半谱行宽 = 4098
+    __gm__ float* gmOut,   // 输出 base（整块 [batch, 2049] 复交织）
+    __ubuf__ float* sepRe, // Z.re[k]，自然频率序
+    __ubuf__ float* sepIm, // Z.im[k]
+    uint32_t signal,       // 复信号号 s（对应实输出行 2s / 2s+1）
+    uint32_t outRowFloats) // 半谱行宽 = 4098
 {
     constexpr uint32_t N = 4096;
-    constexpr uint32_t half = N / 2 + 1;   // 2049
+    constexpr uint32_t half = N / 2 + 1; // 2049
     const uint32_t tid = threadIdx.x;
 
     const uint32_t baseA = (2u * signal) * outRowFloats;
     const uint32_t baseB = (2u * signal + 1u) * outRowFloats;
 
     for (uint32_t k = tid; k < half; k += RP_THREADS) {
-        uint32_t j = (N - k) & (N - 1);   // (N-k) mod N，k=0 -> 0
+        uint32_t j = (N - k) & (N - 1); // (N-k) mod N，k=0 -> 0
 
         float zkr = sepRe[k];
         float zki = sepIm[k];
         float zjr = sepRe[j];
         float zji = sepIm[j];
 
-        float ar = 0.5f * (zkr + zjr);   // Re(A[k])
-        float ai = 0.5f * (zki - zji);   // Im(A[k])
-        float br = 0.5f * (zki + zji);   // Re(B[k])
-        float bi = 0.5f * (zjr - zkr);   // Im(B[k])
+        float ar = 0.5f * (zkr + zjr); // Re(A[k])
+        float ai = 0.5f * (zki - zji); // Im(A[k])
+        float br = 0.5f * (zki + zji); // Re(B[k])
+        float bi = 0.5f * (zjr - zkr); // Im(B[k])
 
-        gmOut[baseA + 2u * k]      = ar;
+        gmOut[baseA + 2u * k] = ar;
         gmOut[baseA + 2u * k + 1u] = ai;
-        gmOut[baseB + 2u * k]      = br;
+        gmOut[baseB + 2u * k] = br;
         gmOut[baseB + 2u * k + 1u] = bi;
     }
 }
 
 // Host 侧（AIV）封装
-__aicore__ inline void UnpackTwoRealStore(
-    __gm__ float* gmOut, LocalTensor<float>& sepRe, LocalTensor<float>& sepIm,
-    uint32_t signal, uint32_t outRowFloats)
+__aicore__ inline void UnpackTwoRealStore(__gm__ float* gmOut, LocalTensor<float>& sepRe, LocalTensor<float>& sepIm,
+                                          uint32_t signal, uint32_t outRowFloats)
 {
     AscendC::PipeBarrier<PIPE_V>();
     __ubuf__ float* sepReAddr = (__ubuf__ float*)sepRe.GetPhyAddr();
     __ubuf__ float* sepImAddr = (__ubuf__ float*)sepIm.GetPhyAddr();
-    asc_vf_call<simt_unpack_two_real_store>(
-        dim3(RP_THREADS), gmOut, sepReAddr, sepImAddr, signal, outRowFloats);
+    asc_vf_call<simt_unpack_two_real_store>(dim3(RP_THREADS), gmOut, sepReAddr, sepImAddr, signal, outRowFloats);
     AscendC::DataSyncBarrier<AscendC::MemDsbT::UB>();
     // 融合 kernel 内 SIMT 标量 store 到 GM，必须在返回前排空 V 管线，
     // 否则下一个 stage（转置 MTE2 读）可能读到未提交的旧数据（非确定性）。
@@ -82,17 +90,17 @@ __aicore__ inline void UnpackTwoRealStore(
 // ═══════════════════════════════════════════════════════════════════════════
 
 __simt_vf__ __launch_bounds__(RP_THREADS) inline void simt_unpack_two_real_store_transposed(
-    __gm__ float* gmOut,          // z base（[padHalf, fftN] 复交织）
-    __ubuf__ float* sepRe,        // Z.re[k]，自然频率序
-    __ubuf__ float* sepIm,        // Z.im[k]
-    uint32_t signal,              // 复信号号 s（→ 实输出行 2s / 2s+1，即 z 的列索引）
-    uint32_t dstRowFloats)        // 转置后行宽 = 2*fftN = 8192
+    __gm__ float* gmOut,   // z base（[padHalf, fftN] 复交织）
+    __ubuf__ float* sepRe, // Z.re[k]，自然频率序
+    __ubuf__ float* sepIm, // Z.im[k]
+    uint32_t signal,       // 复信号号 s（→ 实输出行 2s / 2s+1，即 z 的列索引）
+    uint32_t dstRowFloats) // 转置后行宽 = 2*fftN = 8192
 {
     constexpr uint32_t N = 4096;
-    constexpr uint32_t half = N / 2 + 1;   // 2049
+    constexpr uint32_t half = N / 2 + 1; // 2049
     const uint32_t tid = threadIdx.x;
 
-    const uint32_t colOff = 4u * signal;   // 列索引 (2s) 的 float 偏移（2 复相邻）
+    const uint32_t colOff = 4u * signal; // 列索引 (2s) 的 float 偏移（2 复相邻）
 
     for (uint32_t k = tid; k < half; k += RP_THREADS) {
         uint32_t j = (N - k) & (N - 1);
@@ -108,22 +116,21 @@ __simt_vf__ __launch_bounds__(RP_THREADS) inline void simt_unpack_two_real_store
         float bi = 0.5f * (zjr - zkr);
 
         uint32_t rowBase = k * dstRowFloats;
-        gmOut[rowBase + colOff]     = ar;
+        gmOut[rowBase + colOff] = ar;
         gmOut[rowBase + colOff + 1] = ai;
         gmOut[rowBase + colOff + 2] = br;
         gmOut[rowBase + colOff + 3] = bi;
     }
 }
 
-__aicore__ inline void UnpackTwoRealStoreTransposed(
-    __gm__ float* gmOut, LocalTensor<float>& sepRe, LocalTensor<float>& sepIm,
-    uint32_t signal, uint32_t dstRowFloats)
+__aicore__ inline void UnpackTwoRealStoreTransposed(__gm__ float* gmOut, LocalTensor<float>& sepRe,
+                                                    LocalTensor<float>& sepIm, uint32_t signal, uint32_t dstRowFloats)
 {
     AscendC::PipeBarrier<PIPE_V>();
     __ubuf__ float* sepReAddr = (__ubuf__ float*)sepRe.GetPhyAddr();
     __ubuf__ float* sepImAddr = (__ubuf__ float*)sepIm.GetPhyAddr();
-    asc_vf_call<simt_unpack_two_real_store_transposed>(
-        dim3(RP_THREADS), gmOut, sepReAddr, sepImAddr, signal, dstRowFloats);
+    asc_vf_call<simt_unpack_two_real_store_transposed>(dim3(RP_THREADS), gmOut, sepReAddr, sepImAddr, signal,
+                                                       dstRowFloats);
     AscendC::DataSyncBarrier<AscendC::MemDsbT::UB>();
 }
 

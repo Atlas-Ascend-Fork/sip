@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #include "fft_tiling.h"
 #include <iostream>
 
@@ -19,28 +29,36 @@ size_t GetCoeffsSize(const RadixDecomp& decomp)
     int32_t seenN = 0;
     int64_t wTotal = 0;
     for (int32_t i = 0; i < decomp.stageCount; i++) {
-        if (decomp.stage[i].type != FftStageType::Gemm) { continue; }
+        if (decomp.stage[i].type != FftStageType::Gemm) {
+            continue;
+        }
         int64_t r = decomp.stage[i].radix;
         bool dup = false;
         for (int32_t j = 0; j < seenN; j++) {
-            if (seenRadix[j] == r) { dup = true; break; }
+            if (seenRadix[j] == r) {
+                dup = true;
+                break;
+            }
         }
         if (!dup) {
             seenRadix[seenN++] = r;
-            wTotal += (2 * r) * (2 * r);   // W 实展开 (2r)² floats/份（同基去重）
+            wTotal += (2 * r) * (2 * r); // W 实展开 (2r)² floats/份（同基去重）
         }
     }
     int64_t tTotal = 0;
     for (int32_t i = 0; i < decomp.GetTMatrixCount(); i++) {
         // T0（Butterfly 尾随）紧凑 4096（kernel 只消费 k0=1 流）；T2（最后一张 Gemm 级间 T，接 P6
         //   连续蝶形）全展开 8192（按 P6 输出平面排布，消除步① T2 侧 Gather）；T1 保持数学口径
-        tTotal += (i == 0) ? T0_COMPACT_FLOATS
-                : (i == decomp.stageCount - 2) ? T2_EXPANDED_FLOATS : decomp.GetTFloats(i);
+        tTotal += (i == 0)                     ? T0_COMPACT_FLOATS :
+                  (i == decomp.stageCount - 2) ? T2_EXPANDED_FLOATS :
+                                                 decomp.GetTFloats(i);
     }
-    int64_t tExp = 896;   // P6 radix-2 蝶形 SIMD 展开表（7 twiddle × 64 份 × Re/Im 两段 = 896 floats）
-    int64_t gatherTable = GATHER_TABLE_FLOATS;   // 步⑤ SIMD gather 偏移表（coeffs 末尾；64 uint32 = 64 float 槽，256B）
-    int64_t p6t2Tables = P6T2_TABLE_FLOATS;      // 步① T2 复乘 SIMD gather 表（coeffs 末尾 GATHER_TABLE 之后；128 uint32 = 128 float 槽，512B）
-    int64_t p4Tables = P4_TABLE_FLOATS;          // P4 twiddle SIMD gather 表（coeffs 末尾 P6T2 之后；128 uint32 = 128 float 槽，512B）
+    int64_t tExp = 896; // P6 radix-2 蝶形 SIMD 展开表（7 twiddle × 64 份 × Re/Im 两段 = 896 floats）
+    int64_t gatherTable = GATHER_TABLE_FLOATS; // 步⑤ SIMD gather 偏移表（coeffs 末尾；64 uint32 = 64 float 槽，256B）
+    int64_t p6t2Tables = P6T2_TABLE_FLOATS; // 步① T2 复乘 SIMD gather 表（coeffs 末尾 GATHER_TABLE 之后；128 uint32 =
+                                            // 128 float 槽，512B）
+    int64_t p4Tables = P4_TABLE_FLOATS; // P4 twiddle SIMD gather 表（coeffs 末尾 P6T2 之后；128 uint32 = 128 float
+                                        // 槽，512B）
     return static_cast<size_t>((wTotal + tTotal + tExp + gatherTable + p6t2Tables + p4Tables) * sizeof(float));
 }
 
@@ -59,8 +77,8 @@ size_t GetWorkspaceSize(const RadixDecomp& decomp, int64_t batch, int32_t cubeCo
     return static_cast<size_t>(cubeCoreNum * perCore);
 }
 
-void ComputeTiling(FftHostTilingData& tiling, const RadixDecomp& decomp, int64_t fftN,
-                   int64_t batch, int32_t direction, int32_t cubeCoreNum)
+void ComputeTiling(FftHostTilingData& tiling, const RadixDecomp& decomp, int64_t fftN, int64_t batch, int32_t direction,
+                   int32_t cubeCoreNum)
 {
     tiling.batch = batch;
     tiling.fftN = fftN;
@@ -92,40 +110,47 @@ void ComputeTiling(FftHostTilingData& tiling, const RadixDecomp& decomp, int64_t
 
 // FillDeviceTiling：stage 清单 + 汇总量 → device tiling（骨架跨序列不变；
 // 族参数的 mm/偏移 TODO 由实例按 stage 布局填）
-void FillDeviceTiling(const FftHostTilingData& host, const RadixDecomp& decomp,
-                      FftTilingData& dev)
+void FillDeviceTiling(const FftHostTilingData& host, const RadixDecomp& decomp, FftTilingData& dev)
 {
     // —— 信号描述（本工程 1D 定制形态：信号轴 = 尾轴；ND/任意轴按 brief design
     //    §2.3 的 inputShape/signalAxis/signalLen 填写）——
-    dev.inputParams.inputRank = 2;   // TODO: [batch, fftLen]（ND/任意轴时按实际 rank）
+    dev.inputParams.inputRank = 2; // TODO: [batch, fftLen]（ND/任意轴时按实际 rank）
     dev.inputParams.inputShape[0] = host.batch;
     dev.inputParams.inputShape[1] = host.fftN;
     dev.inputParams.signalDims = 1;
-    dev.inputParams.signalAxis[0] = 1;      // 尾轴
+    dev.inputParams.signalAxis[0] = 1; // 尾轴
     dev.inputParams.signalLen[0] = host.fftN;
     dev.inputParams.direction = host.direction;
-    dev.inputParams.ubMode = 0;             // 默认 GM roundtrip（p1 kernel 未用 ubMode 分支；host 传参扩展见 fft_main）
-    dev.inputParams.tExpandedOffset = 0;    // TODO: 有展开表时填（对应 plan 的 T_expanded 段）
+    dev.inputParams.ubMode = 0; // 默认 GM roundtrip（p1 kernel 未用 ubMode 分支；host 传参扩展见 fft_main）
+    dev.inputParams.tExpandedOffset = 0; // TODO: 有展开表时填（对应 plan 的 T_expanded 段）
 
     // —— stage 清单：type/radix 来自 decomp；族参数（mm/偏移）按布局填 ——
     dev.inputParams.stageCount = decomp.stageCount;
-    int64_t coeffFloats = 0;      // coeffs W 系段 floats 偏移（stage 序 + 同基去重，与 GetCoeffsSize 同源）
-    int64_t wTotalFloats = 0;     // W 系总 floats（供 T 系定位；去重口径与 GetCoeffsSize 一致）
+    int64_t coeffFloats = 0;  // coeffs W 系段 floats 偏移（stage 序 + 同基去重，与 GetCoeffsSize 同源）
+    int64_t wTotalFloats = 0; // W 系总 floats（供 T 系定位；去重口径与 GetCoeffsSize 一致）
     {
         int64_t seenRadix[FFT_MAX_STAGE] = {0};
         int32_t seenN = 0;
         for (int32_t i = 0; i < decomp.stageCount; i++) {
-            if (decomp.stage[i].type != FftStageType::Gemm) { continue; }
+            if (decomp.stage[i].type != FftStageType::Gemm) {
+                continue;
+            }
             int64_t r = decomp.stage[i].radix;
             bool dup = false;
             for (int32_t j = 0; j < seenN; j++) {
-                if (seenRadix[j] == r) { dup = true; break; }
+                if (seenRadix[j] == r) {
+                    dup = true;
+                    break;
+                }
             }
-            if (!dup) { seenRadix[seenN++] = r; wTotalFloats += (2 * r) * (2 * r); }
+            if (!dup) {
+                seenRadix[seenN++] = r;
+                wTotalFloats += (2 * r) * (2 * r);
+            }
         }
     }
     int32_t gemmIdx = 0;
-    int64_t tFloats = 0;          // T 系已排 floats（级间序，W 系之后）
+    int64_t tFloats = 0; // T 系已排 floats（级间序，W 系之后）
     for (int32_t i = 0; i < decomp.stageCount; i++) {
         const FftStageDesc& src = decomp.stage[i];
         FftStageDesc& dst = dev.inputParams.stage[i];
@@ -162,8 +187,7 @@ void FillDeviceTiling(const FftHostTilingData& host, const RadixDecomp& decomp,
             }
             // B 段基址（每核区内，乒乓复用模型）：B0/B1 区按 gemm 序排，各留 2 份乒乓槽（pair 奇偶）× 16384 floats；
             //   pair 内信号列偏移（subIdx×单信号列宽）与 pair 槽位（(pair&1)×16384）由 kernel 现算
-            dst.gemm.bOffset = static_cast<int64_t>(gemmIdx) * 2 * 16384
-                             * static_cast<int64_t>(sizeof(float));
+            dst.gemm.bOffset = static_cast<int64_t>(gemmIdx) * 2 * 16384 * static_cast<int64_t>(sizeof(float));
             gemmIdx++;
         } else {
             // Butterfly：非末级分配尾随 twiddle（T0，stage[0]）；末级（final stage[3] = L3/L4/L5 归并）
@@ -171,7 +195,7 @@ void FillDeviceTiling(const FftHostTilingData& host, const RadixDecomp& decomp,
             //   T_expanded（P6 radix-2 蝶形 SIMD 展开表，W 系 + 全部 T 系之后）
             if (i < decomp.stageCount - 1) {
                 dst.butterfly.twiddleOffset = (wTotalFloats + tFloats) * static_cast<int64_t>(sizeof(float));
-                tFloats += (i == 0) ? T0_COMPACT_FLOATS : decomp.GetTFloats(i);   // T0 紧凑（k0=1 流，4096）
+                tFloats += (i == 0) ? T0_COMPACT_FLOATS : decomp.GetTFloats(i); // T0 紧凑（k0=1 流，4096）
             } else {
                 dst.butterfly.twiddleOffset = (wTotalFloats + tFloats) * static_cast<int64_t>(sizeof(float));
             }
@@ -182,14 +206,13 @@ void FillDeviceTiling(const FftHostTilingData& host, const RadixDecomp& decomp,
 
     // GATHER_TABLE（步⑤ SIMD gather 偏移表，coeffs 末尾）：T_expanded（896 floats）之后，
     //   与 GetCoeffsSize 的累加顺序一致（W 系 → T 系 → T_expanded → GATHER_TABLE）
-    dev.inputParams.gatherTableOffset = (wTotalFloats + tFloats + 896)
-                                      * static_cast<int64_t>(sizeof(float));
+    dev.inputParams.gatherTableOffset = (wTotalFloats + tFloats + 896) * static_cast<int64_t>(sizeof(float));
     // P6T2 表（步① T2 复乘 SIMD gather 表，coeffs 末尾 GATHER_TABLE 之后）：与 GetCoeffsSize 累加顺序一致
-    dev.inputParams.p6t2TableOffset = dev.inputParams.gatherTableOffset
-                                    + GATHER_TABLE_FLOATS * static_cast<int64_t>(sizeof(float));
+    dev.inputParams.p6t2TableOffset = dev.inputParams.gatherTableOffset +
+                                      GATHER_TABLE_FLOATS * static_cast<int64_t>(sizeof(float));
     // P4 表（P4 twiddle SIMD gather 表，coeffs 末尾 P6T2 之后）：与 GetCoeffsSize 累加顺序一致
-    dev.inputParams.p4TableOffset = dev.inputParams.p6t2TableOffset
-                                  + P6T2_TABLE_FLOATS * static_cast<int64_t>(sizeof(float));
+    dev.inputParams.p4TableOffset = dev.inputParams.p6t2TableOffset +
+                                    P6T2_TABLE_FLOATS * static_cast<int64_t>(sizeof(float));
 
     // —— 多核侧 ——
     dev.multiCoreParams.coreNum = host.cubeCoreNum;

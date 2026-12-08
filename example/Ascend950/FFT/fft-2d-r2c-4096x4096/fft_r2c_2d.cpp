@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef K_MAX_SHAPE_DIM
 #define K_MAX_SHAPE_DIM 0
 #endif
@@ -26,13 +36,12 @@
 using namespace Fft;
 
 struct FftR2C2DOptions {
-    static constexpr auto HELPER =
-        "Usage: fft_2d_r2c_4096x4096 fftN [batch] [device_id] [data_dir] [--perf]\n"
-        "  fftN:     4096 (fixed)\n"
-        "  batch:    1 (fixed for radix-16 2D)\n"
-        "  device_id: default 0\n"
-        "  data_dir:  directory for input/golden/output bin files (default: data)\n"
-        "  --perf:    performance test mode (10 warmup + 10 measured).\n";
+    static constexpr auto HELPER = "Usage: fft_2d_r2c_4096x4096 fftN [batch] [device_id] [data_dir] [--perf]\n"
+                                   "  fftN:     4096 (fixed)\n"
+                                   "  batch:    1 (fixed for radix-16 2D)\n"
+                                   "  device_id: default 0\n"
+                                   "  data_dir:  directory for input/golden/output bin files (default: data)\n"
+                                   "  --perf:    performance test mode (10 warmup + 10 measured).\n";
 
     int64_t fftN{4096};
     int32_t batch{1};
@@ -42,23 +51,38 @@ struct FftR2C2DOptions {
 
     int Parse(int argc, const char** argv)
     {
-        if (argc < 2) { std::cerr << HELPER; return -1; }
+        if (argc < 2) {
+            std::cerr << HELPER;
+            return -1;
+        }
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
-            if (arg == "--perf" || arg == "-p") perf = true;
+            if (arg == "--perf" || arg == "-p")
+                perf = true;
         }
         std::vector<std::string> posArgs;
         for (int i = 1; i < argc; ++i) {
             std::string arg = argv[i];
-            if (arg == "--perf" || arg == "-p") continue;
+            if (arg == "--perf" || arg == "-p")
+                continue;
             posArgs.push_back(arg);
         }
-        if (posArgs.size() >= 1) fftN = std::atoll(posArgs[0].c_str());
-        if (posArgs.size() >= 2) batch = std::atoi(posArgs[1].c_str());
-        if (posArgs.size() >= 3) deviceId = std::atoi(posArgs[2].c_str());
-        if (posArgs.size() >= 4) dataDir = posArgs[3];
-        if (fftN != 4096) { std::cerr << "Error: only fftN=4096 supported" << std::endl; return -1; }
-        if (batch != 1) { std::cerr << "Error: only batch=1 supported" << std::endl; return -1; }
+        if (posArgs.size() >= 1)
+            fftN = std::atoll(posArgs[0].c_str());
+        if (posArgs.size() >= 2)
+            batch = std::atoi(posArgs[1].c_str());
+        if (posArgs.size() >= 3)
+            deviceId = std::atoi(posArgs[2].c_str());
+        if (posArgs.size() >= 4)
+            dataDir = posArgs[3];
+        if (fftN != 4096) {
+            std::cerr << "Error: only fftN=4096 supported" << std::endl;
+            return -1;
+        }
+        if (batch != 1) {
+            std::cerr << "Error: only batch=1 supported" << std::endl;
+            return -1;
+        }
         return 0;
     }
 };
@@ -66,11 +90,11 @@ struct FftR2C2DOptions {
 int main(int argc, const char** argv)
 {
     FftR2C2DOptions opts;
-    if (opts.Parse(argc, argv) != 0) return 1;
+    if (opts.Parse(argc, argv) != 0)
+        return 1;
 
     std::cout << "FFT R2C 2D (Pass1 R2C-1D + Pass2 C2C-1D, radix-16)" << std::endl;
-    std::cout << "  fftN=" << opts.fftN << " batch=" << opts.batch
-              << " deviceId=" << opts.deviceId << std::endl;
+    std::cout << "  fftN=" << opts.fftN << " batch=" << opts.batch << " deviceId=" << opts.deviceId << std::endl;
 
     ACL_CHECK(aclInit(nullptr));
     ACL_CHECK(aclrtSetDevice(opts.deviceId));
@@ -96,8 +120,10 @@ int main(int argc, const char** argv)
     FftR2C2DPlan plan;
     if (!FftR2C2DPlanCreate(plan, fftN, batch, opts.deviceId, cubeCoreNum)) {
         std::cerr << "FftR2C2DPlanCreate failed" << std::endl;
-        aclrtFree(dInput); aclrtFree(dOutput);
-        aclrtResetDevice(opts.deviceId); aclFinalize();
+        aclrtFree(dInput);
+        aclrtFree(dOutput);
+        aclrtResetDevice(opts.deviceId);
+        aclFinalize();
         return 1;
     }
 
@@ -117,14 +143,16 @@ int main(int argc, const char** argv)
 
         constexpr int WARMUP_ITERS = 10;
         constexpr int MEASURE_ITERS = 10;
-        for (int i = 0; i < WARMUP_ITERS; ++i) FftR2C2DExec(plan, dInput, dOutput, stream, cubeCoreNum);
+        for (int i = 0; i < WARMUP_ITERS; ++i)
+            FftR2C2DExec(plan, dInput, dOutput, stream, cubeCoreNum);
         ACL_CHECK(aclrtSynchronizeStream(stream));
 
         aclrtEvent startEvent{nullptr}, endEvent{nullptr};
         ACL_CHECK(aclrtCreateEvent(&startEvent));
         ACL_CHECK(aclrtCreateEvent(&endEvent));
         ACL_CHECK(aclrtRecordEvent(startEvent, stream));
-        for (int i = 0; i < MEASURE_ITERS; ++i) FftR2C2DExec(plan, dInput, dOutput, stream, cubeCoreNum);
+        for (int i = 0; i < MEASURE_ITERS; ++i)
+            FftR2C2DExec(plan, dInput, dOutput, stream, cubeCoreNum);
         ACL_CHECK(aclrtRecordEvent(endEvent, stream));
         ACL_CHECK(aclrtSynchronizeStream(stream));
 
@@ -138,9 +166,11 @@ int main(int argc, const char** argv)
         ACL_CHECK(aclrtDestroyEvent(startEvent));
         ACL_CHECK(aclrtDestroyEvent(endEvent));
         ACL_CHECK(aclrtDestroyStream(stream));
-        aclrtFree(dInput); aclrtFree(dOutput);
+        aclrtFree(dInput);
+        aclrtFree(dOutput);
         FftR2C2DPlanDestroy(plan);
-        aclrtResetDevice(opts.deviceId); aclFinalize();
+        aclrtResetDevice(opts.deviceId);
+        aclFinalize();
         return 0;
     }
 
@@ -150,8 +180,10 @@ int main(int argc, const char** argv)
     if (!ifs.is_open()) {
         std::cerr << "Error: cannot open " << inputFile << std::endl;
         std::cerr << "  Run gen_data.py first." << std::endl;
-        aclrtFree(dInput); aclrtFree(dOutput);
-        aclrtResetDevice(opts.deviceId); aclFinalize();
+        aclrtFree(dInput);
+        aclrtFree(dOutput);
+        aclrtResetDevice(opts.deviceId);
+        aclFinalize();
         return 1;
     }
     ifs.read(reinterpret_cast<char*>(hostInput.data()), inputSize);
@@ -170,9 +202,11 @@ int main(int argc, const char** argv)
     std::cout << "  Output saved to " << outputFile << std::endl;
 
     ACL_CHECK(aclrtDestroyStream(stream));
-    aclrtFree(dInput); aclrtFree(dOutput);
+    aclrtFree(dInput);
+    aclrtFree(dOutput);
     FftR2C2DPlanDestroy(plan);
-    aclrtResetDevice(opts.deviceId); aclFinalize();
+    aclrtResetDevice(opts.deviceId);
+    aclFinalize();
 
     std::cout << "FFT R2C 2D completed." << std::endl;
     return 0;

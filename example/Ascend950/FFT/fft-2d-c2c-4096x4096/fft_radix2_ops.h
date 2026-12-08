@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_RADIX2_OPS_H
 #define FFT_RADIX2_OPS_H
 
@@ -12,7 +22,7 @@ constexpr uint32_t R2_R = 16;
 constexpr uint32_t R2_SUB = 256;
 constexpr uint32_t R2_TOTAL = 4096;
 constexpr uint32_t R2_VEC = 64;
-constexpr uint32_t R2_COLBLOCKS = R2_SUB / R2_VEC;  // 4
+constexpr uint32_t R2_COLBLOCKS = R2_SUB / R2_VEC; // 4
 
 // 16 点 bit-reverse 查找表
 constexpr uint32_t R2_BR_TABLE[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
@@ -34,11 +44,10 @@ constexpr uint32_t R2_BR_TABLE[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3,
 // ═══════════════════════════════════════════════════════════════════════════
 constexpr bool R2_USE_MULADD = true;
 
-__simd_vf__ inline void simd_twiddle_rotate_brev_phase5_gather(
-    __ubuf__ float* dstRe, __ubuf__ float* dstIm,
-    __ubuf__ float* srcRe, __ubuf__ float* srcIm,
-    __ubuf__ float* t2Re, __ubuf__ float* t2Im,
-    __ubuf__ uint32_t* laneTable)
+__simd_vf__ inline void simd_twiddle_rotate_brev_phase5_gather(__ubuf__ float* dstRe, __ubuf__ float* dstIm,
+                                                               __ubuf__ float* srcRe, __ubuf__ float* srcIm,
+                                                               __ubuf__ float* t2Re, __ubuf__ float* t2Im,
+                                                               __ubuf__ uint32_t* laneTable)
 {
     AscendC::Reg::RegTensor<float> srcReReg, srcImReg, t2ReReg, t2ImReg;
     AscendC::Reg::RegTensor<float> outReReg, outImReg, tReReg, tImReg;
@@ -51,8 +60,7 @@ __simd_vf__ inline void simd_twiddle_rotate_brev_phase5_gather(
         for (uint16_t colBlk = 0; colBlk < 4; colBlk++) {
             // 索引向量 = lane 表 + 标量 base（colBlk*1024 + n3）
             AscendC::Reg::LoadAlign(idxReg, laneTable);
-            AscendC::Reg::Adds<uint32_t>(idxReg, idxReg,
-                static_cast<uint32_t>(colBlk) * 1024u + n3, mask);
+            AscendC::Reg::Adds<uint32_t>(idxReg, idxReg, static_cast<uint32_t>(colBlk) * 1024u + n3, mask);
             AscendC::Reg::Gather(srcReReg, srcRe, idxReg, mask);
             AscendC::Reg::Gather(srcImReg, srcIm, idxReg, mask);
 
@@ -61,9 +69,9 @@ __simd_vf__ inline void simd_twiddle_rotate_brev_phase5_gather(
 
 #if R2_USE_MULADD
             // outRe = sRe*t2Re - sIm*t2Im; outIm = sRe*t2Im + sIm*t2Re
-            AscendC::Reg::Mul(outReReg, srcReReg, t2ReReg, mask);      // sRe*t2Re
-            AscendC::Reg::Mul(outImReg, srcReReg, t2ImReg, mask);      // sRe*t2Im
-            AscendC::Reg::Neg(negImReg, srcImReg, mask);               // -sIm
+            AscendC::Reg::Mul(outReReg, srcReReg, t2ReReg, mask);       // sRe*t2Re
+            AscendC::Reg::Mul(outImReg, srcReReg, t2ImReg, mask);       // sRe*t2Im
+            AscendC::Reg::Neg(negImReg, srcImReg, mask);                // -sIm
             AscendC::Reg::MulAddDst(outReReg, negImReg, t2ImReg, mask); // + (-sIm)*t2Im
             AscendC::Reg::MulAddDst(outImReg, srcImReg, t2ReReg, mask); // + sIm*t2Re
 #else
@@ -86,9 +94,7 @@ __simd_vf__ inline void simd_twiddle_rotate_brev_phase5_gather(
 // P5' 阶段 B：SIMD 4 层 radix-2 butterfly（ex99 原样；R2_USE_MULADD=1 时
 // twiddle 复乘融合同 gather 段：Neg + 2 Mul + 2 MulAddDst 替代 4 Mul+Add+Sub）
 // ═══════════════════════════════════════════════════════════════════════════
-__simd_vf__ inline void simd_radix2_butterfly_4stage(
-    __ubuf__ float* xRe, __ubuf__ float* xIm,
-    __ubuf__ float* twTable)
+__simd_vf__ inline void simd_radix2_butterfly_4stage(__ubuf__ float* xRe, __ubuf__ float* xIm, __ubuf__ float* twTable)
 {
     AscendC::Reg::RegTensor<float> reA, imA, reB, imB;
     AscendC::Reg::RegTensor<float> twRe, twIm, tRe, tIm;
@@ -151,10 +157,9 @@ __simd_vf__ inline void simd_radix2_butterfly_4stage(
 
 constexpr bool R2_USE_GATHER = true;
 
-__aicore__ inline void Phase5Radix2(
-    LocalTensor<float>& ubS, LocalTensor<float>& ubXRe, LocalTensor<float>& ubXIm,
-    __ubuf__ float* t2Re, __ubuf__ float* t2Im,
-    __ubuf__ float* twTable, __ubuf__ uint32_t* phaseAOffsets)
+__aicore__ inline void Phase5Radix2(LocalTensor<float>& ubS, LocalTensor<float>& ubXRe, LocalTensor<float>& ubXIm,
+                                    __ubuf__ float* t2Re, __ubuf__ float* t2Im, __ubuf__ float* twTable,
+                                    __ubuf__ uint32_t* phaseAOffsets)
 {
     AscendC::PipeBarrier<PIPE_V>();
 
@@ -163,8 +168,7 @@ __aicore__ inline void Phase5Radix2(
     __ubuf__ float* xImAddr = (__ubuf__ float*)ubXIm.GetPhyAddr();
 
     if constexpr (R2_USE_GATHER) {
-        simd_twiddle_rotate_brev_phase5_gather(
-            xReAddr, xImAddr, sAddr, sAddr + R2_TOTAL, t2Re, t2Im, phaseAOffsets);
+        simd_twiddle_rotate_brev_phase5_gather(xReAddr, xImAddr, sAddr, sAddr + R2_TOTAL, t2Re, t2Im, phaseAOffsets);
     }
     AscendC::DataSyncBarrier<AscendC::MemDsbT::UB>();
 
