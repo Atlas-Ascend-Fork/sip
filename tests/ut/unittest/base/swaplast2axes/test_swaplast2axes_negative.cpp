@@ -61,4 +61,30 @@ TEST(TestSwapLast2AxesNegative, TestTensorDimOverflowRejected)
     TensorContext context;
     OpTestEnd(deviceId, context, stream);
 }
+
+// 单维超过 uint32_t 上限（2^32 + 1）但连乘未溢出 int64_t：修复前会绕过 GetTensorNum，
+// 随后 static_cast<uint32_t> 将维度静默截断为 1；修复后在形状校验阶段显式拒绝
+TEST(TestSwapLast2AxesNegative, TestUint32DimTruncationRejected)
+{
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+    aclrtStream aclStream = static_cast<aclrtStream>(stream);
+
+    void* tinyBuf = nullptr;
+    ASSERT_EQ(aclrtMalloc(&tinyBuf, 64, ACL_MEM_MALLOC_HUGE_FIRST), ::ACL_SUCCESS);
+
+    aclTensor* aclIn = CreateWrappedShapeTensor({1, (1LL << 32) + 1}, tinyBuf);
+    ASSERT_NE(aclIn, nullptr);
+    aclTensor* aclOut = CreateWrappedShapeTensor({1, (1LL << 32) + 1}, tinyBuf);
+    ASSERT_NE(aclOut, nullptr);
+
+    EXPECT_EQ(swapLast2Axes(aclIn, aclOut, aclStream, nullptr), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    aclDestroyTensor(aclIn);
+    aclDestroyTensor(aclOut);
+    aclrtFree(tinyBuf);
+
+    TensorContext context;
+    OpTestEnd(deviceId, context, stream);
+}
 } // namespace

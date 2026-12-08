@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <iostream>
+#include <limits>
 #include <optional>
 #include "utils/assert.h"
 #include "log/log.h"
@@ -63,6 +64,16 @@ AspbStatus SwapLast2AxesShapeCheck(const aclTensor* inTensor, aclTensor* outTens
         storageDims = nullptr;
         ASDSIP_LOG(ERROR) << "blas swapLast2Axes get wrong inTensor tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
+
+    const int64_t maxUint32 = static_cast<int64_t>(std::numeric_limits<uint32_t>::max());
+    for (uint64_t i = 0; i < inStorageDimsNum; ++i) {
+        if (storageDims[i] < 0 || storageDims[i] > maxUint32) {
+            delete[] storageDims;
+            storageDims = nullptr;
+            ASDSIP_LOG(ERROR) << "swapLast2Axes dim[" << i << "] exceeds uint32_t range.";
+            return ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
     }
 
     return ErrorType::ACL_SUCCESS;
