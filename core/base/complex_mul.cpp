@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <limits>
 #include "utils/assert.h"
 #include "log/log.h"
 #include "base_api.h"
@@ -27,11 +28,22 @@ static AspbStatus GetStorageElementCount(const aclTensor* tensor, int64_t& eleme
     uint64_t storageDimsNum = 0;
     CHECK_STATUS_WITH_ACL_RETURN(aclGetStorageShape(tensor, &storageDims, &storageDimsNum),
                                  "asdMul: aclGetStorageShape");
+    if (storageDims == nullptr || storageDimsNum == 0) {
+        delete[] storageDims;
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdMul get 0-dim or null storage shape.";
+        return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
     int64_t count = 1;
     for (uint64_t i = 0; i < storageDimsNum; i++) {
         if (storageDims[i] <= 0) {
-            count = 0;
-            break;
+            delete[] storageDims;
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdMul get non-positive tensor dimension.";
+            return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+        }
+        if (count > std::numeric_limits<int64_t>::max() / storageDims[i]) {
+            delete[] storageDims;
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM) << "asdMul tensor element count overflows int64.";
+            return ErrorType::ACL_ERROR_INVALID_PARAM;
         }
         count *= storageDims[i];
     }
