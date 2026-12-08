@@ -94,25 +94,28 @@ AsdSip::AspbStatus BlasCgemmPlan::CreateTensor()
     status = MallocTensorImpl(this->augATensors, augABNum, ASize, this->augAAclTensors);
     if (status != ErrorType::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "BlasCgemmPlan CreateTensor failed.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
     status = MallocTensorImpl(this->augBTensors, augABNum, BSize, this->augBAclTensors);
     if (status != ErrorType::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "BlasCgemmPlan CreateTensor failed.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
     status = MallocTensorImpl(this->augCTensors, augCNum, CSize, this->augCAclTensors);
     if (status != ErrorType::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "BlasCgemmPlan CreateTensor failed.";
+        FreeTensor();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
     return ErrorType::ACL_SUCCESS;
 }
 
-void BlasCgemmPlan::FreeGivenTensor(Mki::Tensor &tensor) const
+void BlasCgemmPlan::FreeGivenTensor(Mki::Tensor& tensor) const
 {
     if (tensor.data != nullptr) {
         FreeTensorInDevice(tensor);
@@ -124,7 +127,7 @@ void BlasCgemmPlan::FreeGivenTensor(Mki::Tensor &tensor) const
     }
 }
 
-void BlasCgemmPlan::FreeAclTensors(Mki::SVector<aclTensor*> &aclTensorList) const
+void BlasCgemmPlan::FreeAclTensors(Mki::SVector<aclTensor*>& aclTensorList) const
 {
     for (auto* ptr : aclTensorList) {
         aclDestroyTensor(ptr);
@@ -134,13 +137,13 @@ void BlasCgemmPlan::FreeAclTensors(Mki::SVector<aclTensor*> &aclTensorList) cons
 
 AsdSip::AspbStatus BlasCgemmPlan::FreeTensor()
 {
-    for (auto &tensor : this->augATensors) {
+    for (auto& tensor : this->augATensors) {
         FreeGivenTensor(tensor);
     }
-    for (auto &tensor : this->augBTensors) {
+    for (auto& tensor : this->augBTensors) {
         FreeGivenTensor(tensor);
     }
-    for (auto &tensor : this->augCTensors) {
+    for (auto& tensor : this->augCTensors) {
         FreeGivenTensor(tensor);
     }
     FreeAclTensors(this->augAAclTensors);
