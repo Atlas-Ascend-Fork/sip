@@ -980,45 +980,92 @@ function help_info() {
     echo
 }
 
+function is_build_option()
+{
+    case ${first_arg} in
+    ops_unit|ut|st|ft|smoke_pr|smoke_all|--ut|--dev|--clean|--help)
+        return 0
+        ;;
+    *)
+        return 1
+        ;;
+    esac
+}
+
+function is_configure_option()
+{
+    case ${first_arg} in
+    --output=*|--use_cxx11_abi=0|--use_cxx11_abi=1|--verbose|--mssanitizer|--device_id=*|--use_ops_fft)
+        return 0
+        ;;
+    *)
+        return 1
+        ;;
+    esac
+}
+
+function resolve_output_dir()
+{
+    local target_dir=$arg2
+    local old_ifs=$IFS
+    local old_noglob=0
+    case $- in
+        *f*) old_noglob=1 ;;
+    esac
+    IFS=""
+    set -f
+    # shellcheck disable=SC2086
+    cd -- $CURRENT_DIR || {
+        IFS=$old_ifs
+        [ $old_noglob -eq 0 ] && set +f
+        return 1
+    }
+    # shellcheck disable=SC2086
+    if [ ! -d $target_dir ]; then
+        # shellcheck disable=SC2086
+        mkdir -p -- $target_dir || {
+            IFS=$old_ifs
+            [ $old_noglob -eq 0 ] && set +f
+            return 1
+        }
+    fi
+    # shellcheck disable=SC2086
+    OUTPUT_DIR=$(cd -- $target_dir && realpath -- .) || {
+        IFS=$old_ifs
+        [ $old_noglob -eq 0 ] && set +f
+        return 1
+    }
+    IFS=$old_ifs
+    [ $old_noglob -eq 0 ] && set +f
+    export OUTPUT_DIR
+}
+
 function fn_main()
 {
-     if [[ "$BUILD_OPTION_LIST" =~ "$1" ]];then
-        if [[ -z "$1" ]];then
-            arg1="--dev"
-        else
-            arg1=$1
-            shift
-        fi
+    local first_arg=$1
+    if [[ -z ${first_arg} ]];then
+        arg1="--dev"
+    elif is_build_option;then
+        arg1=$1
+        shift
+    elif is_configure_option;then
+        arg1="--dev"
     else
-        cfg_flag=0
-        for item in ${BUILD_CONFIGURE_LIST[*]};do
-            if [[ "$1" =~ $item ]];then
-                cfg_flag=1
-                break 1
-            fi
-        done
-        if [[ "$cfg_flag" == 1 ]];then
-            arg1="--dev"
-        else
-            echo "argument $1 is unknown, please type 'build.sh --help' for more information"
-            exit 1
-        fi
+        echo "argument $1 is unknown, please type 'build.sh --help' for more information" >&2
+        exit 1
     fi
 
     until [[ -z "$1" ]]
     do {
         arg2=$1
-        case "${arg2}" in
+        case ${arg2} in
         --output=*)
             arg2=${arg2#*=}
             if [ -z "$arg2" ];then
-                echo "the output directory is not set. This should be set like --output=<outputDir>"
+                echo "the output directory is not set. This should be set like --output=<outputDir>" >&2
+                exit 1
             else
-                cd $CURRENT_DIR
-                if [ ! -d "$arg2" ];then
-                    mkdir -p $arg2
-                fi
-                export OUTPUT_DIR=$(cd $arg2; pwd)
+                resolve_output_dir || exit 1
             fi
             ;;
         "--use_cxx11_abi=1")
@@ -1040,10 +1087,15 @@ function fn_main()
         --device_id=*)
             arg2=${arg2#*=}
             if [ -z "$arg2" ];then
-                echo "the device id is not set. This should be set like --device_id=<deviceId> or --device_id=<deviceIdList>(e.g. 4,5)"
+                echo "the device id is not set. This should be set like --device_id=<deviceId> or --device_id=<deviceIdList>(e.g. 4,5)" >&2
+                exit 1
             else
                 DEVICE_ID_OPT=$arg2
             fi
+            ;;
+        *)
+            echo "argument ${arg2} is unknown, please type 'build.sh --help' for more information" >&2
+            exit 1
             ;;
         esac
         shift
@@ -1112,7 +1164,5 @@ export USE_VERBOSE=OFF
 export USE_CXX11_ABI="OFF"
 export USE_OPS_FFT="OFF"
 DEVICE_ID_OPT=""
-BUILD_OPTION_LIST="ops_unit ut st ft smoke_pr smoke_all --ut --dev --clean --help"
-BUILD_CONFIGURE_LIST=("--output=.*" "--use_cxx11_abi=0" "--use_cxx11_abi=1 --verbose --mssanitizer --device_id=.*" "--use_ops_fft")
 
 fn_main "$@"
