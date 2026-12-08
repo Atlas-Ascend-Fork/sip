@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_TYPES_H
 #define FFT_TYPES_H
 
@@ -23,32 +33,28 @@ constexpr int64_t FFT_N_REQUIRED = 4096;
 // radix 策略：编译期唯一生效（一工程一序列，不做运行时切换）
 // final（目标形态 2×16×16×2×2×2）：首级 Butterfly 2 + Gemm 16/16 + 末级连续 3 级 radix-2（L3/L4/L5 归并 stage[3]）
 enum class FftRadix {
-    Radix2x16x16x2x2x2,   // Butterfly 2 → Gemm 16 → Gemm 16 → Butterfly 2（L3/L4/L5 归并）
+    Radix2x16x16x2x2x2, // Butterfly 2 → Gemm 16 → Gemm 16 → Butterfly 2（L3/L4/L5 归并）
 };
 
 constexpr FftRadix FFT_RADIX = FftRadix::Radix2x16x16x2x2x2;
 
 // 当前生效策略名（编译期求值，log 用）
-inline const char* FftRadixName()
-{
-    return "2x16x16x2x2x2";
-}
+inline const char* FftRadixName() { return "2x16x16x2x2x2"; }
 
 // 信号长度校验：非本工程长度直接报错
 inline void CheckFftN(int64_t fftN)
 {
     // 运行时可变轴（_N_）时改为按 tiling.signalLen[] 校验，不用 constexpr 拦截
     if (fftN != FFT_N_REQUIRED) {
-        throw std::invalid_argument(
-            "FFT: only fftN=" + std::to_string(FFT_N_REQUIRED) +
-            " is supported, got " + std::to_string(fftN));
+        throw std::invalid_argument("FFT: only fftN=" + std::to_string(FFT_N_REQUIRED) + " is supported, got " +
+                                    std::to_string(fftN));
     }
 }
 
 // 序列分解（stage 化）：Decompose 填 stage 清单，Get* 按 stage 查询
 struct RadixDecomp {
     int32_t stageCount;
-    FftStageDesc stage[FFT_MAX_STAGE];   // 每级：type + radix + 族参数（mm/偏移由 tiling 填）
+    FftStageDesc stage[FFT_MAX_STAGE]; // 每级：type + radix + 族参数（mm/偏移由 tiling 填）
 
     RadixDecomp() : stageCount(0) {}
 
@@ -65,7 +71,7 @@ struct RadixDecomp {
         stage[2].type = FftStageType::Gemm;
         stage[2].radix = 16;
         stage[3].type = FftStageType::Butterfly;
-        stage[3].radix = 2;   // L3/L4/L5 归并；T3/T4/T5 固化代码不占 coeffs
+        stage[3].radix = 2; // L3/L4/L5 归并；T3/T4/T5 固化代码不占 coeffs
     }
 
     // —— 按 stage 查询（tiling/plan 消费）——
@@ -74,7 +80,9 @@ struct RadixDecomp {
         // GEMM 轮数 = Σ(type==Gemm) 的 stage 数
         int32_t n = 0;
         for (int32_t i = 0; i < stageCount; i++) {
-            if (stage[i].type == FftStageType::Gemm) { n++; }
+            if (stage[i].type == FftStageType::Gemm) {
+                n++;
+            }
         }
         return n;
     }
@@ -87,7 +95,9 @@ struct RadixDecomp {
         int32_t n = 0;
         for (int32_t i = 0; i < stageCount; i++) {
             if (stage[i].type == FftStageType::Gemm) {
-                if (n == gemmIdx) { return stage[i].radix; }
+                if (n == gemmIdx) {
+                    return stage[i].radix;
+                }
                 n++;
             }
         }
@@ -95,10 +105,7 @@ struct RadixDecomp {
     }
     int32_t GetMmM(int32_t gemmIdx) const { return 2 * GemmStageRadix(gemmIdx); }
     int32_t GetMmK(int32_t gemmIdx) const { return GetMmM(gemmIdx); }
-    int32_t GetMmN(int32_t gemmIdx) const
-    {
-        return static_cast<int32_t>(FFT_N_REQUIRED / GemmStageRadix(gemmIdx));
-    }
+    int32_t GetMmN(int32_t gemmIdx) const { return static_cast<int32_t>(FFT_N_REQUIRED / GemmStageRadix(gemmIdx)); }
 
     // coeffs 尺寸（W 系按 stage 去重 + T 系按级间，含 Butterfly 尾随 twiddle）
     // 级间 T_i = W_den^(组·k_i) 逐级间一张，大小 = 2×r_i×组数_i floats（复表实虚各一份）：
@@ -110,23 +117,29 @@ struct RadixDecomp {
     int32_t GetTFloats(int32_t i) const
     {
         int32_t acc = 1;
-        for (int32_t j = 0; j <= i; j++) { acc *= stage[j].radix; }   // 前 i+1 级 radix 乘积
+        for (int32_t j = 0; j <= i; j++) {
+            acc *= stage[j].radix;
+        } // 前 i+1 级 radix 乘积
         return 2 * stage[i].radix * static_cast<int32_t>(FFT_N_REQUIRED / acc);
     }
     // 级间 T_i 的 BuildTMatrix 参数（host 构造用）：N1=组数_i、N2=当前级 radix、den=W 的 N
     int32_t GetTGroups(int32_t i) const
     {
         int32_t acc = 1;
-        for (int32_t j = 0; j <= i; j++) { acc *= stage[j].radix; }
+        for (int32_t j = 0; j <= i; j++) {
+            acc *= stage[j].radix;
+        }
         return static_cast<int32_t>(FFT_N_REQUIRED / acc);
     }
     int32_t GetTDenominator(int32_t i) const
     {
         int32_t acc = 1;
-        for (int32_t j = 0; j < i; j++) { acc *= stage[j].radix; }   // 前 i 级 radix 乘积
+        for (int32_t j = 0; j < i; j++) {
+            acc *= stage[j].radix;
+        } // 前 i 级 radix 乘积
         return static_cast<int32_t>(FFT_N_REQUIRED / acc);
     }
-    int32_t GetTMatrixCount() const { return stageCount - 1; }   // 级间数（末级无）
+    int32_t GetTMatrixCount() const { return stageCount - 1; } // 级间数（末级无）
 };
 
 // T0 紧凑表尺寸（coeffs/tiling 布局）：kernel 只消费 k0=1 流，规范形 8192 floats → 紧凑 4096 floats。

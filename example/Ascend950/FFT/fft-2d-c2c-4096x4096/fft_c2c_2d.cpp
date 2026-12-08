@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef K_MAX_SHAPE_DIM
 #define K_MAX_SHAPE_DIM 0
 #endif
@@ -27,13 +37,12 @@
 using namespace Fft;
 
 struct FftOptions {
-    static constexpr auto HELPER =
-        "Usage: fft_2d_c2c_4096x4096 [direction] [device_id] [data_dir] [--perf]\n"
-        "  input:      [4096, 4096] complex64 (FFT2D, both axes)\n"
-        "  direction:  -1 (forward, default) or 1 (inverse, backward norm)\n"
-        "  device_id:  default 3\n"
-        "  data_dir:   directory for input/golden/output bin files (default: data)\n"
-        "  --perf:     performance test mode. 10 warmup + 10 measured iterations.\n";
+    static constexpr auto HELPER = "Usage: fft_2d_c2c_4096x4096 [direction] [device_id] [data_dir] [--perf]\n"
+                                   "  input:      [4096, 4096] complex64 (FFT2D, both axes)\n"
+                                   "  direction:  -1 (forward, default) or 1 (inverse, backward norm)\n"
+                                   "  device_id:  default 3\n"
+                                   "  data_dir:   directory for input/golden/output bin files (default: data)\n"
+                                   "  --perf:     performance test mode. 10 warmup + 10 measured iterations.\n";
 
     int32_t direction{-1};
     int32_t deviceId{3};
@@ -57,9 +66,12 @@ struct FftOptions {
             posArgs.push_back(arg);
         }
 
-        if (posArgs.size() >= 1) direction = std::atoi(posArgs[0].c_str());
-        if (posArgs.size() >= 2) deviceId = std::atoi(posArgs[1].c_str());
-        if (posArgs.size() >= 3) dataDir = posArgs[2];
+        if (posArgs.size() >= 1)
+            direction = std::atoi(posArgs[0].c_str());
+        if (posArgs.size() >= 2)
+            deviceId = std::atoi(posArgs[1].c_str());
+        if (posArgs.size() >= 3)
+            dataDir = posArgs[2];
 
         if (direction != -1 && direction != 1) {
             std::cerr << "Error: direction must be -1 or 1, got " << direction << std::endl;
@@ -80,8 +92,7 @@ int main(int argc, const char** argv)
     constexpr int64_t kCols = 4096;
 
     std::cout << "FFT C2C 2D [4096,4096] (transpose-absorbed fused kernel)" << std::endl;
-    std::cout << "  direction=" << opts.direction
-              << " deviceId=" << opts.deviceId << std::endl;
+    std::cout << "  direction=" << opts.direction << " deviceId=" << opts.deviceId << std::endl;
 
     ACL_CHECK(aclInit(nullptr));
     ACL_CHECK(aclrtSetDevice(opts.deviceId));
@@ -94,8 +105,7 @@ int main(int argc, const char** argv)
     // K1 的信号按 4 对齐聚合组分配（每核行数为 4 的倍数；4096/28 核，
     // groupsPerCore=36 余 16 —— rowStartIdx 均为 4 的倍数）。
     FftPlan plan;
-    if (!FftPlanCreate(plan, kCols, kRows, opts.direction, opts.deviceId,
-                       cubeCoreNum, vecCoreNum)) {
+    if (!FftPlanCreate(plan, kCols, kRows, opts.direction, opts.deviceId, cubeCoreNum, vecCoreNum)) {
         std::cerr << "FftPlanCreate failed" << std::endl;
         aclFinalize();
         return 1;
@@ -119,8 +129,7 @@ int main(int argc, const char** argv)
             seed = seed * 1103515245u + 12345u;
             hostInput[i] = static_cast<float>(static_cast<int32_t>(seed >> 16) & 0xffff) / 32768.0f - 1.0f;
         }
-        ACL_CHECK(aclrtMemcpy(dInput, dataSize, hostInput.data(), dataSize,
-                              ACL_MEMCPY_HOST_TO_DEVICE));
+        ACL_CHECK(aclrtMemcpy(dInput, dataSize, hostInput.data(), dataSize, ACL_MEMCPY_HOST_TO_DEVICE));
         std::cout << "  [perf] Generated random input (" << dataSize << " bytes, no file I/O)" << std::endl;
     } else {
         std::string inputFile = opts.dataDir + "/input_" + suffix + ".bin";
@@ -129,8 +138,7 @@ int main(int argc, const char** argv)
             std::vector<float> hostInput(totalFloats);
             ifs.read(reinterpret_cast<char*>(hostInput.data()), dataSize);
             ifs.close();
-            ACL_CHECK(aclrtMemcpy(dInput, dataSize, hostInput.data(), dataSize,
-                                  ACL_MEMCPY_HOST_TO_DEVICE));
+            ACL_CHECK(aclrtMemcpy(dInput, dataSize, hostInput.data(), dataSize, ACL_MEMCPY_HOST_TO_DEVICE));
             std::cout << "  Loaded input from " << inputFile << std::endl;
         } else {
             std::cerr << "  Error: cannot open " << inputFile << std::endl;
@@ -151,8 +159,7 @@ int main(int argc, const char** argv)
         constexpr int MEASURE_ITERS = 10;
 
         std::cout << "=== Performance Test ===" << std::endl;
-        std::cout << "  warmup iters: " << WARMUP_ITERS
-                  << "  measure iters: " << MEASURE_ITERS << std::endl;
+        std::cout << "  warmup iters: " << WARMUP_ITERS << "  measure iters: " << MEASURE_ITERS << std::endl;
 
         std::cout << "Warmup (" << WARMUP_ITERS << " iters)..." << std::flush;
         for (int i = 0; i < WARMUP_ITERS; ++i) {
@@ -178,8 +185,7 @@ int main(int argc, const char** argv)
 
         std::cout << "=== Results ===" << std::endl;
         std::cout << "  Total time (" << MEASURE_ITERS << " iters): " << elapsedMs << " ms" << std::endl;
-        std::cout << "  Average latency: " << avgMs << " ms ("
-                  << avgMs * 1000.0f << " us)" << std::endl;
+        std::cout << "  Average latency: " << avgMs << " ms (" << avgMs * 1000.0f << " us)" << std::endl;
 
         ACL_CHECK(aclrtDestroyEvent(startEvent));
         ACL_CHECK(aclrtDestroyEvent(endEvent));
@@ -196,8 +202,7 @@ int main(int argc, const char** argv)
     FftExec2D(plan, dInput, dOutput, stream, cubeCoreNum, vecCoreNum);
 
     std::vector<float> hostOutput(totalFloats);
-    ACL_CHECK(aclrtMemcpy(hostOutput.data(), dataSize, dOutput, dataSize,
-                          ACL_MEMCPY_DEVICE_TO_HOST));
+    ACL_CHECK(aclrtMemcpy(hostOutput.data(), dataSize, dOutput, dataSize, ACL_MEMCPY_DEVICE_TO_HOST));
     std::string outputFile = opts.dataDir + "/output_" + suffix + ".bin";
     std::ofstream ofs(outputFile, std::ios::binary);
     ofs.write(reinterpret_cast<char*>(hostOutput.data()), dataSize);

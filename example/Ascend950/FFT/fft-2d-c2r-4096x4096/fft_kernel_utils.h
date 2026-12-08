@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_KERNEL_UTILS_H
 #define FFT_KERNEL_UTILS_H
 
@@ -18,16 +28,13 @@ using namespace AscendC;
 // 跨核同步（mode 2：AIC↔AIV 1:2，双信号 SPLIT_N）
 // ===========================================================================
 constexpr uint64_t FFT_SYNC_MODE = 2;
-constexpr event_t SYNC_ID0 = EVENT_ID0;   // 偶数 pair 流水线
-constexpr event_t SYNC_ID1 = EVENT_ID1;   // 奇数 pair 流水线
+constexpr event_t SYNC_ID0 = EVENT_ID0; // 偶数 pair 流水线
+constexpr event_t SYNC_ID1 = EVENT_ID1; // 奇数 pair 流水线
 
 constexpr uint32_t GATHER_MASK_PER_REPEAT = 64;
 
 // flag ID：pair 奇偶 × 4 + slot（B0=0,G0=1,B1=2,G1=3）
-CATLASS_DEVICE uint16_t FftFlagId(uint32_t pair, uint32_t slot)
-{
-    return static_cast<uint16_t>((pair & 1) * 4 + slot);
-}
+CATLASS_DEVICE uint16_t FftFlagId(uint32_t pair, uint32_t slot) { return static_cast<uint16_t>((pair & 1) * 4 + slot); }
 
 // ===========================================================================
 // radix-16 GEMM 类型：W16(32×32) @ B(32×512)，SPLIT_N 双 AIV 直达 UB
@@ -37,20 +44,17 @@ using FftElement = float;
 using FftLayoutTag = layout::RowMajor;
 using FftArchTag = Arch::Ascend950;
 
-using FftDispatchPolicy = Gemm::MmadPingpong<
-    FftArchTag, false, false, 1, true, 2, 2, 2, 1>;
+using FftDispatchPolicy = Gemm::MmadPingpong<FftArchTag, false, false, 1, true, 2, 2, 2, 1>;
 
 using FftL1TileShape = tla::Shape<tla::Int<32>, tla::Int<512>, tla::Int<32>>;
 using FftL0TileShape = tla::Shape<tla::Int<32>, tla::Int<512>, tla::Int<32>>;
 
-using FftTileCopyToUb = Gemm::Tile::PackedTileCopyTlaToUB<
-    FftArchTag, FftElement, FftLayoutTag, FftElement, FftLayoutTag,
-    FftElement, FftLayoutTag, void,
-    Gemm::Tile::CopyL0CToUBMode::SPLIT_N>;
+using FftTileCopyToUb = Gemm::Tile::PackedTileCopyTlaToUB<FftArchTag, FftElement, FftLayoutTag, FftElement,
+                                                          FftLayoutTag, FftElement, FftLayoutTag, void,
+                                                          Gemm::Tile::CopyL0CToUBMode::SPLIT_N>;
 
-using FftBlockMmadToUb = Gemm::Block::BlockMmadTla<
-    FftDispatchPolicy, FftL1TileShape, FftL0TileShape,
-    FftElement, FftElement, FftElement, void, FftTileCopyToUb>;
+using FftBlockMmadToUb = Gemm::Block::BlockMmadTla<FftDispatchPolicy, FftL1TileShape, FftL0TileShape, FftElement,
+                                                   FftElement, FftElement, void, FftTileCopyToUb>;
 
 // ===========================================================================
 // 上下文
@@ -61,8 +65,8 @@ struct FftC2R2DKernelContext {
     int32_t N1, N2;
     int32_t direction;
     int32_t mmM, mmK, mmN;
-    int32_t halfN;     // fftN/2+1
-    int32_t padHalf;   // roundup64(halfN)
+    int32_t halfN;   // fftN/2+1
+    int32_t padHalf; // roundup64(halfN)
 
     int64_t wOffset;
     int64_t tOffset;
@@ -75,11 +79,10 @@ struct FftC2R2DKernelContext {
     uint32_t blockIdx;
     uint32_t rowStart;
     uint32_t rowEnd;
-    int64_t inRowStride;   // 当前 pass 输入行距（float 单位）
+    int64_t inRowStride; // 当前 pass 输入行距（float 单位）
 };
 
-CATLASS_DEVICE void InitC2R2DContext(
-    __gm__ FftC2R2DTilingData* tilingData, FftC2R2DKernelContext& ctx)
+CATLASS_DEVICE void InitC2R2DContext(__gm__ FftC2R2DTilingData* tilingData, FftC2R2DKernelContext& ctx)
 {
     auto& inputParams = tilingData->inputParams;
     auto& multiCoreParams = tilingData->multiCoreParams;
@@ -118,12 +121,8 @@ CATLASS_DEVICE void InitC2R2DContext(
 // ===========================================================================
 // GEMM：W(GM) @ B(GM workspace) -> C(UB)，SPLIT_N
 // ===========================================================================
-CATLASS_DEVICE void RunGemmRadix16(
-    FftBlockMmadToUb& blockMmad,
-    GM_ADDR gmA, int64_t aOffset,
-    GM_ADDR gmB, int64_t bOffset,
-    LocalTensor<FftElement>& ubC,
-    int32_t M, int32_t K, int32_t N)
+CATLASS_DEVICE void RunGemmRadix16(FftBlockMmadToUb& blockMmad, GM_ADDR gmA, int64_t aOffset, GM_ADDR gmB,
+                                   int64_t bOffset, LocalTensor<FftElement>& ubC, int32_t M, int32_t K, int32_t N)
 {
     GlobalTensor<FftElement> gmA_tensor;
     gmA_tensor.SetGlobalBuffer((__gm__ FftElement*)(gmA) + aOffset);
@@ -131,26 +130,22 @@ CATLASS_DEVICE void RunGemmRadix16(
     GlobalTensor<FftElement> gmB_tensor;
     gmB_tensor.SetGlobalBuffer((__gm__ FftElement*)(gmB) + bOffset);
 
-    auto layoutA = tla::MakeLayout<FftElement, FftLayoutTag>(
-        static_cast<uint32_t>(M), static_cast<uint32_t>(K));
-    auto layoutB = tla::MakeLayout<FftElement, FftLayoutTag>(
-        static_cast<uint32_t>(K), static_cast<uint32_t>(N));
-    auto layoutC = tla::MakeLayout<FftElement, FftLayoutTag>(
-        static_cast<uint32_t>(M), static_cast<uint32_t>(N));
+    auto layoutA = tla::MakeLayout<FftElement, FftLayoutTag>(static_cast<uint32_t>(M), static_cast<uint32_t>(K));
+    auto layoutB = tla::MakeLayout<FftElement, FftLayoutTag>(static_cast<uint32_t>(K), static_cast<uint32_t>(N));
+    auto layoutC = tla::MakeLayout<FftElement, FftLayoutTag>(static_cast<uint32_t>(M), static_cast<uint32_t>(N));
 
     auto tensorA = tla::MakeTensor(gmA_tensor, layoutA, Arch::PositionGM{});
     auto tensorB = tla::MakeTensor(gmB_tensor, layoutB, Arch::PositionGM{});
     auto tensorC = tla::MakeTensor(ubC, layoutC, Arch::PositionUB{});
 
-    GemmCoord actualShape(static_cast<uint32_t>(M), static_cast<uint32_t>(N),
-                          static_cast<uint32_t>(K));
+    GemmCoord actualShape(static_cast<uint32_t>(M), static_cast<uint32_t>(N), static_cast<uint32_t>(K));
 
     auto tensorBlockA = GetTile(tensorA, tla::MakeCoord(0u, 0u),
-        tla::MakeShape(static_cast<uint32_t>(M), static_cast<uint32_t>(K)));
+                                tla::MakeShape(static_cast<uint32_t>(M), static_cast<uint32_t>(K)));
     auto tensorBlockB = GetTile(tensorB, tla::MakeCoord(0u, 0u),
-        tla::MakeShape(static_cast<uint32_t>(K), static_cast<uint32_t>(N)));
+                                tla::MakeShape(static_cast<uint32_t>(K), static_cast<uint32_t>(N)));
     auto tensorBlockC = GetTile(tensorC, tla::MakeCoord(0u, 0u),
-        tla::MakeShape(static_cast<uint32_t>(M), static_cast<uint32_t>(N)));
+                                tla::MakeShape(static_cast<uint32_t>(M), static_cast<uint32_t>(N)));
 
     blockMmad(tensorBlockA, tensorBlockB, tensorBlockC, actualShape);
 }

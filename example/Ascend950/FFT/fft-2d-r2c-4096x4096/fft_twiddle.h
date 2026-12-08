@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_TWIDDLE_H
 #define FFT_TWIDDLE_H
 
@@ -28,8 +38,7 @@ inline void BuildWMatrix(float* hostW, int32_t N, int32_t direction)
     }
 }
 
-inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction,
-                         int32_t denominator = 0)
+inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction, int32_t denominator = 0)
 {
     // denominator=0 时默认 N1*N2（64×64 语义：T = W_{N1*N2}^{k1·n2}）
     int32_t totalN = (denominator > 0) ? denominator : (N1 * N2);
@@ -52,9 +61,9 @@ inline void BuildTMatrix(float* hostT, int32_t N1, int32_t N2, int32_t direction
 inline void BuildTMatrix3(float* hostT, int32_t R, int32_t direction)
 {
     int32_t single = (2 * R) * R;
-    BuildTMatrix(hostT + 0 * single, R, R, direction, R * R);        // T12: denom=256
-    BuildTMatrix(hostT + 1 * single, R, R, direction, R * R * R);    // T13: denom=4096
-    BuildTMatrix(hostT + 2 * single, R, R, direction, R * R);        // T23: denom=256
+    BuildTMatrix(hostT + 0 * single, R, R, direction, R * R);     // T12: denom=256
+    BuildTMatrix(hostT + 1 * single, R, R, direction, R * R * R); // T13: denom=4096
+    BuildTMatrix(hostT + 2 * single, R, R, direction, R * R);     // T23: denom=256
 }
 
 // T12 展开表（P3 SIMD twiddle 用）：4096 实 + 4096 虚 = 8192 floats = 32KB。
@@ -64,11 +73,11 @@ inline void BuildTMatrix3(float* hostT, int32_t R, int32_t direction)
 // 使 P3 的 twiddle 对 64 元素连续可 Reg::LoadAlign（ex101 模式）。
 inline void BuildT12Expanded(float* hostT12E, int32_t R, int32_t direction)
 {
-    const int32_t single = (2 * R) * R;   // 512
-    const int32_t half   = R * R;         // 256
-    const int32_t total  = R * half;      // 4096
+    const int32_t single = (2 * R) * R; // 512
+    const int32_t half = R * R;         // 256
+    const int32_t total = R * half;     // 4096
     std::vector<float> t(static_cast<size_t>(single));
-    BuildTMatrix(t.data(), R, R, direction, R * R);   // T12, denom=256
+    BuildTMatrix(t.data(), R, R, direction, R * R); // T12, denom=256
     const float* t12Re = t.data();
     const float* t12Im = t.data() + half;
 
@@ -79,7 +88,7 @@ inline void BuildT12Expanded(float* hostT12E, int32_t R, int32_t direction)
                 int32_t k3 = k3blk * 4 + k3Local;
                 int32_t tIdx = k3 * R + n2;
                 int32_t j = (n2 * 4 + k3blk) * 64 + m;
-                hostT12E[j]         = t12Re[tIdx];
+                hostT12E[j] = t12Re[tIdx];
                 hostT12E[total + j] = t12Im[tIdx];
             }
         }
@@ -100,9 +109,9 @@ inline void BuildP3LaneOffsets(uint32_t* hostP3Lane)
 // SIMT 里连续读 T2e[i]，省掉 T13 的 stride-16 读 + T2 计算 + 两级依赖。
 inline void BuildT2Expanded(float* hostTE, int32_t R, int32_t direction)
 {
-    const int32_t single = (2 * R) * R;    // 512（单 T 矩阵：256 re + 256 im）
-    const int32_t half   = R * R;          // 256
-    const int32_t total  = R * half;       // 4096
+    const int32_t single = (2 * R) * R; // 512（单 T 矩阵：256 re + 256 im）
+    const int32_t half = R * R;         // 256
+    const int32_t total = R * half;     // 4096
     std::vector<float> t(static_cast<size_t>(3 * single));
     BuildTMatrix3(t.data(), R, direction); // 依序 T12/T13/T23
     const float* t13Re = t.data() + 1 * single;
@@ -111,16 +120,16 @@ inline void BuildT2Expanded(float* hostTE, int32_t R, int32_t direction)
     const float* t23Im = t.data() + 2 * single + half;
 
     for (int32_t i = 0; i < total; i++) {
-        int32_t n3 = i / half;             // 输出行
-        int32_t c  = i - n3 * half;        // k2*16+k3
+        int32_t n3 = i / half;     // 输出行
+        int32_t c = i - n3 * half; // k2*16+k3
         int32_t k3 = c & (R - 1);
         int32_t k2 = c >> 4;
         int32_t t23Idx = k2 * R + n3;
         int32_t t13Idx = k3 * R + n3;
         float aR = t23Re[t23Idx], aI = t23Im[t23Idx];
         float bR = t13Re[t13Idx], bI = t13Im[t13Idx];
-        hostTE[i]         = aR * bR - aI * bI;   // Re(T23·T13)
-        hostTE[total + i] = aR * bI + aI * bR;   // Im(T23·T13)
+        hostTE[i] = aR * bR - aI * bI;         // Re(T23·T13)
+        hostTE[total + i] = aR * bI + aI * bR; // Im(T23·T13)
     }
 }
 
@@ -133,7 +142,8 @@ inline void BuildT2Expanded(float* hostTE, int32_t R, int32_t direction)
 inline void BuildBitReverse16(int32_t* br)
 {
     const int32_t rev4[16] = {0, 8, 4, 12, 2, 10, 6, 14, 1, 9, 5, 13, 3, 11, 7, 15};
-    for (int32_t i = 0; i < 16; i++) br[i] = rev4[i];
+    for (int32_t i = 0; i < 16; i++)
+        br[i] = rev4[i];
 }
 
 // radix-2 各层 twiddle 表（SIMD 预展开，每 twiddle 复制 64 份 = 一个向量重复）
@@ -179,7 +189,7 @@ inline void BuildRadix2Twiddles(float* hostTW, int32_t direction)
             float re = static_cast<float>(std::cos(angle));
             float im = static_cast<float>(std::sin(angle) * static_cast<double>(direction));
             for (int32_t r = 0; r < RADIX2_TW_REPS; r++) {
-                hostTW[count * RADIX2_TW_REPS + r]               = re;
+                hostTW[count * RADIX2_TW_REPS + r] = re;
                 hostTW[RADIX2_TW_FLOATS + count * RADIX2_TW_REPS + r] = im;
             }
             count++;

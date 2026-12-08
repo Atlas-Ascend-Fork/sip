@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef K_MAX_SHAPE_DIM
 #define K_MAX_SHAPE_DIM 0
 #endif
@@ -31,11 +41,9 @@ using ArchTag = Arch::Ascend950;
 // 末尾补 PipeBarrier<PIPE_ALL>（SyncAll 前置）。
 // ═══════════════════════════════════════════════════════════════════════════
 
-CATLASS_DEVICE void Phase1R2cAivFused(
-    FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx,
-    event_t syncId,
-    LocalTensor<float>& ubSepReal, LocalTensor<float>& ubSepImag,
-    __gm__ float* gmInputBase, __gm__ float* gmWsBase)
+CATLASS_DEVICE void Phase1R2cAivFused(FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx, event_t syncId,
+                                      LocalTensor<float>& ubSepReal, LocalTensor<float>& ubSepImag,
+                                      __gm__ float* gmInputBase, __gm__ float* gmWsBase)
 {
     uint32_t mySignal = globalPairIdx * 2 + subIdx;
     int64_t subCount = static_cast<int64_t>(ctx.N2) * ctx.N2;
@@ -57,9 +65,8 @@ CATLASS_DEVICE void Phase1R2cAivFused(
 
     if constexpr (!SYNC_ONLY) {
         int64_t bMatrixFloats = static_cast<int64_t>(ctx.mmK[0]) * ctx.mmN[0];
-        int64_t baseOff = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                              + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                              + ctx.wsOffset[0];
+        int64_t baseOff = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                          static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[0];
 
         DataCopyParams copyParams;
         copyParams.blockCount = static_cast<uint16_t>(ctx.N1);
@@ -72,34 +79,28 @@ CATLASS_DEVICE void Phase1R2cAivFused(
         DataCopy(gmReal, ubSepReal, copyParams);
 
         GlobalTensor<float> gmImag;
-        gmImag.SetGlobalBuffer(gmWsBase + baseOff
-            + static_cast<int64_t>(ctx.N1) * ctx.mmN[0] + colOffset);
+        gmImag.SetGlobalBuffer(gmWsBase + baseOff + static_cast<int64_t>(ctx.N1) * ctx.mmN[0] + colOffset);
         DataCopy(gmImag, ubSepImag, copyParams);
     }
 }
 
-CATLASS_DEVICE void Phase7R2cAivFused(
-    FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx,
-    event_t syncId,
-    LocalTensor<float>& ubSepRe, LocalTensor<float>& ubSepIm,
-    __gm__ float* gmOutputBase)
+CATLASS_DEVICE void Phase7R2cAivFused(FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx, event_t syncId,
+                                      LocalTensor<float>& ubSepRe, LocalTensor<float>& ubSepIm,
+                                      __gm__ float* gmOutputBase)
 {
     uint32_t mySignal = globalPairIdx * 2 + subIdx;
-    UnpackTwoRealStore(gmOutputBase, ubSepRe, ubSepIm,
-                       mySignal, static_cast<uint32_t>(ctx.outRowFloats));
+    UnpackTwoRealStore(gmOutputBase, ubSepRe, ubSepIm, mySignal, static_cast<uint32_t>(ctx.outRowFloats));
     SetFlag<HardEvent::V_MTE3>(syncId);
     WaitFlag<HardEvent::V_MTE3>(syncId);
 }
 
-__aicore__ inline void RunR2c1dStage(
-    GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace, GM_ADDR tiling)
+__aicore__ inline void RunR2c1dStage(GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace, GM_ADDR tiling)
 {
     FftKernelContext ctx;
     InitContext((__gm__ FftTilingData*)tiling, ctx);
     ctx.outRowFloats = ((ctx.fftN / 2 + 1 + 63) & ~int64_t(63)) * 2;
 
-    if (ctx.blockIdx >= static_cast<uint32_t>(
-            ((__gm__ FftTilingData*)tiling)->multiCoreParams.coreNum)) {
+    if (ctx.blockIdx >= static_cast<uint32_t>(((__gm__ FftTilingData*)tiling)->multiCoreParams.coreNum)) {
         AscendC::PipeBarrier<PIPE_ALL>();
         return;
     }
@@ -117,10 +118,9 @@ __aicore__ inline void RunR2c1dStage(
 
     if ASCEND_IS_AIC {
         FftBlockMmadToUb blockMmadToUb(resource, 0);
-        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM * sizeof(float));
-        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM_1 * sizeof(float));
+        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM * sizeof(float));
+        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM_1 *
+                                                                                       sizeof(float));
 
         int64_t bMatrixFloats = static_cast<int64_t>(ctx.mmK[0]) * ctx.mmN[0];
 
@@ -130,34 +130,32 @@ __aicore__ inline void RunR2c1dStage(
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t globalPairIdx = (ctx.rowStart / 2) + pair;
                 LocalTensor<float>& ubGemm = (j == 0) ? ubGemmBuf0 : ubGemmBuf1;
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_MTE2>(FftFlagId(pair, SLOT_B0));
                 if constexpr (!AIC_SKELETON) {
-                    int64_t bOff0 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                                  + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                                  + ctx.wsOffset[0];
-                    RunGemmToUb(blockMmadToUb,
-                        coeffs, ctx.wOffset[0], workspace, bOff0,
-                        ubGemm, ctx.mmM[0], ctx.mmK[0], ctx.mmN[0]);
+                    int64_t bOff0 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                                    static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[0];
+                    RunGemmToUb(blockMmadToUb, coeffs, ctx.wOffset[0], workspace, bOff0, ubGemm, ctx.mmM[0], ctx.mmK[0],
+                                ctx.mmN[0]);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_FIX>(FftFlagId(pair, SLOT_G0));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t globalPairIdx = (ctx.rowStart / 2) + pair;
                 LocalTensor<float>& ubGemm = (j == 0) ? ubGemmBuf0 : ubGemmBuf1;
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_MTE2>(FftFlagId(pair, SLOT_B1));
                 if constexpr (!AIC_SKELETON) {
-                    int64_t bOff1 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                                  + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                                  + ctx.wsOffset[2];
-                    RunGemmToUb(blockMmadToUb,
-                        coeffs, ctx.wOffset[0], workspace, bOff1,
-                        ubGemm, ctx.mmM[1], ctx.mmK[1], ctx.mmN[1]);
+                    int64_t bOff1 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                                    static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[2];
+                    RunGemmToUb(blockMmadToUb, coeffs, ctx.wOffset[0], workspace, bOff1, ubGemm, ctx.mmM[1], ctx.mmK[1],
+                                ctx.mmN[1]);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_FIX>(FftFlagId(pair, SLOT_G1));
             }
@@ -168,30 +166,23 @@ __aicore__ inline void RunR2c1dStage(
         uint32_t subIdx = AscendC::GetSubBlockIdx();
         int64_t tOff = ctx.tOffset;
 
-        LocalTensor<float> ubSepReal0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_SEP0 * sizeof(float));
-        LocalTensor<float> ubSepImag0 = resource.ubBuf.template GetBufferByByte<float>(
-            (UB_OFFSET_SEP0 + elemCount) * sizeof(float));
-        LocalTensor<float> ubSepReal1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_SEP1 * sizeof(float));
-        LocalTensor<float> ubSepImag1 = resource.ubBuf.template GetBufferByByte<float>(
-            (UB_OFFSET_SEP1 + elemCount) * sizeof(float));
-        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM * sizeof(float));
-        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM_1 * sizeof(float));
-        LocalTensor<float> ubT = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T * sizeof(float));
-        LocalTensor<float> ubT2Exp = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T2_EXP * sizeof(float));
-        LocalTensor<float> ubRadix2TW = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_RADIX2_TW * sizeof(float));
-        LocalTensor<float> ubPhaseAOff = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_PHASE_A * sizeof(float));
-        LocalTensor<float> ubT12Exp = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T12_EXP * sizeof(float));
-        LocalTensor<float> ubP3Lane = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_P3_LANE * sizeof(float));
+        LocalTensor<float> ubSepReal0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_SEP0 * sizeof(float));
+        LocalTensor<float> ubSepImag0 = resource.ubBuf.template GetBufferByByte<float>((UB_OFFSET_SEP0 + elemCount) *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubSepReal1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_SEP1 * sizeof(float));
+        LocalTensor<float> ubSepImag1 = resource.ubBuf.template GetBufferByByte<float>((UB_OFFSET_SEP1 + elemCount) *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM * sizeof(float));
+        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM_1 *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubT = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T * sizeof(float));
+        LocalTensor<float> ubT2Exp = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T2_EXP * sizeof(float));
+        LocalTensor<float> ubRadix2TW = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_RADIX2_TW *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubPhaseAOff = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_PHASE_A *
+                                                                                        sizeof(float));
+        LocalTensor<float> ubT12Exp = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T12_EXP * sizeof(float));
+        LocalTensor<float> ubP3Lane = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_P3_LANE * sizeof(float));
 
         if constexpr (!SYNC_ONLY) {
             GlobalTensor<float> gmT;
@@ -241,7 +232,8 @@ __aicore__ inline void RunR2c1dStage(
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& sepReal = (pair & 1) ? ubSepReal1 : ubSepReal0;
@@ -249,15 +241,15 @@ __aicore__ inline void RunR2c1dStage(
 
                 WaitFlag<HardEvent::MTE3_MTE2>(syncId);
                 if constexpr (!P1357_SKELETON) {
-                    Phase1R2cAivFused(ctx, subIdx, gp, syncId,
-                        sepReal, sepImag, gmInputBase, gmWsBase);
+                    Phase1R2cAivFused(ctx, subIdx, gp, syncId, sepReal, sepImag, gmInputBase, gmWsBase);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_MTE3>(FftFlagId(pair, SLOT_B0));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubS = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -266,15 +258,15 @@ __aicore__ inline void RunR2c1dStage(
 
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_V>(FftFlagId(pair, SLOT_G0));
                 if constexpr (!P1357_SKELETON) {
-                    Phase3Aiv(ctx, subIdx, gp, syncId,
-                        ubS, sepReal, sepImag, t12ExpRe, t12ExpIm, p3Lane, gmWsBase);
+                    Phase3Aiv(ctx, subIdx, gp, syncId, ubS, sepReal, sepImag, t12ExpRe, t12ExpIm, p3Lane, gmWsBase);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_MTE3>(FftFlagId(pair, SLOT_B1));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubS = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -283,24 +275,23 @@ __aicore__ inline void RunR2c1dStage(
 
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_V>(FftFlagId(pair, SLOT_G1));
                 if constexpr (!SYNC_ONLY) {
-                    Phase5Radix2Aiv(ctx, subIdx, gp, syncId,
-                        ubS, sepRe, sepIm,
-                        t2ExpRe, t2ExpIm, radix2TwTable, phaseAOffsets);
+                    Phase5Radix2Aiv(ctx, subIdx, gp, syncId, ubS, sepRe, sepIm, t2ExpRe, t2ExpIm, radix2TwTable,
+                                    phaseAOffsets);
                 }
                 AscendC::PipeBarrier<PIPE_V>();
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& sepRe = (pair & 1) ? ubSepReal1 : ubSepReal0;
                 LocalTensor<float>& sepIm = (pair & 1) ? ubSepImag1 : ubSepImag0;
 
                 if constexpr (!P1357_SKELETON) {
-                    Phase7R2cAivFused(ctx, subIdx, gp, syncId,
-                        sepRe, sepIm, gmOutputBase);
+                    Phase7R2cAivFused(ctx, subIdx, gp, syncId, sepRe, sepIm, gmOutputBase);
                 }
                 SetFlag<HardEvent::MTE3_MTE2>(syncId);
             }
@@ -319,7 +310,7 @@ __aicore__ inline void RunR2c1dStage(
 
 constexpr uint32_t TR_TILE_C = 64;
 constexpr uint32_t TR_TILE_R = 64;
-constexpr uint32_t TR_W_IN  = TR_TILE_C * 2;
+constexpr uint32_t TR_W_IN = TR_TILE_C * 2;
 constexpr uint32_t TR_W_OUT = TR_TILE_R * 2;
 constexpr uint32_t TR_TILE_FLOATS = TR_TILE_R * TR_W_IN;
 constexpr uint32_t TR_PAD_COMPLEX = TR_TILE_C + 3;
@@ -330,8 +321,9 @@ constexpr uint32_t TR_SHARED_FLOATS = TR_TILE_R * TR_SHARED_STRIDE;
 constexpr uint32_t TR_GROUP_FLOATS = TR_TILE_FLOATS;
 constexpr uint32_t TR_BUF_FLOATS = 2 * TR_GROUP_FLOATS + TR_SHARED_FLOATS;
 
-__simt_vf__ __launch_bounds__(TR_THREADS) inline void simt_transpose_c64x64(
-    __ubuf__ float* dst, const __ubuf__ float* src, __ubuf__ float* sharedTile)
+__simt_vf__ __launch_bounds__(TR_THREADS) inline void simt_transpose_c64x64(__ubuf__ float* dst,
+                                                                            const __ubuf__ float* src,
+                                                                            __ubuf__ float* sharedTile)
 {
     uint32_t ty = threadIdx.y;
     uint32_t tx = threadIdx.x;
@@ -340,32 +332,27 @@ __simt_vf__ __launch_bounds__(TR_THREADS) inline void simt_transpose_c64x64(
     __ubuf__ float2* shared2 = (__ubuf__ float2*)sharedTile;
     __ubuf__ float2* dst2 = (__ubuf__ float2*)dst;
 
-    shared2[(ty * TR_SHARED_STRIDE + tx * 2) >> 1] =
-        src2[(ty * TR_W_IN + tx * 2) >> 1];
-    shared2[(ty * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] =
-        src2[(ty * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
-    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + tx * 2) >> 1] =
-        src2[((ty + TR_TILE_HALF) * TR_W_IN + tx * 2) >> 1];
-    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] =
-        src2[((ty + TR_TILE_HALF) * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
+    shared2[(ty * TR_SHARED_STRIDE + tx * 2) >> 1] = src2[(ty * TR_W_IN + tx * 2) >> 1];
+    shared2[(ty * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >> 1] = src2[(ty * TR_W_IN + (tx + TR_TILE_HALF) * 2) >>
+                                                                           1];
+    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + tx * 2) >> 1] = src2[((ty + TR_TILE_HALF) * TR_W_IN + tx * 2) >>
+                                                                           1];
+    shared2[((ty + TR_TILE_HALF) * TR_SHARED_STRIDE + (tx + TR_TILE_HALF) * 2) >>
+            1] = src2[((ty + TR_TILE_HALF) * TR_W_IN + (tx + TR_TILE_HALF) * 2) >> 1];
 
     asc_syncthreads();
 
-    dst2[(ty * TR_W_OUT + tx * 2) >> 1] =
-        shared2[(tx * TR_SHARED_STRIDE + ty * 2) >> 1];
-    dst2[(ty * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] =
-        shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + ty * 2) >> 1];
-    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + tx * 2) >> 1] =
-        shared2[(tx * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
-    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] =
-        shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
+    dst2[(ty * TR_W_OUT + tx * 2) >> 1] = shared2[(tx * TR_SHARED_STRIDE + ty * 2) >> 1];
+    dst2[(ty * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >> 1] = shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + ty * 2) >>
+                                                                   1];
+    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + tx * 2) >> 1] = shared2[(tx * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >>
+                                                                   1];
+    dst2[((ty + TR_TILE_HALF) * TR_W_OUT + (tx + TR_TILE_HALF) * 2) >>
+         1] = shared2[((tx + TR_TILE_HALF) * TR_SHARED_STRIDE + (ty + TR_TILE_HALF) * 2) >> 1];
 }
 
-__aicore__ inline void RunTransposeRectStage(
-    GM_ADDR src, GM_ADDR dst,
-    int32_t srcRows, int32_t srcCols,
-    int32_t srcRowFloats, int32_t dstRowFloats,
-    int32_t vecCoreNumIn)
+__aicore__ inline void RunTransposeRectStage(GM_ADDR src, GM_ADDR dst, int32_t srcRows, int32_t srcCols,
+                                             int32_t srcRowFloats, int32_t dstRowFloats, int32_t vecCoreNumIn)
 {
     if ASCEND_IS_AIC {
         AscendC::PipeBarrier<PIPE_ALL>();
@@ -405,15 +392,16 @@ __aicore__ inline void RunTransposeRectStage(
     __ubuf__ float* dstAddr[2];
     __ubuf__ float* shAddr[2];
     for (uint32_t b = 0; b < 2; b++) {
-        srcTensor[b] = resource.ubBuf.template GetBufferByByte<float>(
-            static_cast<int64_t>(b) * TR_BUF_FLOATS * sizeof(float));
+        srcTensor[b] = resource.ubBuf.template GetBufferByByte<float>(static_cast<int64_t>(b) * TR_BUF_FLOATS *
+                                                                      sizeof(float));
         dstTensor[b] = resource.ubBuf.template GetBufferByByte<float>(
             (static_cast<int64_t>(b) * TR_BUF_FLOATS + TR_GROUP_FLOATS) * sizeof(float));
         srcAddr[b] = (__ubuf__ float*)srcTensor[b].GetPhyAddr();
         dstAddr[b] = (__ubuf__ float*)dstTensor[b].GetPhyAddr();
-        shAddr[b] = (__ubuf__ float*)resource.ubBuf.template GetBufferByByte<float>(
-            (static_cast<int64_t>(b) * TR_BUF_FLOATS + 2 * TR_GROUP_FLOATS) * sizeof(float))
-            .GetPhyAddr();
+        shAddr[b] = (__ubuf__ float*)resource.ubBuf
+                        .template GetBufferByByte<float>(
+                            (static_cast<int64_t>(b) * TR_BUF_FLOATS + 2 * TR_GROUP_FLOATS) * sizeof(float))
+                        .GetPhyAddr();
     }
 
     constexpr event_t EVT_M2_V = EVENT_ID0;
@@ -431,8 +419,7 @@ __aicore__ inline void RunTransposeRectStage(
 
         {
             GlobalTensor<float> gmSrc;
-            int64_t rowBase = static_cast<int64_t>(tr * TR_TILE_R) * sRowFloats
-                            + static_cast<int64_t>(tc * TR_W_IN);
+            int64_t rowBase = static_cast<int64_t>(tr * TR_TILE_R) * sRowFloats + static_cast<int64_t>(tc * TR_W_IN);
             gmSrc.SetGlobalBuffer(gmIn + rowBase);
             DataCopyParams cp;
             cp.blockCount = TR_TILE_R;
@@ -452,8 +439,8 @@ __aicore__ inline void RunTransposeRectStage(
 
             WaitFlag<HardEvent::V_MTE3>(EVT_V_M3);
             GlobalTensor<float> gmDst;
-            int64_t dstRowBase = static_cast<int64_t>(ptc * TR_TILE_C) * dRowFloats
-                               + static_cast<int64_t>(ptr * TR_W_OUT);
+            int64_t dstRowBase = static_cast<int64_t>(ptc * TR_TILE_C) * dRowFloats +
+                                 static_cast<int64_t>(ptr * TR_W_OUT);
             gmDst.SetGlobalBuffer(gmOut + dstRowBase);
             DataCopyParams cpw;
             cpw.blockCount = TR_TILE_C;
@@ -465,8 +452,8 @@ __aicore__ inline void RunTransposeRectStage(
             WaitFlag<HardEvent::MTE3_MTE2>(EVT_M3_M2);
         }
 
-        asc_vf_call<simt_transpose_c64x64>(
-            dim3(TR_TILE_HALF, TR_TILE_HALF, 1), dstAddr[bufIdx], srcAddr[bufIdx], shAddr[bufIdx]);
+        asc_vf_call<simt_transpose_c64x64>(dim3(TR_TILE_HALF, TR_TILE_HALF, 1), dstAddr[bufIdx], srcAddr[bufIdx],
+                                           shAddr[bufIdx]);
         AscendC::DataSyncBarrier<AscendC::MemDsbT::UB>();
         SetFlag<HardEvent::V_MTE3>(EVT_V_M3);
     }
@@ -479,8 +466,7 @@ __aicore__ inline void RunTransposeRectStage(
 
         WaitFlag<HardEvent::V_MTE3>(EVT_V_M3);
         GlobalTensor<float> gmDst;
-        int64_t dstRowBase = static_cast<int64_t>(ltc * TR_TILE_C) * dRowFloats
-                           + static_cast<int64_t>(ltr * TR_W_OUT);
+        int64_t dstRowBase = static_cast<int64_t>(ltc * TR_TILE_C) * dRowFloats + static_cast<int64_t>(ltr * TR_W_OUT);
         gmDst.SetGlobalBuffer(gmOut + dstRowBase);
         DataCopyParams cpw;
         cpw.blockCount = TR_TILE_C;
@@ -500,13 +486,11 @@ __aicore__ inline void RunTransposeRectStage(
 // Stage 3：纵向 C2C 1D（与 fft_c2c1d_kernel.cpp 的 FftC2c1dKernel 主体一致）
 // ═══════════════════════════════════════════════════════════════════════════
 
-CATLASS_DEVICE void Phase1C2cAivFused(
-    FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx,
-    event_t syncId,
-    LocalTensor<float>& ubInput, LocalTensor<float>& ubSepReal, LocalTensor<float>& ubSepImag,
-    __ubuf__ float* inputAddr, __ubuf__ float* sepRealAddr, __ubuf__ float* sepImagAddr,
-    uint16_t deinterleaveIters,
-    __gm__ float* gmInputBase, __gm__ float* gmWsBase)
+CATLASS_DEVICE void Phase1C2cAivFused(FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx, event_t syncId,
+                                      LocalTensor<float>& ubInput, LocalTensor<float>& ubSepReal,
+                                      LocalTensor<float>& ubSepImag, __ubuf__ float* inputAddr,
+                                      __ubuf__ float* sepRealAddr, __ubuf__ float* sepImagAddr,
+                                      uint16_t deinterleaveIters, __gm__ float* gmInputBase, __gm__ float* gmWsBase)
 {
     uint32_t myRow = globalPairIdx * 2 + subIdx;
     int64_t subCount = static_cast<int64_t>(ctx.N2) * ctx.N2;
@@ -530,9 +514,8 @@ CATLASS_DEVICE void Phase1C2cAivFused(
 
     if constexpr (!SYNC_ONLY) {
         int64_t bMatrixFloats = static_cast<int64_t>(ctx.mmK[0]) * ctx.mmN[0];
-        int64_t baseOff = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                              + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                              + ctx.wsOffset[0];
+        int64_t baseOff = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                          static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[0];
 
         DataCopyParams copyParams;
         copyParams.blockCount = static_cast<uint16_t>(ctx.N1);
@@ -545,18 +528,14 @@ CATLASS_DEVICE void Phase1C2cAivFused(
         DataCopy(gmReal, ubSepReal, copyParams);
 
         GlobalTensor<float> gmImag;
-        gmImag.SetGlobalBuffer(gmWsBase + baseOff
-            + static_cast<int64_t>(ctx.N1) * ctx.mmN[0] + colOffset);
+        gmImag.SetGlobalBuffer(gmWsBase + baseOff + static_cast<int64_t>(ctx.N1) * ctx.mmN[0] + colOffset);
         DataCopy(gmImag, ubSepImag, copyParams);
     }
 }
 
-CATLASS_DEVICE void Phase7C2cAivFused(
-    FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx,
-    event_t syncId,
-    LocalTensor<float>& ubSepRe, LocalTensor<float>& ubSepIm,
-    LocalTensor<float>& ubInter,
-    __gm__ float* gmOutputBase)
+CATLASS_DEVICE void Phase7C2cAivFused(FftKernelContext& ctx, uint32_t subIdx, uint32_t globalPairIdx, event_t syncId,
+                                      LocalTensor<float>& ubSepRe, LocalTensor<float>& ubSepIm,
+                                      LocalTensor<float>& ubInter, __gm__ float* gmOutputBase)
 {
     uint32_t myRow = globalPairIdx * 2 + subIdx;
     int64_t subCount = static_cast<int64_t>(ctx.N2) * ctx.N2;
@@ -566,8 +545,7 @@ CATLASS_DEVICE void Phase7C2cAivFused(
     __ubuf__ float* interAddr = (__ubuf__ float*)ubInter.GetPhyAddr();
 
     uint32_t interRows = static_cast<uint32_t>(ctx.N1);
-    asc_vf_call<simd_interleave_rows_vf>(
-        interAddr, sepReAddr, sepImAddr, static_cast<uint16_t>(interRows));
+    asc_vf_call<simd_interleave_rows_vf>(interAddr, sepReAddr, sepImAddr, static_cast<uint16_t>(interRows));
 
     AscendC::PipeBarrier<PIPE_V>();
     SetFlag<HardEvent::V_MTE3>(syncId);
@@ -586,16 +564,14 @@ CATLASS_DEVICE void Phase7C2cAivFused(
     }
 }
 
-__aicore__ inline void RunC2c1dStage(
-    GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace, GM_ADDR tiling)
+__aicore__ inline void RunC2c1dStage(GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace, GM_ADDR tiling)
 {
     FftKernelContext ctx;
     InitContext((__gm__ FftTilingData*)tiling, ctx);
     ctx.rowFloats = ctx.fftN * 2;
     ctx.outRowFloats = ctx.fftN * 2;
 
-    if (ctx.blockIdx >= static_cast<uint32_t>(
-            ((__gm__ FftTilingData*)tiling)->multiCoreParams.coreNum)) {
+    if (ctx.blockIdx >= static_cast<uint32_t>(((__gm__ FftTilingData*)tiling)->multiCoreParams.coreNum)) {
         AscendC::PipeBarrier<PIPE_ALL>();
         return;
     }
@@ -613,10 +589,9 @@ __aicore__ inline void RunC2c1dStage(
 
     if ASCEND_IS_AIC {
         FftBlockMmadToUb blockMmadToUb(resource, 0);
-        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM * sizeof(float));
-        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM_1 * sizeof(float));
+        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM * sizeof(float));
+        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM_1 *
+                                                                                       sizeof(float));
 
         int64_t bMatrixFloats = static_cast<int64_t>(ctx.mmK[0]) * ctx.mmN[0];
 
@@ -626,34 +601,32 @@ __aicore__ inline void RunC2c1dStage(
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t globalPairIdx = (ctx.rowStart / 2) + pair;
                 LocalTensor<float>& ubGemm = (j == 0) ? ubGemmBuf0 : ubGemmBuf1;
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_MTE2>(FftFlagId(pair, SLOT_B0));
                 if constexpr (!AIC_SKELETON) {
-                    int64_t bOff0 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                                  + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                                  + ctx.wsOffset[0];
-                    RunGemmToUb(blockMmadToUb,
-                        coeffs, ctx.wOffset[0], workspace, bOff0,
-                        ubGemm, ctx.mmM[0], ctx.mmK[0], ctx.mmN[0]);
+                    int64_t bOff0 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                                    static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[0];
+                    RunGemmToUb(blockMmadToUb, coeffs, ctx.wOffset[0], workspace, bOff0, ubGemm, ctx.mmM[0], ctx.mmK[0],
+                                ctx.mmN[0]);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_FIX>(FftFlagId(pair, SLOT_G0));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t globalPairIdx = (ctx.rowStart / 2) + pair;
                 LocalTensor<float>& ubGemm = (j == 0) ? ubGemmBuf0 : ubGemmBuf1;
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_MTE2>(FftFlagId(pair, SLOT_B1));
                 if constexpr (!AIC_SKELETON) {
-                    int64_t bOff1 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats)
-                                  + static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats
-                                  + ctx.wsOffset[2];
-                    RunGemmToUb(blockMmadToUb,
-                        coeffs, ctx.wOffset[0], workspace, bOff1,
-                        ubGemm, ctx.mmM[1], ctx.mmK[1], ctx.mmN[1]);
+                    int64_t bOff1 = static_cast<int64_t>(ctx.blockIdx) * (6 * bMatrixFloats) +
+                                    static_cast<int64_t>(globalPairIdx & 1) * bMatrixFloats + ctx.wsOffset[2];
+                    RunGemmToUb(blockMmadToUb, coeffs, ctx.wOffset[0], workspace, bOff1, ubGemm, ctx.mmM[1], ctx.mmK[1],
+                                ctx.mmN[1]);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_FIX>(FftFlagId(pair, SLOT_G1));
             }
@@ -664,30 +637,23 @@ __aicore__ inline void RunC2c1dStage(
         uint32_t subIdx = AscendC::GetSubBlockIdx();
         int64_t tOff = ctx.tOffset;
 
-        LocalTensor<float> ubSepReal0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_SEP0 * sizeof(float));
-        LocalTensor<float> ubSepImag0 = resource.ubBuf.template GetBufferByByte<float>(
-            (UB_OFFSET_SEP0 + elemCount) * sizeof(float));
-        LocalTensor<float> ubSepReal1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_SEP1 * sizeof(float));
-        LocalTensor<float> ubSepImag1 = resource.ubBuf.template GetBufferByByte<float>(
-            (UB_OFFSET_SEP1 + elemCount) * sizeof(float));
-        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM * sizeof(float));
-        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_GEMM_1 * sizeof(float));
-        LocalTensor<float> ubT = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T * sizeof(float));
-        LocalTensor<float> ubT2Exp = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T2_EXP * sizeof(float));
-        LocalTensor<float> ubRadix2TW = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_RADIX2_TW * sizeof(float));
-        LocalTensor<float> ubPhaseAOff = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_PHASE_A * sizeof(float));
-        LocalTensor<float> ubT12Exp = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_T12_EXP * sizeof(float));
-        LocalTensor<float> ubP3Lane = resource.ubBuf.template GetBufferByByte<float>(
-            UB_OFFSET_P3_LANE * sizeof(float));
+        LocalTensor<float> ubSepReal0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_SEP0 * sizeof(float));
+        LocalTensor<float> ubSepImag0 = resource.ubBuf.template GetBufferByByte<float>((UB_OFFSET_SEP0 + elemCount) *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubSepReal1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_SEP1 * sizeof(float));
+        LocalTensor<float> ubSepImag1 = resource.ubBuf.template GetBufferByByte<float>((UB_OFFSET_SEP1 + elemCount) *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubGemmBuf0 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM * sizeof(float));
+        LocalTensor<float> ubGemmBuf1 = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_GEMM_1 *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubT = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T * sizeof(float));
+        LocalTensor<float> ubT2Exp = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T2_EXP * sizeof(float));
+        LocalTensor<float> ubRadix2TW = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_RADIX2_TW *
+                                                                                       sizeof(float));
+        LocalTensor<float> ubPhaseAOff = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_PHASE_A *
+                                                                                        sizeof(float));
+        LocalTensor<float> ubT12Exp = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_T12_EXP * sizeof(float));
+        LocalTensor<float> ubP3Lane = resource.ubBuf.template GetBufferByByte<float>(UB_OFFSET_P3_LANE * sizeof(float));
 
         if constexpr (!SYNC_ONLY) {
             GlobalTensor<float> gmT;
@@ -739,7 +705,8 @@ __aicore__ inline void RunC2c1dStage(
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubS = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -751,17 +718,16 @@ __aicore__ inline void RunC2c1dStage(
 
                 WaitFlag<HardEvent::MTE3_MTE2>(syncId);
                 if constexpr (!P1357_SKELETON) {
-                    Phase1C2cAivFused(ctx, subIdx, gp, syncId,
-                        ubS, sepReal, sepImag,
-                        inputAddr, sepRealAddr, sepImagAddr, deinterleaveIters,
-                        gmInputBase, gmWsBase);
+                    Phase1C2cAivFused(ctx, subIdx, gp, syncId, ubS, sepReal, sepImag, inputAddr, sepRealAddr,
+                                      sepImagAddr, deinterleaveIters, gmInputBase, gmWsBase);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_MTE3>(FftFlagId(pair, SLOT_B0));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubS = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -770,15 +736,15 @@ __aicore__ inline void RunC2c1dStage(
 
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_V>(FftFlagId(pair, SLOT_G0));
                 if constexpr (!P1357_SKELETON) {
-                    Phase3Aiv(ctx, subIdx, gp, syncId,
-                        ubS, sepReal, sepImag, t12ExpRe, t12ExpIm, p3Lane, gmWsBase);
+                    Phase3Aiv(ctx, subIdx, gp, syncId, ubS, sepReal, sepImag, t12ExpRe, t12ExpIm, p3Lane, gmWsBase);
                 }
                 AscendC::CrossCoreSetFlag<FFT_SYNC_MODE, PIPE_MTE3>(FftFlagId(pair, SLOT_B1));
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubS = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -787,16 +753,16 @@ __aicore__ inline void RunC2c1dStage(
 
                 AscendC::CrossCoreWaitFlag<FFT_SYNC_MODE, PIPE_V>(FftFlagId(pair, SLOT_G1));
                 if constexpr (!SYNC_ONLY) {
-                    Phase5Radix2Aiv(ctx, subIdx, gp, syncId,
-                        ubS, sepRe, sepIm,
-                        t2ExpRe, t2ExpIm, radix2TwTable, phaseAOffsets);
+                    Phase5Radix2Aiv(ctx, subIdx, gp, syncId, ubS, sepRe, sepIm, t2ExpRe, t2ExpIm, radix2TwTable,
+                                    phaseAOffsets);
                 }
                 AscendC::PipeBarrier<PIPE_V>();
             }
 
             for (uint32_t j = 0; j < pairsInGroup; j++) {
                 uint32_t pair = 2 * i + j;
-                if (pair >= numPairs) break;
+                if (pair >= numPairs)
+                    break;
                 uint32_t gp = (ctx.rowStart / 2) + pair;
                 event_t syncId = (pair & 1) ? SYNC_ID1 : SYNC_ID0;
                 LocalTensor<float>& ubInter = (pair & 1) ? ubGemmBuf1 : ubGemmBuf0;
@@ -804,8 +770,7 @@ __aicore__ inline void RunC2c1dStage(
                 LocalTensor<float>& sepIm = (pair & 1) ? ubSepImag1 : ubSepImag0;
 
                 if constexpr (!P1357_SKELETON) {
-                    Phase7C2cAivFused(ctx, subIdx, gp, syncId,
-                        sepRe, sepIm, ubInter, gmOutputBase);
+                    Phase7C2cAivFused(ctx, subIdx, gp, syncId, sepRe, sepIm, ubInter, gmOutputBase);
                 }
                 SetFlag<HardEvent::MTE3_MTE2>(syncId);
             }
@@ -824,8 +789,8 @@ __aicore__ inline void RunC2c1dStage(
 
 constexpr uint32_t CROP_VEC_CORES = 56;
 
-__aicore__ inline void RunCropStage(
-    GM_ADDR src, GM_ADDR dst, int32_t numRows, int32_t srcRowFloats, int32_t dstRowFloats)
+__aicore__ inline void RunCropStage(GM_ADDR src, GM_ADDR dst, int32_t numRows, int32_t srcRowFloats,
+                                    int32_t dstRowFloats)
 {
     if ASCEND_IS_AIC {
         AscendC::PipeBarrier<PIPE_ALL>();
@@ -858,18 +823,14 @@ __aicore__ inline void RunCropStage(
 
         GlobalTensor<float> gmSrc;
         gmSrc.SetGlobalBuffer(gmIn + static_cast<int64_t>(row) * srcRowFloats);
-        DataCopyPad<float, AscendC::PaddingMode::Compact>(
-            ubBuf, gmSrc,
-            DataCopyExtParams{1, copyBytes, 0, 0, 0},
-            DataCopyPadExtParams<float>{false, 0, 0, 0});
+        DataCopyPad<float, AscendC::PaddingMode::Compact>(ubBuf, gmSrc, DataCopyExtParams{1, copyBytes, 0, 0, 0},
+                                                          DataCopyPadExtParams<float>{false, 0, 0, 0});
         SetFlag<HardEvent::MTE2_MTE3>(EVT);
         WaitFlag<HardEvent::MTE2_MTE3>(EVT);
 
         GlobalTensor<float> gmDst;
         gmDst.SetGlobalBuffer(gmOut + static_cast<int64_t>(row) * dstRowFloats);
-        DataCopyPad<float, AscendC::PaddingMode::Compact>(
-            gmDst, ubBuf,
-            DataCopyExtParams{1, copyBytes, 0, 0, 0});
+        DataCopyPad<float, AscendC::PaddingMode::Compact>(gmDst, ubBuf, DataCopyExtParams{1, copyBytes, 0, 0, 0});
         SetFlag<HardEvent::MTE3_MTE2>(EVT);
         WaitFlag<HardEvent::MTE3_MTE2>(EVT);
     }
@@ -883,11 +844,9 @@ __aicore__ inline void RunCropStage(
 // 阶段间 SyncAll<false>()；每段 stage 尾部已 PipeBarrier<PIPE_ALL> 排空。
 // ═══════════════════════════════════════════════════════════════════════════
 
-CATLASS_GLOBAL __mix__(1, 2) void FftR2C2DFusedKernel(
-    GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace,
-    GM_ADDR tiling1, GM_ADDR tiling2,
-    GM_ADDR y, GM_ADDR z, GM_ADDR w, GM_ADDR w2,
-    int32_t vecCoreNum)
+CATLASS_GLOBAL __mix__(1, 2) void FftR2C2DFusedKernel(GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace,
+                                                      GM_ADDR tiling1, GM_ADDR tiling2, GM_ADDR y, GM_ADDR z, GM_ADDR w,
+                                                      GM_ADDR w2, int32_t vecCoreNum)
 {
     const int32_t fftN = 4096;
     const int32_t halfN = fftN / 2 + 1;
@@ -913,16 +872,13 @@ CATLASS_GLOBAL __mix__(1, 2) void FftR2C2DFusedKernel(
     RunCropStage(w2, output, fftN, padHalf * 2, halfN * 2);
 }
 
-void FftR2C2DFusedKernelLaunch(
-    GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace,
-    GM_ADDR tiling1, GM_ADDR tiling2,
-    GM_ADDR y, GM_ADDR z, GM_ADDR w, GM_ADDR w2,
-    uint32_t blockDim, aclrtStream stream)
+void FftR2C2DFusedKernelLaunch(GM_ADDR input, GM_ADDR output, GM_ADDR coeffs, GM_ADDR workspace, GM_ADDR tiling1,
+                               GM_ADDR tiling2, GM_ADDR y, GM_ADDR z, GM_ADDR w, GM_ADDR w2, uint32_t blockDim,
+                               aclrtStream stream)
 {
     constexpr uint32_t workBuff = 216 * 1024;
-    FftR2C2DFusedKernel<<<blockDim, workBuff, stream>>>(
-        input, output, coeffs, workspace, tiling1, tiling2, y, z, w, w2,
-        static_cast<int32_t>(blockDim * 2));
+    FftR2C2DFusedKernel<<<blockDim, workBuff, stream>>>(input, output, coeffs, workspace, tiling1, tiling2, y, z, w, w2,
+                                                        static_cast<int32_t>(blockDim * 2));
 }
 
 } // namespace Fft

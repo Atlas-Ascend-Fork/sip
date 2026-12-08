@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 #ifndef FFT_TYPES_H
 #define FFT_TYPES_H
 
@@ -29,8 +39,8 @@ struct RadixDecomp2Stage {
     void Decompose(int64_t fftN)
     {
         (void)fftN;
-        N1 = RADIX16_N;   // 16
-        N2 = RADIX16_N;   // 16
+        N1 = RADIX16_N; // 16
+        N2 = RADIX16_N; // 16
         iterCount = 3;
     }
 
@@ -41,9 +51,9 @@ struct RadixDecomp2Stage {
     int32_t GetW0Cols() const { return 2 * N1; }
 
     // GEMM 各轮尺寸（三轮相同）
-    int32_t GetGemmM(int32_t) const { return 2 * N1; }   // 32
-    int32_t GetGemmK(int32_t) const { return 2 * N1; }   // 32
-    int32_t GetGemmN(int32_t) const { return 2 * N2 * N2; }  // 512（双信号 SPLIT_N）
+    int32_t GetGemmM(int32_t) const { return 2 * N1; }      // 32
+    int32_t GetGemmK(int32_t) const { return 2 * N1; }      // 32
+    int32_t GetGemmN(int32_t) const { return 2 * N2 * N2; } // 512（双信号 SPLIT_N）
 };
 
 inline int32_t CeilDiv(int32_t a, int32_t b) { return (a + b - 1) / b; }

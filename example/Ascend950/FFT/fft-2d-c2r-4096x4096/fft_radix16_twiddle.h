@@ -1,3 +1,13 @@
+/**
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
+ * CANN Open Software License Agreement Version 2.0 (the "License").
+ * Please refer to the License for details. You may not use this file except in compliance with the License.
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND, EITHER EXPRESS OR IMPLIED,
+ * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
+ * See LICENSE in the root of the software repository for the full text of the License.
+ */
+
 // ===========================================================================
 // fft_radix16_twiddle.h — radix-16（16×16×16）系数构造（host 侧）
 // 移植自 ex99 fft_twiddle.h，仅保留 16×16×16 路径：
@@ -19,7 +29,7 @@ constexpr double FFT_2PI_16 = 2.0 * FFT_PI_16;
 // radix-2 展开表尺寸（16 点 DFT 4 层，twiddle 4/2/1 ... 共 15 复 × 64 lane）
 constexpr int32_t RADIX2_TW_REPS = 64;
 constexpr int32_t RADIX2_TW_STAGE_CNT = 15;
-constexpr int32_t RADIX2_TW_FLOATS = RADIX2_TW_STAGE_CNT * RADIX2_TW_REPS;  // 960
+constexpr int32_t RADIX2_TW_FLOATS = RADIX2_TW_STAGE_CNT * RADIX2_TW_REPS; // 960
 
 // Phase A SIMD Gather 偏移表：16(n3) × 256(k2,k3) = 4096 uint32
 constexpr int32_t PHASE_A_OFFSET_COUNT = 16 * 256;
@@ -30,7 +40,7 @@ constexpr int32_t PHASE_A_OFFSET_COUNT = 16 * 256;
 inline void BuildWMatrix16(float* hostW, int32_t direction)
 {
     const int32_t N = 16;
-    const int32_t dim = 2 * N;   // 32
+    const int32_t dim = 2 * N; // 32
     double sign = static_cast<double>(direction);
 
     for (int32_t k = 0; k < N; k++) {
@@ -38,9 +48,9 @@ inline void BuildWMatrix16(float* hostW, int32_t direction)
             double angle = FFT_2PI_16 * static_cast<double>(k * n) / static_cast<double>(N);
             double c = std::cos(angle);
             double s = std::sin(angle) * sign;
-            hostW[k * dim + n]           = static_cast<float>(c);
-            hostW[k * dim + n + N]       = static_cast<float>(-s);
-            hostW[(k + N) * dim + n]     = static_cast<float>(s);
+            hostW[k * dim + n] = static_cast<float>(c);
+            hostW[k * dim + n + N] = static_cast<float>(-s);
+            hostW[(k + N) * dim + n] = static_cast<float>(s);
             hostW[(k + N) * dim + n + N] = static_cast<float>(c);
         }
     }
@@ -54,8 +64,8 @@ inline void BuildTMatrixGeneric(float* hostT, int32_t R, int32_t direction, int3
     for (int32_t k = 0; k < R; k++) {
         for (int32_t n = 0; n < R; n++) {
             double angle = FFT_2PI_16 * static_cast<double>(k * n) / static_cast<double>(denominator);
-            hostT[k * R + n]                = static_cast<float>(std::cos(angle));
-            hostT[realFloats + k * R + n]  = static_cast<float>(std::sin(angle) * sign);
+            hostT[k * R + n] = static_cast<float>(std::cos(angle));
+            hostT[realFloats + k * R + n] = static_cast<float>(std::sin(angle) * sign);
         }
     }
 }
@@ -64,19 +74,19 @@ inline void BuildTMatrixGeneric(float* hostT, int32_t R, int32_t direction, int3
 inline void BuildTMatrix3_16(float* hostT, int32_t direction)
 {
     const int32_t R = 16;
-    const int32_t single = (2 * R) * R;   // 512
-    BuildTMatrixGeneric(hostT + 0 * single, R, direction, R * R);        // T12 denom=256
-    BuildTMatrixGeneric(hostT + 1 * single, R, direction, R * R * R);    // T13 denom=4096
-    BuildTMatrixGeneric(hostT + 2 * single, R, direction, R * R);        // T23 denom=256
+    const int32_t single = (2 * R) * R;                               // 512
+    BuildTMatrixGeneric(hostT + 0 * single, R, direction, R * R);     // T12 denom=256
+    BuildTMatrixGeneric(hostT + 1 * single, R, direction, R * R * R); // T13 denom=4096
+    BuildTMatrixGeneric(hostT + 2 * single, R, direction, R * R);     // T23 denom=256
 }
 
 // T2 展开表：T2[i] = T23[k2,n3] * T13[k3,n3]，按输出索引 i=n3*256+k2*16+k3 排布
 inline void BuildT2Expanded16(float* hostTE, int32_t direction)
 {
     const int32_t R = 16;
-    const int32_t single = (2 * R) * R;   // 512
-    const int32_t half = R * R;           // 256
-    const int32_t total = R * half;       // 4096
+    const int32_t single = (2 * R) * R; // 512
+    const int32_t half = R * R;         // 256
+    const int32_t total = R * half;     // 4096
     std::vector<float> t(static_cast<size_t>(3 * single));
     BuildTMatrix3_16(t.data(), direction);
     const float* t13Re = t.data() + 1 * single;
@@ -93,7 +103,7 @@ inline void BuildT2Expanded16(float* hostTE, int32_t direction)
         int32_t t13Idx = k3 * R + n3;
         float aR = t23Re[t23Idx], aI = t23Im[t23Idx];
         float bR = t13Re[t13Idx], bI = t13Im[t13Idx];
-        hostTE[i]         = aR * bR - aI * bI;
+        hostTE[i] = aR * bR - aI * bI;
         hostTE[total + i] = aR * bI + aI * bR;
     }
 }
@@ -141,11 +151,11 @@ constexpr int32_t P3_LANE_COUNT = 64;
 inline void BuildT12Expanded16(float* hostT12E, int32_t direction)
 {
     const int32_t R = 16;
-    const int32_t single = (2 * R) * R;   // 512
-    const int32_t half = R * R;           // 256
-    const int32_t total = R * half;       // 4096
+    const int32_t single = (2 * R) * R; // 512
+    const int32_t half = R * R;         // 256
+    const int32_t total = R * half;     // 4096
     std::vector<float> t12(static_cast<size_t>(single));
-    BuildTMatrixGeneric(t12.data(), R, direction, R * R);   // T12 denom=256
+    BuildTMatrixGeneric(t12.data(), R, direction, R * R); // T12 denom=256
     const float* t12Re = t12.data();
     const float* t12Im = t12.data() + half;
 
@@ -156,7 +166,7 @@ inline void BuildT12Expanded16(float* hostT12E, int32_t direction)
                 int32_t k3 = k3blk * 4 + k3Local;
                 int32_t tIdx = k3 * R + n2;
                 int32_t j = (n2 * 4 + k3blk) * 64 + m;
-                hostT12E[j]         = t12Re[tIdx];
+                hostT12E[j] = t12Re[tIdx];
                 hostT12E[total + j] = t12Im[tIdx];
             }
         }
