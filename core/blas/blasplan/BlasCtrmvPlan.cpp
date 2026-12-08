@@ -12,6 +12,7 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "aclnn/acl_meta.h"
 
 static constexpr uint32_t BYTE_NUM_FLOAT32 = 4;
 constexpr uint32_t ELEMENTS_PER_COMPLEX = 2;
@@ -82,6 +83,10 @@ AsdSip::AspbStatus BlasCtrmvPlan::FreeTensor()
     if (uploTensor.hostData != nullptr) {
         delete[] static_cast<float*>(uploTensor.hostData);
         uploTensor.hostData = nullptr;
+    }
+    if (uploAclTensor != nullptr) {
+        aclDestroyTensor(uploAclTensor);
+        uploAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

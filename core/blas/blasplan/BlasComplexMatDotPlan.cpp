@@ -14,6 +14,7 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "aclnn/acl_meta.h"
 
 using namespace Mki;
 
@@ -79,6 +80,10 @@ AsdSip::AspbStatus BlasComplexMatDotPlan::FreeTensor()
     if (augDotTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(augDotTensor.hostData);
         augDotTensor.hostData = nullptr;
+    }
+    if (augAclTensor != nullptr) {
+        aclDestroyTensor(augAclTensor);
+        augAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

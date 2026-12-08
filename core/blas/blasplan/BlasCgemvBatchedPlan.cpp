@@ -151,6 +151,10 @@ AsdSip::AspbStatus BlasCgemvBatchedPlan::FreeTensor()
         delete[] static_cast<uint32_t*>(maskTensor.hostData);
         maskTensor.hostData = nullptr;
     }
+    if (maskAclTensor != nullptr) {
+        aclDestroyTensor(maskAclTensor);
+        maskAclTensor = nullptr;
+    }
     return ErrorType::ACL_SUCCESS;
 }
 

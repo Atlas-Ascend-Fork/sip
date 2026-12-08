@@ -12,6 +12,7 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "aclnn/acl_meta.h"
 
 constexpr uint32_t MAX_LENG_PER_UB_PROC = 6144; // 单次处理的最大数据量（复数） 6.75k ( 6912 -> 对齐32个complex元素)
 constexpr uint32_t ELEMENTS_EACH_COMPLEX64 = 2;
@@ -77,6 +78,10 @@ AsdSip::AspbStatus BlasCalPlan::FreeTensor()
     if (maskTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(maskTensor.hostData);
         maskTensor.hostData = nullptr;
+    }
+    if (maskAclTensor != nullptr) {
+        aclDestroyTensor(maskAclTensor);
+        maskAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

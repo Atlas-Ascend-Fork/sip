@@ -13,6 +13,7 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "aclnn/acl_meta.h"
 
 constexpr int64_t M0_DEFAULT_SIZE = 128;
 
@@ -83,6 +84,10 @@ AsdSip::AspbStatus BlasStrmvPlan::FreeTensor()
     if (maskTensor.hostData != nullptr) {
         delete[] static_cast<float*>(maskTensor.hostData);
         maskTensor.hostData = nullptr;
+    }
+    if (maskAclTensor != nullptr) {
+        aclDestroyTensor(maskAclTensor);
+        maskAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

@@ -13,6 +13,7 @@
 #include "utils/mem_base_inner.h"
 #include "log/log.h"
 #include "utils/aspb_status.h"
+#include "aclnn/acl_meta.h"
 
 using namespace Mki;
 
@@ -71,6 +72,10 @@ AsdSip::AspbStatus BlasIamaxPlan::FreeTensor()
     if (zeroTensor.hostData != nullptr) {
         delete[] static_cast<int32_t*>(zeroTensor.hostData);
         zeroTensor.hostData = nullptr;
+    }
+    if (zeroAclTensor != nullptr) {
+        aclDestroyTensor(zeroAclTensor);
+        zeroAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }
