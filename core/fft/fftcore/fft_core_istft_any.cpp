@@ -245,6 +245,80 @@ size_t SliceWindowSize(struct IstftDesc istftAnyDesc)
     size_t dtypeSize = istftAnyDesc.windowDtype == COMPLEX_CODE ? sizeof(std::complex<float>) : sizeof(float);
     return static_cast<size_t>(ComputerExpectedSliceSignalLen(istftAnyDesc)) * dtypeSize;
 }
+
+class WorkspaceScopeGuard {
+public:
+    explicit WorkspaceScopeGuard(workspace::Workspace& ws) : ws_(ws) {}
+    ~WorkspaceScopeGuard()
+    {
+        while (count_ > 0 && ws_.CanRecycle()) {
+            ws_.recycleLast();
+            --count_;
+        }
+    }
+    uint8_t* Allocate(size_t bytes)
+    {
+        uint8_t* ptr = static_cast<uint8_t*>(ws_.allocate(bytes));
+        ++count_;
+        return ptr;
+    }
+
+private:
+    workspace::Workspace& ws_;
+    size_t count_ = 0;
+};
+
+int64_t ComputeIstftSliceEnd(const IstftDesc& desc, int64_t start, int64_t expectedOutputSignalLen)
+{
+    int64_t end = expectedOutputSignalLen;
+    if (desc.lengthOpt > 0) {
+        end = start + desc.lengthOpt;
+    } else if (desc.center) {
+        end = -(desc.nFft / 2);
+    }
+    return (end < 0) ? (end + expectedOutputSignalLen) : end;
+}
+
+struct WindowEnvelopBuffers {
+    uint8_t* windowSlice;
+    uint8_t* windowExpand;
+    uint8_t* tempCP64;
+    uint8_t* device;
+    uint8_t* unfoldGrad;
+};
+
+void ComputeWindowEnvelop(Tensor& window, Tensor& windowEnvelop, const IstftDesc& desc, int64_t expectedLen,
+                          void* stream, const WindowEnvelopBuffers& bufs)
+{
+    int64_t nFft = desc.nFft;
+    int64_t nFrames = desc.nFrames;
+    size_t elemSize = GetTensorElementSize(window.desc.dtype);
+    Tensor windowSq = window;
+    windowSq.data = bufs.windowSlice;
+    windowSq.dataSize = static_cast<size_t>(nFft) * elemSize;
+    CheckOpStatus(Mul(window, window, windowSq, stream, bufs.device), "Mul");
+
+    Tensor expandWin;
+    expandWin.desc = {
+        window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {1, nFrames, nFft}, {nFrames * nFft, nFft, 1}, 0};
+    expandWin.dataSize = static_cast<size_t>(nFrames) * static_cast<size_t>(nFft) * elemSize;
+    expandWin.data = bufs.windowExpand;
+    Expand(windowSq, expandWin, 1, nFrames, stream, bufs.device);
+
+    windowEnvelop.desc = {
+        window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {1, expectedLen}, {expectedLen, 1}, 0};
+    windowEnvelop.dataSize = static_cast<size_t>(expectedLen) * elemSize;
+
+    struct UnfoldParams unfoldParmsCp64 = {{1, expectedLen}, 1, nFft, desc.hopLengthOpt};
+    if (window.desc.dtype == Mki::TensorDType::TENSOR_DTYPE_FLOAT) {
+        CheckOpStatus(
+            UnfoldGrad(expandWin, windowEnvelop, {1, expectedLen}, 1, nFft, desc.hopLengthOpt, stream, bufs.unfoldGrad),
+            "UnfoldGrad");
+    } else {
+        UnfoldBackwardCp64(expandWin, windowEnvelop, unfoldParmsCp64, stream, bufs.tempCP64, bufs.device,
+                           bufs.unfoldGrad);
+    }
+}
 } // namespace
 
 size_t FFTCoreIstftAny::ComputerUnfoldBufferSize()
@@ -257,7 +331,7 @@ size_t FFTCoreIstftAny::ComputerUnfoldBufferSize()
 size_t FFTCoreIstftAny::WindowExpandSize()
 {
     size_t dtypeSize = istftAnyDesc.windowDtype == COMPLEX_CODE ? sizeof(std::complex<float>) : sizeof(float);
-    return static_cast<size_t>(istftAnyDesc.nFrames * istftAnyDesc.nFft) * dtypeSize;
+    return static_cast<size_t>(istftAnyDesc.nFrames) * static_cast<size_t>(istftAnyDesc.nFft) * dtypeSize;
 }
 
 // 仅统计在用 slice 缓冲：从未被读写过的 y 向 slice 白分配已连同其尺寸申报一并删除（issue #206）
@@ -266,18 +340,20 @@ size_t FFTCoreIstftAny::SliceSize() { return SliceWindowSize(istftAnyDesc); }
 size_t FFTCoreIstftAny::TempYSize()
 {
     size_t dtypeSize = istftAnyDesc.returnComplex ? sizeof(std::complex<float>) : sizeof(float);
-    return static_cast<size_t>(istftAnyDesc.channel *
-                               (istftAnyDesc.nFft + istftAnyDesc.hopLengthOpt * (istftAnyDesc.nFrames - 1))) *
-           dtypeSize;
+    size_t expectedLen = static_cast<size_t>(istftAnyDesc.nFft +
+                                             istftAnyDesc.hopLengthOpt * (istftAnyDesc.nFrames - 1));
+    return static_cast<size_t>(istftAnyDesc.channel) * expectedLen * dtypeSize;
 }
 
 size_t FFTCoreIstftAny::TempCp64Size()
 {
     const size_t expectedOutputSignalLen = static_cast<size_t>(istftAnyDesc.nFft +
                                                                istftAnyDesc.hopLengthOpt * (istftAnyDesc.nFrames - 1));
-    size_t realAndImagOutputBufferSize = istftAnyDesc.channel * expectedOutputSignalLen * sizeof(float) * 2;
-    size_t realAndImagInputBufferSize = istftAnyDesc.channel * istftAnyDesc.nFft * istftAnyDesc.nFrames *
-                                        sizeof(std::complex<float>);
+    size_t realAndImagOutputBufferSize = static_cast<size_t>(istftAnyDesc.channel) * expectedOutputSignalLen *
+                                         sizeof(float) * 2;
+    size_t realAndImagInputBufferSize = static_cast<size_t>(istftAnyDesc.channel) *
+                                        static_cast<size_t>(istftAnyDesc.nFft) *
+                                        static_cast<size_t>(istftAnyDesc.nFrames) * sizeof(std::complex<float>);
     return istftAnyDesc.returnComplex ? getAlignedSize(realAndImagOutputBufferSize + realAndImagInputBufferSize) : 0;
 }
 
@@ -303,13 +379,14 @@ void FFTCoreIstftAny::Run(Tensor& input, Tensor& window, Tensor& output, void* s
     int64_t hopLength = istftAnyDesc.hopLengthOpt;
     int64_t expectedOutputSignalLen = nFft + hopLength * (nFrames - 1);
 
-    // buffer 准备
-    tempCP64Buffer = (uint8_t*)workspace.allocate(TempCp64Size());
-    deviceBuffer = (uint8_t*)workspace.allocate(ASYNC_WORKSPACE_SIZE);
-    unfoldGradBuffer = (uint8_t*)workspace.allocate(ComputerUnfoldBufferSize());
-    windowSliceBuffer = (uint8_t*)workspace.allocate(SliceWindowSize(istftAnyDesc));
-    windowExpandBuffer = (uint8_t*)workspace.allocate(WindowExpandSize());
-    tempYBuffer = (uint8_t*)workspace.allocate(TempYSize());
+    // buffer 准备（RAII 守卫确保 CheckOpStatus 抛异常时也能回收已分配 workspace）
+    WorkspaceScopeGuard wsGuard(workspace);
+    tempCP64Buffer = wsGuard.Allocate(TempCp64Size());
+    deviceBuffer = wsGuard.Allocate(ASYNC_WORKSPACE_SIZE);
+    unfoldGradBuffer = wsGuard.Allocate(ComputerUnfoldBufferSize());
+    windowSliceBuffer = wsGuard.Allocate(SliceWindowSize(istftAnyDesc));
+    windowExpandBuffer = wsGuard.Allocate(WindowExpandSize());
+    tempYBuffer = wsGuard.Allocate(TempYSize());
 
     // sip fft 不支持 normalize, 需在这先ifft normalize 预处理
     FftNormMode norm = istftAnyDesc.normalized ? FftNormMode::BY_ROOT_N : FftNormMode::BY_N;
@@ -332,7 +409,8 @@ void FFTCoreIstftAny::Run(Tensor& input, Tensor& window, Tensor& output, void* s
               {channel, expectedOutputSignalLen},
               {expectedOutputSignalLen, 1},
               0};
-    y.dataSize = static_cast<size_t>(channel * expectedOutputSignalLen) * GetTensorElementSize(dtype);
+    y.dataSize = static_cast<size_t>(channel) * static_cast<size_t>(expectedOutputSignalLen) *
+                 GetTensorElementSize(dtype);
     y.data = tempYBuffer;
 
     struct UnfoldParams unfoldParms = {{inputShape[0], expectedOutputSignalLen}, 1, nFft, hopLength};
@@ -344,62 +422,20 @@ void FFTCoreIstftAny::Run(Tensor& input, Tensor& window, Tensor& output, void* s
         UnfoldBackwardCp64(yTemp, y, unfoldParms, stream, tempCP64Buffer, deviceBuffer, unfoldGradBuffer);
     }
     // 窗口包络计算：w^2 写入 workspace scratch，不回写用户 window 存储（避免同一 plan 重复执行时包络被平方）
-    Tensor windowSq = window;
-    windowSq.data = windowSliceBuffer;
-    windowSq.dataSize = static_cast<size_t>(nFft) * GetTensorElementSize(window.desc.dtype);
-    CheckOpStatus(Mul(window, window, windowSq, stream, deviceBuffer), "Mul"); // size: windowSq (1, 1, nFft)
-
-    Tensor expandWin; // {1, nframes, fft}
-    expandWin.desc = {
-        window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {1, nFrames, nFft}, {nFrames * nFft, nFft, 1}, 0};
-    expandWin.dataSize = static_cast<size_t>(nFrames * nFft) * GetTensorElementSize(window.desc.dtype);
-    expandWin.data = windowExpandBuffer;
-    Expand(windowSq, expandWin, 1, nFrames, stream, deviceBuffer);
-
-    // windowEnvelop size: (1, expected_output_signal_len)
     Tensor windowEnvelop;
-    SVector<int64_t> windowEnvelopShape = {1, expectedOutputSignalLen};
-    windowEnvelop.desc = {
-        window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, windowEnvelopShape, {expectedOutputSignalLen, 1}, 0};
     windowEnvelop.data = input.data;
-    windowEnvelop.dataSize = static_cast<size_t>(expectedOutputSignalLen) * GetTensorElementSize(window.desc.dtype);
-
-    struct UnfoldParams unfoldParmsCp64 = {{1, expectedOutputSignalLen}, 1, nFft, hopLength};
-    if (window.desc.dtype == Mki::TensorDType::TENSOR_DTYPE_FLOAT) {
-        CheckOpStatus(UnfoldGrad(expandWin, windowEnvelop, {1, expectedOutputSignalLen}, 1, nFft, hopLength, stream,
-                                 unfoldGradBuffer),
-                      "UnfoldGrad");
-    } else {
-        UnfoldBackwardCp64(expandWin, windowEnvelop, unfoldParmsCp64, stream, tempCP64Buffer, deviceBuffer,
-                           unfoldGradBuffer);
-    }
+    WindowEnvelopBuffers envBufs = {windowSliceBuffer, windowExpandBuffer, tempCP64Buffer, deviceBuffer,
+                                    unfoldGradBuffer};
+    ComputeWindowEnvelop(window, windowEnvelop, istftAnyDesc, expectedOutputSignalLen, stream, envBufs);
 
     // 中心裁剪和长度调整
     auto start = istftAnyDesc.center ? nFft / 2 : 0;
-    auto end = [&]() -> int64_t {
-        if (istftAnyDesc.lengthOpt > 0) {
-            return start + istftAnyDesc.lengthOpt;
-        }
-        if (istftAnyDesc.center) {
-            return -(nFft / 2);
-        }
-        return expectedOutputSignalLen;
-    }();
-    if (end < 0) {
-        end += expectedOutputSignalLen;
-    }
+    auto end = ComputeIstftSliceEnd(istftAnyDesc, start, expectedOutputSignalLen);
 
     // 归一化
     CheckOpStatus(Div(y, windowEnvelop, y, stream, deviceBuffer), "Div");
     Slice(y, output, DIM_SLICE, start, end, 1, stream, deviceBuffer);
 
-    // workspace内存回收（6 次分配对应 6 次回收；原 y 向 slice 白分配已删除：issue #206）
-    workspace.recycleLast();
-    workspace.recycleLast();
-    workspace.recycleLast();
-    workspace.recycleLast();
-    workspace.recycleLast();
-    workspace.recycleLast();
     ASDSIP_LOG(INFO) << "FFTCoreAny run success.";
 }
 
@@ -421,12 +457,13 @@ void FFTCoreIstftAny::Run(void* input, void* window, void* output, void* stream,
     size_t dtypeSize = istftAnyDesc.returnComplex ? sizeof(std::complex<float>) : sizeof(float);
     inTensor.desc = {dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, inputShape, inputStrides, 0};
     inTensor.data = input;
-    inTensor.dataSize = dtypeSize *
-                        static_cast<size_t>(istftAnyDesc.nFrames * istftAnyDesc.nFft * istftAnyDesc.channel);
+    inTensor.dataSize = dtypeSize * static_cast<size_t>(istftAnyDesc.nFrames) * static_cast<size_t>(istftAnyDesc.nFft) *
+                        static_cast<size_t>(istftAnyDesc.channel);
 
     outTensor.desc = {dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, outShape, outputStrides, 0};
     outTensor.data = output;
-    outTensor.dataSize = dtypeSize * static_cast<size_t>(istftAnyDesc.channel * istftAnyDesc.outSignalLen);
+    outTensor.dataSize = dtypeSize * static_cast<size_t>(istftAnyDesc.channel) *
+                         static_cast<size_t>(istftAnyDesc.outSignalLen);
 
     if (istftAnyDesc.windowDtype == COMPLEX_CODE) {
         dtype = Mki::TensorDType::TENSOR_DTYPE_COMPLEX64;
