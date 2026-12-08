@@ -30,7 +30,8 @@
 
 - 接口功能：\
 asdBlasMakeSmatinvBatchedPlan：初始化该句柄对应的算子配置\
-asdBlasSmatinvBatched：对批量单精度实数矩阵进行求逆（fp32）。
+asdBlasSmatinvBatched：对批量单精度实数矩阵进行求逆（fp32）。\
+asdBlasHSmatinvBatched：对批量半精度实数矩阵进行求逆（fp16），接口详情参见[HSmatinvBatched](HSmatinvBatched.md)。
 - 计算公式：\
 计算批量实数矩阵的逆矩阵，每个实数矩阵需满足条件$A^{-1}A=I$，其中A为非奇异方阵，且A是一个n*n的输入方阵，I为单位矩阵。
 

@@ -30,7 +30,8 @@
 
 - Interface function:\
 asdBlasMakeSmatinvBatchedPlan: Initializes the operator configuration corresponding to the handle\
-asdBlasSmatinvBatched: Computes the inverse of a batch of single-precision real matrices (fp32).
+asdBlasSmatinvBatched: Computes the inverse of a batch of single-precision real matrices (fp32).\
+asdBlasHSmatinvBatched: Computes the inverse of a batch of half-precision real matrices (fp16). For details, see [HSmatinvBatched](HSmatinvBatched.md).
 - Calculation formula:\
 Computes the inverse matrix of each real matrix in a batch. Each real matrix must satisfy $A^{-1}A=I$, where A is a non-singular square matrix of size n*n and I is the identity matrix.
 

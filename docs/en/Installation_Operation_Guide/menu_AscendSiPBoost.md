@@ -12,6 +12,7 @@
     - [asdMul](../API_Reference/base/asdMul.md)
     - [asdKaiserWindow](../API_Reference/base/asdKaiserWindow.md)
     - [solve](../API_Reference/base/solve.md)
+    - [torch_sip.solve Integration Guide](../context/solve_torch_sip_guide.md)
   - [BLAS](./BLAS.md)
     - [BLAS Common Interfaces](../API_Reference/BLAS/BLAS_Common_Interfaces.md)
     - [Asum](../API_Reference/BLAS/Asum.md)
