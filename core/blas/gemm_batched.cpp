@@ -8,6 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <algorithm>
+#include <limits>
 #include "aclnn/opdev/common_types.h"
 #include "aclnn/opdev/fp16_t.h"
 #include "blas_common.h"
@@ -37,16 +39,42 @@ static int64_t GetTrans(const asdBlasOperation_t trans)
     return gTrans;
 }
 
-static AspbStatus checkDtype(aclTensor& tensor, op::DataType dtype, const char* tensorName)
+static AspbStatus checkDtype(const aclTensor* tensor, aclDataType dtype, const char* tensorName)
 {
-    op::DataType dataType = op::DataType::DT_UNDEFINED;
-    dataType = tensor.GetDataType();
+    aclDataType dataType = aclDataType::ACL_DT_UNDEFINED;
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetDataType(tensor, &dataType), "asdBlasGemmBatched: aclGetDataType");
 
     std::string errMsg{"blas asdBlasCgemm get wrong "};
     errMsg = errMsg + tensorName + " tensor dtype.";
     ASDSIP_ECHECK(dataType == dtype, errMsg, ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
     return ErrorType::ACL_SUCCESS;
+}
+
+static AspbStatus ValidateBatchedGemmInputs(const int64_t m, const int64_t n, const int64_t k, const int64_t batchCount,
+                                            const aclTensor* A, const aclTensor* B, const aclTensor* C,
+                                            aclDataType dtype)
+{
+    ASDSIP_ECHECK(m > 0 && k > 0 && n > 0 && batchCount > 0,
+                  "blas GemmBatched only supports m > 0 && k > 0 && n > 0 && batchCount > 0.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(m <= 32 && k <= 32 && n <= 32, "blas CgemmBatched only supports m <= 32 && k <= 32 && n <= 32.",
+                  ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    int64_t maxMatElems = std::max({m * k, k * n, m * n});
+    ASDSIP_ECHECK(batchCount <= std::numeric_limits<int64_t>::max() / maxMatElems,
+                  "blas GemmBatched batchCount * matrix size overflows int64.", ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    SIP_OP_CHECK_NUM_NOT_MATCH(A, batchCount * m * k, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    SIP_OP_CHECK_NUM_NOT_MATCH(B, batchCount * k * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    SIP_OP_CHECK_NUM_NOT_MATCH(C, batchCount * m * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    AspbStatus status = checkDtype(A, dtype, "A");
+    if (status != ErrorType::ACL_SUCCESS) {
+        return status;
+    }
+    if ((status = checkDtype(B, dtype, "B")) != ErrorType::ACL_SUCCESS) {
+        return status;
+    }
+    return checkDtype(C, dtype, "C");
 }
 
 AspbStatus asdBlasHCgemmBatched(asdBlasHandle handle, asdBlasOperation_t transa, asdBlasOperation_t transb,
@@ -59,27 +87,10 @@ AspbStatus asdBlasHCgemmBatched(asdBlasHandle handle, asdBlasOperation_t transa,
     ASDSIP_ECHECK(BlasPlanCache::doesPlanExist(handle), "blas HCgemmBatched get cached plan failed.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-    AspbStatus status;
-    SIP_OP_CHECK_NUM_NOT_MATCH(A, batchCount * m * k, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(B, batchCount * k * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(C, batchCount * m * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    if ((status = checkDtype(*A, op::DataType::DT_COMPLEX32, "A")) != ErrorType::ACL_SUCCESS) {
+    AspbStatus status = ValidateBatchedGemmInputs(m, n, k, batchCount, A, B, C, aclDataType::ACL_COMPLEX32);
+    if (status != ErrorType::ACL_SUCCESS) {
         return status;
     }
-    if ((status = checkDtype(*B, op::DataType::DT_COMPLEX32, "B")) != ErrorType::ACL_SUCCESS) {
-        return status;
-    }
-    if ((status = checkDtype(*C, op::DataType::DT_COMPLEX32, "C")) != ErrorType::ACL_SUCCESS) {
-        return status;
-    }
-
-    // batchCount > 0：batch=0 时 tiling 侧 CeilDiv(0, 0) 会整数除零（issue #273），
-    // 口径对齐 cgemv_batched 的 m/n/batchCount 下界校验
-    ASDSIP_ECHECK(m > 0 && k > 0 && n > 0 && batchCount > 0,
-                  "blas HCgemmBatched only supports m > 0 && k > 0 && n > 0 && batchCount > 0.",
-                  ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(m <= 32 && k <= 32 && n <= 32, "blas CgemmBatched only supports m <= 32 && k <= 32 && n <= 32.",
-                  ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     int64_t gTransA = GetTrans(transa);
     ASDSIP_ECHECK(gTransA == 0, "blas HCgemmBatched only supports transa == 0.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
@@ -168,27 +179,10 @@ AspbStatus asdBlasCgemmBatched(asdBlasHandle handle, asdBlasOperation_t transa, 
     ASDSIP_ECHECK(BlasPlanCache::doesPlanExist(handle), "blas CgemmBatched get cached plan failed.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-    AspbStatus status;
-    SIP_OP_CHECK_NUM_NOT_MATCH(A, batchCount * m * k, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(B, batchCount * k * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(C, batchCount * m * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    if ((status = checkDtype(*A, op::DataType::DT_COMPLEX64, "A")) != ErrorType::ACL_SUCCESS) {
+    AspbStatus status = ValidateBatchedGemmInputs(m, n, k, batchCount, A, B, C, aclDataType::ACL_COMPLEX64);
+    if (status != ErrorType::ACL_SUCCESS) {
         return status;
     }
-    if ((status = checkDtype(*B, op::DataType::DT_COMPLEX64, "B")) != ErrorType::ACL_SUCCESS) {
-        return status;
-    }
-    if ((status = checkDtype(*C, op::DataType::DT_COMPLEX64, "C")) != ErrorType::ACL_SUCCESS) {
-        return status;
-    }
-
-    // batchCount > 0：batch=0 时 tiling 侧 CeilDiv(0, 0) 会整数除零（issue #273），
-    // 口径对齐 cgemv_batched 的 m/n/batchCount 下界校验
-    ASDSIP_ECHECK(m > 0 && k > 0 && n > 0 && batchCount > 0,
-                  "blas CgemmBatched only supports m > 0 && k > 0 && n > 0 && batchCount > 0.",
-                  ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(m <= 32 && k <= 32 && n <= 32, "blas CgemmBatched only supports m <= 32 && k <= 32 && n <= 32.",
-                  ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     int64_t gTransA = GetTrans(transa);
     ASDSIP_ECHECK(gTransA == 0, "blas CgemmBatched only supports transa == 0.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
