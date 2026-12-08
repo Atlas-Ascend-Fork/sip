@@ -90,7 +90,9 @@ AspbStatus asdBlasMakeHCmatinvBatchedPlan(asdBlasHandle handle, const int64_t n,
 
 AspbStatus asdBlasMakeCmatinvBatchedPlan(asdBlasHandle handle, const int64_t n, const int64_t batchSize);
 
-// batched real-matrix inversion (float32 / float16), n < 32, batchSize <= 3000
+// batched real-matrix inversion plan (float32 / float16), 1 <= n <= 256.
+// fp32 execution: n < 32 runs SmatinvBatched kernel, 32 <= n <= 256 shunts to SgetriBatched plan;
+// fp16 execution requires n < 32. batchSize <= 3000 is checked at execution.
 AspbStatus asdBlasMakeSmatinvBatchedPlan(asdBlasHandle handle, const int64_t n, const int64_t batchSize);
 
 // get minimum workspace size
