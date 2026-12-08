@@ -8,6 +8,8 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <limits>
+#include <stdexcept>
 #include "log/log.h"
 #include "utils/workspace.h"
 
@@ -39,8 +41,14 @@ void* Workspace::allocate(size_t dataSize)
     dataSize = getAlignedSize(dataSize);
     size_t offset = offsets_.back();
 
-    if (capacity_ != 0 && offset + dataSize > capacity_) {
-        ASDSIP_LOG(ERROR) << "Workspace allocation exceeds capacity: need " << offset + dataSize << ", capacity "
+    if (dataSize > std::numeric_limits<size_t>::max() - offset) {
+        ASDSIP_LOG(ERROR) << "Workspace allocation size overflows size_t: offset " << offset << ", size " << dataSize
+                          << ".";
+        throw std::runtime_error("Workspace allocation size overflows size_t.");
+    }
+
+    if (capacity_ != 0 && (offset > capacity_ || dataSize > capacity_ - offset)) {
+        ASDSIP_LOG(ERROR) << "Workspace allocation exceeds capacity: need " << (offset + dataSize) << ", capacity "
                           << capacity_ << ".";
         throw std::runtime_error("Workspace allocation exceeds capacity.");
     }
