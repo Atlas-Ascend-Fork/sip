@@ -70,23 +70,24 @@ private:
 template <typename T>
 __aicore__ inline void ComplexMatDotAIV<T>::Init(ComplexMatDotKernelParam kernelParam)
 {
-    matxGM.SetGlobalBuffer((__gm__ T *)(kernelParam.matx), kernelParam.m * kernelParam.n);
-    matyGM.SetGlobalBuffer((__gm__ T *)(kernelParam.maty), kernelParam.m * kernelParam.n);
-    resultGM.SetGlobalBuffer((__gm__ T *)(kernelParam.result), kernelParam.m * kernelParam.n);
-    augGM.SetGlobalBuffer((__gm__ uint32_t *)(kernelParam.aug));
+    const uint64_t scalarCount = static_cast<uint64_t>(kernelParam.m) * kernelParam.n * 2;
+    matxGM.SetGlobalBuffer((__gm__ T*)(kernelParam.matx), scalarCount);
+    matyGM.SetGlobalBuffer((__gm__ T*)(kernelParam.maty), scalarCount);
+    resultGM.SetGlobalBuffer((__gm__ T*)(kernelParam.result), scalarCount);
+    augGM.SetGlobalBuffer((__gm__ uint32_t*)(kernelParam.aug));
 
     calNum = kernelParam.calNumPerCore;
 
     startOffset = kernelParam.offset;
-    maxDataCount = 27 * 1024 / 4;  // 27kb / 4b
+    maxDataCount = 27 * 1024 / 4; // 27kb / 4b
 
     // ub 192kb
-    pipe.InitBuffer(xMatQueue, 2, maxDataCount * sizeof(T));    // 54kb
-    pipe.InitBuffer(yMatQueue, 2, maxDataCount * sizeof(T));    // 54kb
-    pipe.InitBuffer(outMatQueue, 2, maxDataCount * sizeof(T));  // 54kb
+    pipe.InitBuffer(xMatQueue, 2, maxDataCount * sizeof(T));   // 54kb
+    pipe.InitBuffer(yMatQueue, 2, maxDataCount * sizeof(T));   // 54kb
+    pipe.InitBuffer(outMatQueue, 2, maxDataCount * sizeof(T)); // 54kb
 
     uint64_t offsetLen = maxDataCount * 4;
-    pipe.InitBuffer(offsetBuf, offsetLen);  // 27kb
+    pipe.InitBuffer(offsetBuf, offsetLen); // 27kb
 
     return;
 }
@@ -174,7 +175,7 @@ __aicore__ inline void ComplexMatDotAIV<T>::Compute(uint32_t dataCount, LocalTen
     uint32_t complexNum = dataCount / 2;
     uint32_t alignedComplexNum = (complexNum + 7) / 8 * 8;
 
-    uint32_t maxComplexNum = (27 * 1024 / sizeof(float)) / 2;  // 27kb
+    uint32_t maxComplexNum = (27 * 1024 / sizeof(float)) / 2; // 27kb
     uint32_t realOffset = 0;
     uint32_t imagOffset = (maxComplexNum + 7) / 8 * 8;
 
@@ -231,5 +232,5 @@ __aicore__ inline void ComplexMatDotAIV<T>::CopyOut(uint64_t offset, uint32_t da
     outMatQueue.FreeTensor(outMatLocal);
 }
 
-}  // namespace ComplexMatDot
-#endif  // COMPLEXMATDOT_AIV_H
+} // namespace ComplexMatDot
+#endif // COMPLEXMATDOT_AIV_H

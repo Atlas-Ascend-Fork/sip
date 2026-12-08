@@ -61,14 +61,12 @@ AspbStatus Slice(const Tensor& inTensor, Tensor& outTensor, int64_t dim, int64_t
 
     ret = aclnnSlice(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnSlice failed. ERROR: " << ret;
         aclDestroyTensor(inAclTensor);
         aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(inAclTensor);
     aclDestroyTensor(outAclTensor);
     ASDSIP_LOG(INFO) << "Execute Slice success.";

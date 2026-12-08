@@ -138,7 +138,7 @@ AspbStatus rsInterpolationBySinc(
     <tr>
       <td>posToTabIndex（aclTensor *）</td>
       <td>输入</td>
-      <td><ul><li>插值点坐标通过round((Pos -posFloor) *quantNum)计算出对应插值系数矩阵的行号。</li><li>支持的数据类型为INT16。</li><li>数据格式支持ND。</li><li>shape为[batch, length]。</li></ul></td>
+      <td><ul><li>插值点坐标通过round((Pos -posFloor) *quantNum)计算出对应插值系数矩阵的行号，有效范围为[0, quantNum]，包含quantNum。</li><li>支持的数据类型为INT16。</li><li>数据格式支持ND。</li><li>shape为[batch, length]。</li><li>设备侧检查行号，非法行号对应输出的实部、虚部均为NaN，不访问表外地址。接口保持异步执行，不通过主机同步读取行号并返回错误码。</li></ul></td>
     </tr>
     <tr>
       <td>outputTensor（aclTensor *）</td>

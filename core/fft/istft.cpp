@@ -583,6 +583,7 @@ AspbStatus asdFftIstftMakePlan(asdFftHandle handle, const aclTensor* input, cons
             InitIstftSteps(plan, istftAnyParms);
         } catch (const std::exception& e) {
             plan.steps.clear();
+            plan.markFailed();
             ASDSIP_LOG(ERROR) << "asdFftIstftMakePlan failed: " << e.what();
             return ErrorType::ACL_ERROR_INTERNAL_ERROR;
         }

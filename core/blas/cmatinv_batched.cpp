@@ -316,6 +316,9 @@ AspbStatus asdBlasMakeCmatinvBatchedPlan(asdBlasHandle handle, const int64_t n, 
     ASDSIP_ECHECK(n > 0, "blas asdBlasMakeCmatinvBatchedPlan get n <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(batchSize > 0, "blas asdBlasMakeCmatinvBatchedPlan get batchSize <= 0.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(n <= MAX_MATRIX_SHAPE && batchSize <= MAX_MATRIX_BATCH,
+                  "blas asdBlasMakeCmatinvBatchedPlan requires n <= 256 and batchSize <= 3000.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     if (n < MATRIX_SHAPE_LIMIT) {
         return makeCmatinvBatchedPlan(handle, n);
@@ -334,6 +337,9 @@ AspbStatus asdBlasMakeHCmatinvBatchedPlan(asdBlasHandle handle, const int64_t n,
                   ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(n > 0, "blas asdBlasMakeHCmatinvBatchedPlan get n <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(batchSize > 0, "blas asdBlasMakeHCmatinvBatchedPlan get batchSize <= 0.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(n <= MAX_MATRIX_SHAPE && batchSize <= MAX_MATRIX_BATCH,
+                  "blas asdBlasMakeHCmatinvBatchedPlan requires n <= 256 and batchSize <= 3000.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
 
     if (n < MATRIX_SHAPE_LIMIT) {

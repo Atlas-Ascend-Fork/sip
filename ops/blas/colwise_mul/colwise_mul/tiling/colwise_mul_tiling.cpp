@@ -22,14 +22,14 @@ using namespace Mki;
 constexpr uint32_t DEFAULT_VECTOR_NUM = 40;
 constexpr uint32_t DEFAULT_CUBE_NUM = 20;
 
-AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
-    void *tilingData = kernelInfo.GetTilingHostAddr();
+    void* tilingData = kernelInfo.GetTilingHostAddr();
 
-    ColwiseMulTilingData *tilingDataPtr = (ColwiseMulTilingData *)(tilingData);
+    ColwiseMulTilingData* tilingDataPtr = (ColwiseMulTilingData*)(tilingData);
 
     ASDSIP_CHECK(tilingData != nullptr, "tilingDataPtr should not be empty",
-              return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     uint32_t cubeCoreNum = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
     if (cubeCoreNum == 0) {
@@ -44,11 +44,14 @@ AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &
     vecCoreNum = vecCoreNum > DEFAULT_VECTOR_NUM ? DEFAULT_VECTOR_NUM : vecCoreNum;
 
     OpParam::ColwiseMul param = AnyCast<OpParam::ColwiseMul>(launchParam.GetParam());
+    ASDSIP_CHECK(param.m > 0 && param.n > 0 && param.n <= INT32_MAX / 2 && param.m <= UINT32_MAX / 2 / param.n,
+                 "ColwiseMul element count exceeds kernel index range",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     // matrix m x n in complex64 format
     uint32_t m = param.m;
     uint32_t n = param.n * 2;
 
-    uint32_t *startOffset = nullptr;
+    uint32_t* startOffset = nullptr;
     try {
         startOffset = new uint32_t[vecCoreNum];
     } catch (std::bad_alloc& e) {
@@ -56,7 +59,7 @@ AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &
         return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
-    uint32_t *calRowNum = nullptr;
+    uint32_t* calRowNum = nullptr;
     try {
         calRowNum = new uint32_t[vecCoreNum];
     } catch (std::bad_alloc& e) {
@@ -77,7 +80,7 @@ AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &
     if (rowNumEachCore == 0) {
         for (uint32_t i = 0; i < remainRowNum; i++) {
             *(calRowNum + i) = 1;
-            *(startOffset + i) = n * i;  // each row has 2*n FP32 elements
+            *(startOffset + i) = n * i; // each row has 2*n FP32 elements
         }
     } else {
         uint32_t currOffset = 0;
@@ -94,13 +97,14 @@ AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &
         }
     }
 
-    tilingDataPtr->m = m;  // num of rows
-    tilingDataPtr->n = n;  // num of FP32 elements each row
+    tilingDataPtr->m = m; // num of rows
+    tilingDataPtr->n = n; // num of FP32 elements each row
 
-    auto ret = memcpy_s(
-        tilingDataPtr->startOffset, sizeof(tilingDataPtr->startOffset), startOffset, vecCoreNum * sizeof(uint32_t));
+    auto ret = memcpy_s(tilingDataPtr->startOffset, sizeof(tilingDataPtr->startOffset), startOffset,
+                        vecCoreNum * sizeof(uint32_t));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "startOffset memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
-    ret = memcpy_s(tilingDataPtr->calRowNum, sizeof(tilingDataPtr->calRowNum), calRowNum, vecCoreNum * sizeof(uint32_t));
+    ret = memcpy_s(tilingDataPtr->calRowNum, sizeof(tilingDataPtr->calRowNum), calRowNum,
+                   vecCoreNum * sizeof(uint32_t));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "calRowNum memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     delete[] startOffset;
@@ -108,9 +112,9 @@ AsdSip::AspbStatus ColwiseMulTiling(const LaunchParam &launchParam, KernelInfo &
     delete[] calRowNum;
     calRowNum = nullptr;
 
-    kernelInfo.SetBlockDim(cubeCoreNum);  // use all aicores
+    kernelInfo.SetBlockDim(cubeCoreNum); // use all aicores
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
-}
+} // namespace AsdSip

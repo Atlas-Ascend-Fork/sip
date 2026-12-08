@@ -69,7 +69,6 @@ AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outT
 
     ret = aclnnMatmul(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnMatmul failed. ERROR: " << ret;
         aclDestroyTensor(inAAclTensor);
         aclDestroyTensor(inBAclTensor);
@@ -77,7 +76,6 @@ AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outT
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(inAAclTensor);
     aclDestroyTensor(inBAclTensor);
     aclDestroyTensor(outAclTensor);

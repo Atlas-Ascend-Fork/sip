@@ -63,7 +63,6 @@ AspbStatus Reverse(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t> a
 
     ret = aclnnFlip(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnFlip failed. ERROR: " << ret;
         aclDestroyTensor(inAclTensor);
         aclDestroyTensor(outAclTensor);
@@ -71,7 +70,6 @@ AspbStatus Reverse(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t> a
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(inAclTensor);
     aclDestroyTensor(outAclTensor);
     aclDestroyIntArray(dims);

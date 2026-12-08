@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+#include <limits>
 #include "domain/rs_api.h"
 #include "utils/ops_base.h"
 #include "utils/op_desc.h"
@@ -119,21 +120,32 @@ AspbStatus rsInterpolationBySinc(const aclTensor* inputTensor, const aclTensor* 
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
 
+    const int64_t batch = storageDims[0];
+    const int64_t signalLength = storageDims[1];
+    delete[] storageDims;
+    storageDims = nullptr;
+    ASDSIP_ECHECK(batch > 0 && batch <= INT32_MAX && signalLength > 0 && signalLength <= INT32_MAX &&
+                      interpLength / INTERP_BLOCK_NUM <= INT32_MAX / 20 &&
+                      batch <= std::numeric_limits<int64_t>::max() / 8 / signalLength &&
+                      batch <= std::numeric_limits<int64_t>::max() / 8 / interpLength,
+                  "Interpolation dimensions exceed kernel range.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    const std::vector<int64_t> outputShape{batch, interpLength};
+    SIP_OP_CHECK_SHAPE_NOT_MATCH(posFloor, outputShape, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    SIP_OP_CHECK_SHAPE_NOT_MATCH(posToTabIndex, outputShape, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    SIP_OP_CHECK_SHAPE_NOT_MATCH(outputTensor, outputShape, ErrorType::ACL_ERROR_OP_OUTPUT_NOT_MATCH);
+    constexpr int64_t tableSize = 4 * (SUPPORTED_TAB_QUANT_NUM + 1) * 2 * (SUPPORTED_TAB_INTERP_NUM * 2 + 8);
+    SIP_OP_CHECK_NUM_NOT_MATCH(sincTab, tableSize, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+
     OpDesc opDesc;
     opDesc.opName = "InterpolationOperation";
     AsdSip::OpParam::Interpolation param;
     param.tabInterpNum = interpNum;
     param.tabQuantNum = quantNum;
-    param.batch = storageDims[0];
-    param.signalLength = storageDims[1];
+    param.batch = batch;
+    param.signalLength = signalLength;
     param.interpLength = interpLength;
     opDesc.specificParam = param;
     ASDSIP_LOG(DEBUG) << "OpDesc: " << opDesc.opName << "; OpDesc info: " << param.ToString();
-
-    if (storageDims != nullptr) {
-        delete[] storageDims;
-        storageDims = nullptr;
-    }
 
     SVector<aclTensor*> inTensors{const_cast<aclTensor*>(inputTensor), const_cast<aclTensor*>(sincTab),
                                   const_cast<aclTensor*>(posFloor), const_cast<aclTensor*>(posToTabIndex)};

@@ -58,7 +58,6 @@ AsdSip::AspbStatus Mul(const Mki::Tensor& inputA, const Mki::Tensor& inTensorB, 
 
     ret = aclnnMul(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnMul failed. ERROR: " << ret;
         aclDestroyTensor(mulAAclTensor);
         aclDestroyTensor(mulBAclTensor);
@@ -66,7 +65,6 @@ AsdSip::AspbStatus Mul(const Mki::Tensor& inputA, const Mki::Tensor& inTensorB, 
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(mulAAclTensor);
     aclDestroyTensor(mulBAclTensor);
     aclDestroyTensor(outAclTensor);

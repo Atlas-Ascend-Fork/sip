@@ -62,7 +62,6 @@ AsdSip::AspbStatus UnfoldGrad(const Mki::Tensor& inTensor, Mki::Tensor& outTenso
     }
     ret = aclnnUnfoldGrad(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         aclDestroyTensor(inAclTensor);
         aclDestroyTensor(outAclTensor);
         aclDestroyIntArray(inputSizes);
@@ -70,7 +69,6 @@ AsdSip::AspbStatus UnfoldGrad(const Mki::Tensor& inTensor, Mki::Tensor& outTenso
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(inAclTensor);
     aclDestroyTensor(outAclTensor);
     aclDestroyIntArray(inputSizes);

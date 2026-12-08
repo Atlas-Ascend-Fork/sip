@@ -22,40 +22,38 @@ constexpr int64_t OUTPUT_NUM = 1;
 
 class HCgemmBatchedOperation : public OperationBase {
 public:
-    explicit HCgemmBatchedOperation(const std::string &opName) noexcept : OperationBase(opName) {}
-    Kernel *GetBestKernel(const LaunchParam &launchParam) const override
+    explicit HCgemmBatchedOperation(const std::string& opName) noexcept : OperationBase(opName) {}
+    Kernel* GetBestKernel(const LaunchParam& launchParam) const override
     {
         ASDSIP_CHECK(IsConsistent(launchParam), "Failed to check consistent", return nullptr);
         return GetKernelByName("HCgemmBatchedC32Kernel");
     }
 
-    int64_t GetInputNum(const Any &specificParam) const override
+    int64_t GetInputNum(const Any& specificParam) const override
     {
         ASDSIP_CHECK(specificParam.Type() == typeid(OpParam::HCgemmBatched), "OpParam is invalid", return 0);
         return INPUT_NUM;
     }
 
-    int64_t GetOutputNum(const Any &specificParam) const override
+    int64_t GetOutputNum(const Any& specificParam) const override
     {
         ASDSIP_CHECK(specificParam.Type() == typeid(OpParam::HCgemmBatched), "OpParam is invalid", return 0);
         return OUTPUT_NUM;
     }
 
 protected:
-    Status InferShapeImpl(const LaunchParam &launchParam, SVector<Tensor> &outTensors) const override
+    Status InferShapeImpl(const LaunchParam& launchParam, SVector<Tensor>& outTensors) const override
     {
         ASDSIP_CHECK(launchParam.GetParam().Type() == typeid(OpParam::HCgemmBatched), "OpParam is invalid",
-                  return Status::FailStatus(ERROR_INVALID_VALUE));
+                     return Status::FailStatus(ERROR_INVALID_VALUE));
 
         OpParam::HCgemmBatched param = AnyCast<OpParam::HCgemmBatched>(launchParam.GetParam());
 
         outTensors[0].desc = launchParam.GetInTensor(0).desc;
-        outTensors[0].desc.dims[0] = param.batch;
-        outTensors[0].desc.dims[1] = param.m;
-        outTensors[0].desc.dims[2] = param.n;
+        outTensors[0].desc.dims = {param.batch, param.m, param.n};
 
         return Status::OkStatus();
     }
 };
 REG_OPERATION(HCgemmBatchedOperation);
-}  //    namespace AsdSip
+} //    namespace AsdSip

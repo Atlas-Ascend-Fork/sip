@@ -82,14 +82,12 @@ AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outT
     }
     ret = aclnnCat(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnCat failed. ERROR: " << ret;
         aclDestroyTensorList(tensorList);
         aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensorList(tensorList);
     aclDestroyTensor(outAclTensor);
     ASDSIP_LOG(INFO) << "Execute Concat success.";

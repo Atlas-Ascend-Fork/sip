@@ -64,14 +64,12 @@ AspbStatus MakeComplex(const Tensor& realTensor, const Tensor& imagTensor, Tenso
     }
     ret = aclnnStack(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnStack failed. ERROR: " << ret;
         aclDestroyTensorList(tensorList);
         aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensorList(tensorList);
     aclDestroyTensor(outAclTensor);
     ASDSIP_LOG(INFO) << "Execute MakeComplex success.";

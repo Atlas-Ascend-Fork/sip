@@ -60,9 +60,13 @@ static AspbStatus ValidateBatchedGemmInputs(const int64_t m, const int64_t n, co
                   ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(m <= 32 && k <= 32 && n <= 32, "blas CgemmBatched only supports m <= 32 && k <= 32 && n <= 32.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
-    int64_t maxMatElems = std::max({m * k, k * n, m * n});
-    ASDSIP_ECHECK(batchCount <= std::numeric_limits<int64_t>::max() / maxMatElems,
-                  "blas GemmBatched batchCount * matrix size overflows int64.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(A != nullptr && B != nullptr && C != nullptr, "blas GemmBatched requires non-null tensors.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    const int64_t maxMatElems = std::max({m * k, k * n, m * n});
+    const int64_t elementBytes = dtype == aclDataType::ACL_COMPLEX32 ? sizeof(std::complex<op::fp16_t>) :
+                                                                       sizeof(std::complex<float>);
+    ASDSIP_ECHECK(batchCount <= std::numeric_limits<int64_t>::max() / elementBytes / maxMatElems,
+                  "blas GemmBatched matrix storage size overflows int64.", ErrorType::ACL_ERROR_INVALID_PARAM);
 
     SIP_OP_CHECK_NUM_NOT_MATCH(A, batchCount * m * k, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
     SIP_OP_CHECK_NUM_NOT_MATCH(B, batchCount * k * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);

@@ -125,7 +125,7 @@ AspbStatus rsInterpolationBySinc(
     <tr>
       <td>posToTabIndex (aclTensor *)</td>
       <td>Input</td>
-      <td><ul><li>The row number of the corresponding interpolation coefficient matrix, computed from the interpolation point coordinates using round((Pos -posFloor) *quantNum).</li><li>Supported data type: <code>INT16_T</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, length].</li></ul></td>
+      <td><ul><li>The row number of the corresponding interpolation coefficient matrix, computed from the interpolation point coordinates using round((Pos -posFloor) *quantNum). Valid indices range from 0 to quantNum, inclusive. The device writes NaN to both output components for an invalid index. The call remains asynchronous.</li><li>Supported data type: <code>INT16_T</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, length].</li></ul></td>
     </tr>
     <tr>
       <td>outputTensor (aclTensor *)</td>

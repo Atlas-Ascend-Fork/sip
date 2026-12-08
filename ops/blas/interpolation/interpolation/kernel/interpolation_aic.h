@@ -25,7 +25,7 @@ class InterpolationAIC {
 public:
     __aicore__ inline InterpolationAIC(){};
     __aicore__ inline void Init(InterpolationKernelParam kernelParam, GM_ADDR workspace,
-                                AsdSip::InterpolationTilingData *tilingData);
+                                AsdSip::InterpolationTilingData* tilingData);
     __aicore__ inline void Process();
     __aicore__ inline void ComputeByLine(uint64_t offset, uint64_t dataCount, uint64_t inputOffset);
     __aicore__ inline void Compute(uint64_t offset, uint64_t dataCount, uint64_t inputOffset);
@@ -38,6 +38,7 @@ public:
 
 private:
     uint64_t baseBlockIdx;
+    uint32_t slot = 0;
 
     // tiling params
     int64_t interpLength;
@@ -56,18 +57,18 @@ private:
     int64_t maxCount = MAX_COUNT;
 
 private:
-    __gm__ T *__restrict__ inputGM;
-    __gm__ T *__restrict__ workspaceGM;
-    __gm__ T *__restrict__ outGM;
+    __gm__ T* __restrict__ inputGM;
+    __gm__ T* __restrict__ workspaceGM;
+    __gm__ T* __restrict__ outGM;
 
-    GlobalTensor<T> matA;  // 系数矩阵
-    GlobalTensor<T> matB;  // 插值关联点
+    GlobalTensor<T> matA; // 系数矩阵
+    GlobalTensor<T> matB; // 插值关联点
     GlobalTensor<T> matC;
 };
 
 template <typename T>
 __aicore__ inline void InterpolationAIC<T>::Init(InterpolationKernelParam kernelParam, GM_ADDR workspace,
-                                                 AsdSip::InterpolationTilingData *tilingData)
+                                                 AsdSip::InterpolationTilingData* tilingData)
 {
     baseBlockIdx = GetBlockIdx();
 
@@ -90,9 +91,9 @@ __aicore__ inline void InterpolationAIC<T>::Init(InterpolationKernelParam kernel
     }
     workspaceSize = tilingData->workspaceSize;
 
-    inputGM = (__gm__ T *__restrict__)(kernelParam.x);
-    workspaceGM = (__gm__ T *__restrict__)workspace + workspaceSize * baseBlockIdx * 2;
-    outGM = (__gm__ float *__restrict__)(kernelParam.out);
+    inputGM = (__gm__ T* __restrict__)(kernelParam.x);
+    workspaceGM = (__gm__ T* __restrict__)workspace + workspaceSize * baseBlockIdx * 2;
+    outGM = (__gm__ float* __restrict__)(kernelParam.out);
 }
 
 template <typename T>
@@ -133,7 +134,7 @@ __aicore__ inline void InterpolationAIC<T>::Process()
             dataCount = interpLength - numPerBlock * blockOffset;
             ComputeByLine(posOffset, dataCount, inputOffset);
 
-            if (blocksPerLine < (blockOffset + blocksPerCore)) {  // 换行
+            if (blocksPerLine < (blockOffset + blocksPerCore)) { // 换行
                 posOffset = (lineOffset + linesPerCore * usedCubeCoreNum + 1) * interpLength;
                 inputOffset += 2 * signalLength;
                 dataCount = (blocksPerCore + blockOffset - blocksPerLine) * numPerBlock;
@@ -146,21 +147,25 @@ __aicore__ inline void InterpolationAIC<T>::Process()
 template <typename T>
 __aicore__ inline void InterpolationAIC<T>::Compute(uint64_t offset, uint64_t dataCount, uint64_t inputOffset)
 {
-    int32_t length = numPerBlock;  // 每次信号处理长度
+    int32_t length = numPerBlock; // 每次信号处理长度
     int32_t times = dataCount / length;
     for (int32_t i = 0; i < times; i++) {
-        if (offset != baseBlockIdx * linesPerCore * interpLength - maxCount || i != times - 1) {
-            wait_flag_dev(AIV_FINISH_FLAG_ID);
-        }
-
-        __gm__ T *__restrict__ workspaceGM1 = workspaceGM + (i % 2) * workspaceSize;
+        wait_flag_dev(AIV_FINISH_FLAG_ID);
+        __gm__ T* workspaceGM1 = workspaceGM + slot * workspaceSize;
+        slot ^= 1;
         GlobalTensor<uint32_t> matInfoGM;
-        matInfoGM.SetGlobalBuffer((__gm__ uint32_t *)workspaceGM1, 16);
-        uint32_t matSizeM = matInfoGM.GetValue(0);  // matSizeM : length * 2
+        matInfoGM.SetGlobalBuffer((__gm__ uint32_t*)workspaceGM1, 16);
+        uint32_t matSizeM = matInfoGM.GetValue(0); // matSizeM : length * 2
         uint32_t matSizeN = matInfoGM.GetValue(1);
-        uint32_t matSizeK = matInfoGM.GetValue(2);  // matSizeK : len * 2
+        uint32_t matSizeK = matInfoGM.GetValue(2); // matSizeK : len * 2
         uint32_t begin = matInfoGM.GetValue(3);
         uint32_t end = matInfoGM.GetValue(4);
+
+        if (matSizeK == 0) {
+            DataCacheCleanAndInvalid<uint32_t, CacheLine::SINGLE_CACHE_LINE, DcciDst::CACHELINE_OUT>(matInfoGM);
+            ffts_cross_core_sync(PIPE_FIX, 0x1 | (SYNC_MODE_GROUP << 4) | (AIC_FINISH_FLAG_ID << 8));
+            continue;
+        }
 
         // workspaceSize : 16 + (len + 8) * 2 + (len * 2) * (length * 2)
         matA.SetGlobalBuffer(workspaceGM1 + 16 + matSizeK + 16, matSizeM * matSizeK);
@@ -200,6 +205,6 @@ __aicore__ inline void InterpolationAIC<T>::ComputeByLine(uint64_t posOffset, ui
     }
 }
 
-}
+} // namespace Interpolation
 
-#endif  // INTERPOLATION_AIC_H
+#endif // INTERPOLATION_AIC_H

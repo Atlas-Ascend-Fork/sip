@@ -16,7 +16,10 @@
 // 与 0（issue #457）、0 维张量。
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cmath>
 #include <complex>
+#include <memory>
 #include <vector>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -121,7 +124,127 @@ void DestroyWorkspace(void* workspaceAddr)
     }
 }
 
+void CheckInterpolationBoundary(MkiRtStream stream, int64_t batch, int64_t signalLength, int length,
+                                const std::vector<int32_t>& positions, bool invalidIndex = false)
+{
+    struct ScopedBundle : InterpTensorBundle {
+        ~ScopedBundle() { DestroyInterpTensors(*this); }
+    } bundle;
+    ASSERT_FALSE(positions.empty());
+    ASSERT_EQ(CreateInterpTensors(bundle, batch, signalLength, length, {0, 0}, {999, 999}), 0);
+    std::vector<std::complex<float>> input(batch * signalLength);
+    for (size_t i = 0; i < input.size(); ++i) {
+        input[i] = {static_cast<float>(static_cast<int>(i % 17) - 8), static_cast<float>(static_cast<int>(i % 11) - 5)};
+    }
+    std::vector<int32_t> pos(batch * length);
+    std::vector<int16_t> index(batch * length);
+    for (size_t i = 0; i < pos.size(); ++i) {
+        pos[i] = positions[i % positions.size()];
+        index[i] = static_cast<int16_t>(i % (TAB_QUANT_NUM + 1));
+    }
+    index[0] = TAB_QUANT_NUM;
+    if (invalidIndex) {
+        index[1] = -1;
+        index[2] = TAB_QUANT_NUM + 1;
+    }
+    // Pack four alignments of the same complex filter. The reference below uses the unpacked taps.
+    std::vector<float> table(SINC_TAB_NUM, 0);
+    constexpr int packedWidth = TAB_INTERP_NUM * 2 + 8;
+    for (int phase = 0; phase < 4; ++phase) {
+        for (int row = 0; row <= TAB_QUANT_NUM; ++row) {
+            for (int tap = 0; tap < TAB_INTERP_NUM; ++tap) {
+                const float real = static_cast<float>(row + tap + 1) / 1024;
+                const float imag = static_cast<float>(tap - row) / 2048;
+                const int start = (phase * (TAB_QUANT_NUM + 1) + row) * 2 * packedWidth + (phase + tap) * 2;
+                table[start] = real;
+                table[start + 1] = -imag;
+                table[start + packedWidth] = imag;
+                table[start + packedWidth + 1] = real;
+            }
+        }
+    }
+    ASSERT_EQ(aclrtMemcpy(bundle.inputAddr, input.size() * sizeof(input[0]), input.data(),
+                          input.size() * sizeof(input[0]), ACL_MEMCPY_HOST_TO_DEVICE),
+              ::ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(bundle.sincTabAddr, table.size() * sizeof(float), table.data(), table.size() * sizeof(float),
+                          ACL_MEMCPY_HOST_TO_DEVICE),
+              ::ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(bundle.posFloorAddr, pos.size() * sizeof(pos[0]), pos.data(), pos.size() * sizeof(pos[0]),
+                          ACL_MEMCPY_HOST_TO_DEVICE),
+              ::ACL_SUCCESS);
+    ASSERT_EQ(aclrtMemcpy(bundle.posToTabIndexAddr, index.size() * sizeof(index[0]), index.data(),
+                          index.size() * sizeof(index[0]), ACL_MEMCPY_HOST_TO_DEVICE),
+              ::ACL_SUCCESS);
+    size_t workspaceSize = 0;
+    ASSERT_EQ(rsInterpolationBySincGetWorkspaceSize(workspaceSize), AsdSip::ErrorType::ACL_SUCCESS);
+    void* workspace = nullptr;
+    ASSERT_EQ(aclrtMalloc(&workspace, workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST), ::ACL_SUCCESS);
+    std::unique_ptr<void, decltype(&DestroyWorkspace)> workspaceGuard(workspace, DestroyWorkspace);
+    ASSERT_EQ(rsInterpolationBySinc(bundle.input, bundle.sincTab, bundle.posFloor, bundle.posToTabIndex, bundle.output,
+                                    TAB_INTERP_NUM, TAB_QUANT_NUM, length, stream, workspace),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(aclrtSynchronizeStream(stream), ::ACL_SUCCESS);
+    std::vector<std::complex<float>> output(batch * length);
+    ASSERT_EQ(aclrtMemcpy(output.data(), output.size() * sizeof(output[0]), bundle.outputAddr,
+                          output.size() * sizeof(output[0]), ACL_MEMCPY_DEVICE_TO_HOST),
+              ::ACL_SUCCESS);
+    for (size_t i = 0; i < output.size(); ++i) {
+        if (index[i] < 0 || index[i] > TAB_QUANT_NUM) {
+            EXPECT_TRUE(std::isnan(output[i].real()));
+            EXPECT_TRUE(std::isnan(output[i].imag()));
+            continue;
+        }
+        std::complex<float> expected{};
+        for (int tap = 0; tap < TAB_INTERP_NUM; ++tap) {
+            const int64_t sample = std::max<int64_t>(
+                0, std::min<int64_t>(signalLength - 1, static_cast<int64_t>(pos[i]) - 7 + tap));
+            const std::complex<float> coefficient{static_cast<float>(index[i] + tap + 1) / 1024,
+                                                  static_cast<float>(tap - index[i]) / 2048};
+            expected += input[(i / length) * signalLength + sample] * coefficient;
+        }
+        // Small integers and power-of-two denominators keep every partial sum exact in FP32.
+        ASSERT_EQ(output[i], expected) << "output " << i;
+    }
+}
 } // namespace
+
+TEST(TestRsInterpolationBySinc, CubeMatchesComplexReference)
+{
+    auto stream = OpTestInit(0);
+    CheckInterpolationBoundary(stream, 1, 128, 16, {16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31});
+    CheckInterpolationBoundary(stream, 1, 128, 16, {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15});
+    CheckInterpolationBoundary(stream, 1, 128, 16,
+                               {112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127});
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestRsInterpolationBySinc, ScalarBoundariesAndInvalidIndices)
+{
+    auto stream = OpTestInit(0);
+    // Sorted positions spanning the signal force scalar execution even with valid table indices.
+    CheckInterpolationBoundary(stream, 1, 128, 16, {0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 127});
+    // A single packet needs padding on both sides.
+    CheckInterpolationBoundary(stream, 1, 16, 16, {0, 15});
+    CheckInterpolationBoundary(stream, 1, 1, 16, {0});
+    CheckInterpolationBoundary(stream, 1, 16, 16, {0, 15, 7, -1, INT32_MIN, INT32_MAX, 1, 14});
+    CheckInterpolationBoundary(stream, 3, 128, 32, {127, 0, 64, 32, 126, 1, 120, 8});
+    CheckInterpolationBoundary(stream, 1, 128, 16, {16}, true);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestRsInterpolationBySinc, MixedPacketsAcross4096Boundary)
+{
+    auto stream = OpTestInit(0);
+    // 257 packets per row alternate Cube and scalar work. On 20 cores, 43 rows
+    // give each core two full rows plus an uneven tail that can cross a row.
+    CheckInterpolationBoundary(stream, 43, 128, 4112,
+                               {16,  17, 18, 19, 20,  21, 22,  23, 24, 25, 26, 27, 28, 29, 30, 31,
+                                127, 0,  64, 32, 126, 1,  120, 8,  17, 16, 15, 14, 13, 12, 11, 10});
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
 
 // 正向：16/32 固定布局 + interpLength=16 + 零输入，输出应为全 0
 TEST(TestRsInterpolationBySinc, ZeroInputZeroOutput)

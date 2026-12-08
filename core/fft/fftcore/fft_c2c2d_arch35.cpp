@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <vector>
+#include <memory>
 #include <mki/utils/rt/rt.h>
 #include <mki/utils/platform/platform_info.h>
 #include "utils/assert.h"
@@ -56,6 +57,24 @@ void FreeDeviceAddrs(std::vector<uint8_t*>& deviceAddrs)
         }
     }
     deviceAddrs.clear();
+}
+
+AspbStatus UploadTiling(std::vector<uint8_t>& hostLaunchBuffer, std::vector<uint8_t*>& tilingAddrs)
+{
+    const size_t launchBufferSize = hostLaunchBuffer.size();
+    FreeDeviceAddrs(tilingAddrs);
+    void* tempDevicePtr = nullptr;
+    int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
+    ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc tiling device memory fail", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    const auto freeDevice = [](uint8_t* ptr) { MkiRtMemFreeDevice(ptr); };
+    std::unique_ptr<uint8_t, decltype(freeDevice)> deviceGuard(static_cast<uint8_t*>(tempDevicePtr), freeDevice);
+    uint8_t* deviceLaunchBuffer = deviceGuard.get();
+    st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
+                      MKIRT_MEMCOPY_HOST_TO_DEVICE);
+    ASDSIP_ECHECK(st == MKIRT_SUCCESS, "copy tiling to device fail", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    tilingAddrs.push_back(deviceLaunchBuffer);
+    deviceGuard.release();
+    return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
 size_t GetRadix2TwiddleFloatCount(int64_t n)
@@ -873,18 +892,7 @@ AspbStatus FftC2C2DCoreArch35::InitTactic()
         auto initStatus = passKernel->Init(passLaunchParam);
         ASDSIP_ECHECK(initStatus.Ok(), "gemm kernel init failed", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-        FreeDeviceAddrs(tilingAddrs);
-        void* tempDevicePtr = nullptr;
-        int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc gemm tiling device memory fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        uint8_t* deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
-        st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
-                          MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "copy gemm tiling to device fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        tilingAddrs.push_back(deviceLaunchBuffer);
-        return AsdSip::ErrorType::ACL_SUCCESS;
+        return UploadTiling(hostLaunchBuffer, tilingAddrs);
     };
 
     auto initHybrid = [&](int64_t hybridLen, int64_t hybridRows, int64_t hybridTileRows,
@@ -928,18 +936,7 @@ AspbStatus FftC2C2DCoreArch35::InitTactic()
         auto initStatus = passKernel->Init(passLaunchParam);
         ASDSIP_ECHECK(initStatus.Ok(), "hybrid kernel init failed", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-        FreeDeviceAddrs(tilingAddrs);
-        void* tempDevicePtr = nullptr;
-        int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc hybrid tiling device memory fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        uint8_t* deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
-        st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
-                          MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "copy hybrid tiling to device fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        tilingAddrs.push_back(deviceLaunchBuffer);
-        return AsdSip::ErrorType::ACL_SUCCESS;
+        return UploadTiling(hostLaunchBuffer, tilingAddrs);
     };
 
     auto initTrans = [&](int64_t transN, int64_t transM, int64_t transBatch, std::unique_ptr<Mki::Kernel>& passKernel,
@@ -977,18 +974,7 @@ AspbStatus FftC2C2DCoreArch35::InitTactic()
         auto initStatus = passKernel->Init(passLaunchParam);
         ASDSIP_ECHECK(initStatus.Ok(), "trans kernel init failed", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-        FreeDeviceAddrs(tilingAddrs);
-        void* tempDevicePtr = nullptr;
-        int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc trans tiling device memory fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        uint8_t* deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
-        st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
-                          MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "copy trans tiling to device fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        tilingAddrs.push_back(deviceLaunchBuffer);
-        return AsdSip::ErrorType::ACL_SUCCESS;
+        return UploadTiling(hostLaunchBuffer, tilingAddrs);
     };
 
     auto initNFused = [&](int64_t fusedLen, int64_t fusedM, std::unique_ptr<Mki::Kernel>& passKernel,
@@ -1029,18 +1015,7 @@ AspbStatus FftC2C2DCoreArch35::InitTactic()
         auto initStatus = passKernel->Init(passLaunchParam);
         ASDSIP_ECHECK(initStatus.Ok(), "nfused kernel init failed", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-        FreeDeviceAddrs(tilingAddrs);
-        void* tempDevicePtr = nullptr;
-        int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc nfused tiling device memory fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        uint8_t* deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
-        st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
-                          MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        ASDSIP_ECHECK(st == MKIRT_SUCCESS, "copy nfused tiling to device fail",
-                      AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-        tilingAddrs.push_back(deviceLaunchBuffer);
-        return AsdSip::ErrorType::ACL_SUCCESS;
+        return UploadTiling(hostLaunchBuffer, tilingAddrs);
     };
 
     // 死初始化治理（issue #356）：按 Run 的实际发射分支初始化，useGemmM/useHybrid 生效时

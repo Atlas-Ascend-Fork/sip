@@ -42,6 +42,8 @@ AspbStatus ColwiseMulShapeCheck(struct ColwiseMuParam parm)
     ASDSIP_ECHECK(m > 0 && n > 0 && m <= INT32_MAX / 2 && n <= INT32_MAX / 2,
                   "blas ColwiseMul get m <= 0 || n <= 0 or m or n > INT32_MAX / 2.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(m <= UINT32_MAX / 2 / n, "ColwiseMul complex element count exceeds kernel index range.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
     SIP_OP_CHECK_NUM_NOT_MATCH(parm.mat, m * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
     SIP_OP_CHECK_NUM_NOT_MATCH(parm.vec, m, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
     SIP_OP_CHECK_NUM_NOT_MATCH(parm.result, m * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);

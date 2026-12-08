@@ -12,6 +12,8 @@
 
 #include <stdexcept>
 #include <vector>
+#include <cstddef>
+#include <limits>
 #include "log/log.h"
 
 namespace wten {
@@ -24,10 +26,8 @@ public:
     TheTensor& operator=(const TheTensor&) = delete;
 
     TheTensor(const std::vector<int64_t>& shape)
-        : shape_(shape), strides_(std::vector<int64_t>(shape.size())), size_(compute_size(shape)), data_(new T[size_])
-    {
-        update_strides();
-    }
+        : shape_(shape), strides_(compute_strides(shape)), size_(compute_size(shape)), data_(new T[size_])
+    {}
 
     TheTensor(TheTensor&& tensor)
         : shape_(std::move(tensor.shape_)),
@@ -80,8 +80,10 @@ public:
             return;
         }
 
-        shape_ = shape;
-        update_strides();
+        auto strides = compute_strides(shape);
+        auto newShape = shape;
+        shape_.swap(newShape);
+        strides_.swap(strides);
     }
 
     ~TheTensor() { delete[] data_; };
@@ -95,9 +97,13 @@ private:
     size_t compute_size(const std::vector<int64_t>& shape) const
     {
         size_t size = 1;
+        const size_t maxElements = static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(T);
         for (int64_t dim : shape) {
             if (dim < 0) {
                 throw std::invalid_argument("Tensor dimensions must be non-negative.");
+            }
+            if (dim != 0 && size > maxElements / dim) {
+                throw std::length_error("Tensor shape exceeds allocation range.");
             }
             size *= static_cast<size_t>(dim);
         }
@@ -105,14 +111,22 @@ private:
         return size;
     }
 
-    void update_strides()
+    static std::vector<int64_t> compute_strides(const std::vector<int64_t>& shape)
     {
-        strides_.resize(ndim());
+        std::vector<int64_t> strides(shape.size());
         int64_t stride = 1;
-        for (int64_t i = static_cast<int64_t>(shape_.size()) - 1; i >= 0; i--) {
-            strides_[i] = stride;
-            stride *= shape_[i];
+        for (size_t i = shape.size(); i > 0; --i) {
+            const int64_t dim = shape[i - 1];
+            if (dim < 0) {
+                throw std::invalid_argument("Tensor dimensions must be non-negative.");
+            }
+            if (dim != 0 && stride > std::numeric_limits<int64_t>::max() / dim) {
+                throw std::length_error("Tensor shape exceeds stride range.");
+            }
+            strides[i - 1] = stride;
+            stride *= dim;
         }
+        return strides;
     }
 };
 

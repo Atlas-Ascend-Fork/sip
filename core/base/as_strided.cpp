@@ -65,11 +65,8 @@ AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t>
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    // executor 不由本函数释放（回归记录，PR #200 复测）：aclnnInplaceCopy 为
-    // inplace 变体，二段接口执行时已接管并释放 executor 内部资源，调用方再
-    // aclDestroyAclOpExecutor 会触发 ~aclTensorList double free（UT 2D C2C
-    // 矩形用例 Transpose::Run → AsStrided 路径 SIGABRT 复现）。与普通 aclnn
-    // 算子（mul/slice 等调用方 destroy）的所有权语义不同，故此处保持不 destroy。
+    // ACLNN releases non-repeatable executors in the second phase.
+    // Destroying this executor again caused a double free in the AsStrided path (PR #200).
     aclDestroyTensor(inAclTensor);
     aclDestroyTensor(outAclTensor);
     return ErrorType::ACL_SUCCESS;

@@ -283,7 +283,8 @@ AspbStatus asdBlasMakeSmatinvBatchedPlan(asdBlasHandle handle, const int64_t n, 
     ASDSIP_ECHECK(n > 0, "blas asdBlasMakeSmatinvBatchedPlan get n <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_ECHECK(batchSize > 0, "blas asdBlasMakeSmatinvBatchedPlan get batchSize <= 0.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(n <= MAX_MATRIX_SHAPE, "blas asdBlasMakeSmatinvBatchedPlan requires n <= 256.",
+    ASDSIP_ECHECK(n <= MAX_MATRIX_SHAPE && batchSize <= MAX_MATRIX_BATCH,
+                  "blas asdBlasMakeSmatinvBatchedPlan requires n <= 256 and batchSize <= 3000.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
 
     // n >= 32: SgetriBatched plan (复用 BlasCgetriBatchedPlan, dtype=real32)

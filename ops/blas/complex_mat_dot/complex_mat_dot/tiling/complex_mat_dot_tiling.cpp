@@ -46,10 +46,17 @@ AsdSip::AspbStatus ComplexMatDotTiling(const LaunchParam& launchParam, KernelInf
     cubeCoreNumMatDot = cubeCoreNumMatDot > DEFAULT_CUBE_NUM ? DEFAULT_CUBE_NUM : cubeCoreNumMatDot;
 
     OpParam::ComplexMatDot param = AnyCast<OpParam::ComplexMatDot>(launchParam.GetParam());
+    ASDSIP_CHECK(param.m > 0 && param.n > 0 && param.m <= INT32_MAX / 2 && param.n <= INT32_MAX / 2,
+                 "Invalid ComplexMatDot dimensions", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     // matrix m x n in complex64 format
     uint32_t m = param.m;
     uint32_t n = param.n;
+
+    const uint64_t totalNum = static_cast<uint64_t>(m) * n;
+    ASDSIP_CHECK(m != 0 && n != 0 && (totalNum + vecCoreNum - 1) / vecCoreNum <= UINT32_MAX / COMPLEX_NUM,
+                 "ComplexMatDot per-core element count exceeds kernel range",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     uint64_t* startOffset = nullptr;
     try {
@@ -76,7 +83,6 @@ AsdSip::AspbStatus ComplexMatDotTiling(const LaunchParam& launchParam, KernelInf
 
     // m*n 在 uint32_t 域内相乘可能溢出回绕（如 m=n=65536 时结果为 0），
     // 先提升到 uint64_t 再计算，避免 tiling 参数错误（issue #112）
-    uint64_t totalNum = static_cast<uint64_t>(m) * static_cast<uint64_t>(n);
     uint32_t numEachCore = static_cast<uint32_t>(totalNum / vecCoreNum); // 40 num of complex
     uint32_t remainNum = static_cast<uint32_t>(totalNum - static_cast<uint64_t>(vecCoreNum) * numEachCore);
 

@@ -16,50 +16,46 @@
 #include "utils/op_desc.h"
 #include "cgemm_batched.h"
 
-
 namespace AsdSip {
 using namespace Mki;
 
 constexpr int64_t INPUT_NUM = 3;
 constexpr int64_t OUTPUT_NUM = 1;
-constexpr int64_t TWO = 2;
 
 class CgemmBatchedOperation : public OperationBase {
 public:
-    explicit CgemmBatchedOperation(const std::string &opName) noexcept : OperationBase(opName) {}
-    Kernel *GetBestKernel(const LaunchParam &launchParam) const override
+    explicit CgemmBatchedOperation(const std::string& opName) noexcept : OperationBase(opName) {}
+    Kernel* GetBestKernel(const LaunchParam& launchParam) const override
     {
         ASDSIP_CHECK(IsConsistent(launchParam), "Failed to check consistent", return nullptr);
         return GetKernelByName("CgemmBatchedC64Kernel");
     }
 
-    int64_t GetInputNum(const Any &specificParam) const override
+    int64_t GetInputNum(const Any& specificParam) const override
     {
         ASDSIP_CHECK(specificParam.Type() == typeid(OpParam::CgemmBatched), "OpParam is invalid", return 0);
         return INPUT_NUM;
     }
 
-    int64_t GetOutputNum(const Any &specificParam) const override
+    int64_t GetOutputNum(const Any& specificParam) const override
     {
         ASDSIP_CHECK(specificParam.Type() == typeid(OpParam::CgemmBatched), "OpParam is invalid", return 0);
         return OUTPUT_NUM;
     }
 
 protected:
-    Status InferShapeImpl(const LaunchParam &launchParam, SVector<Tensor> &outTensors) const override
+    Status InferShapeImpl(const LaunchParam& launchParam, SVector<Tensor>& outTensors) const override
     {
         ASDSIP_CHECK(launchParam.GetParam().Type() == typeid(OpParam::CgemmBatched), "OpParam is invalid",
-                  return Status::FailStatus(ERROR_INVALID_VALUE));
+                     return Status::FailStatus(ERROR_INVALID_VALUE));
 
         OpParam::CgemmBatched param = AnyCast<OpParam::CgemmBatched>(launchParam.GetParam());
 
         outTensors[0].desc = launchParam.GetInTensor(0).desc;
-        outTensors[0].desc.dims[0] = param.batch;
-        outTensors[0].desc.dims[1] = param.m;
-        outTensors[0].desc.dims[TWO] = param.n;
+        outTensors[0].desc.dims = {param.batch, param.m, param.n};
 
         return Status::OkStatus();
     }
 };
 REG_OPERATION(CgemmBatchedOperation);
-}  //    namespace AsdSip
+} //    namespace AsdSip

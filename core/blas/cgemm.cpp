@@ -9,6 +9,7 @@
  */
 
 #include <memory>
+#include <limits>
 
 #include "cgemm.h"
 #include "blas_common.h"
@@ -41,11 +42,33 @@ struct CgemmTensorParam {
     const aclTensor* C;
 };
 
-AspbStatus asdBlasCgemmParamCheck(int64_t lda, int64_t ldb, int64_t ldc)
+static AspbStatus CgemmParamCheck(asdBlasOperation_t transa, asdBlasOperation_t transb, int64_t m, int64_t n, int64_t k,
+                                  int64_t lda, int64_t ldb, int64_t ldc)
 {
-    ASDSIP_ECHECK(lda > 0, "blas asdBlasCgemm get lda <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(ldb > 0, "blas asdBlasCgemm get ldb <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(ldc > 0, "blas asdBlasCgemm get ldc <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(GetTrans(transa) >= 0 && GetTrans(transb) >= 0, "Invalid Cgemm transpose mode.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    // The kernel reads the low uint32_t of each tiling dimension. Padding must fit too.
+    constexpr int64_t maxDim = UINT32_MAX - (PADNUM - 1);
+    ASDSIP_ECHECK(m > 0 && n > 0 && k > 0 && m <= maxDim && n <= maxDim && k <= maxDim,
+                  "Cgemm dimensions exceed kernel range.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    const int64_t aRows = transa == asdBlasOperation_t::ASDBLAS_OP_N ? m : k;
+    const int64_t bRows = transb == asdBlasOperation_t::ASDBLAS_OP_N ? k : n;
+    const int64_t aCols = transa == asdBlasOperation_t::ASDBLAS_OP_N ? k : m;
+    const int64_t bCols = transb == asdBlasOperation_t::ASDBLAS_OP_N ? n : k;
+    ASDSIP_ECHECK(
+        lda >= aRows && ldb >= bRows && ldc >= m && lda <= UINT32_MAX && ldb <= UINT32_MAX && ldc <= UINT32_MAX,
+        "Expected lda >= " + std::to_string(aRows) + ", ldb >= " + std::to_string(bRows) +
+            ", ldc >= " + std::to_string(m) + " within uint32 range. Got " + std::to_string(lda) + ", " +
+            std::to_string(ldb) + ", " + std::to_string(ldc),
+        ErrorType::ACL_ERROR_INVALID_PARAM);
+    constexpr int64_t maxElements = std::numeric_limits<int64_t>::max() / sizeof(std::complex<float>);
+    const int64_t aPaddedRows = (aRows + PADNUM - 1) / PADNUM * PADNUM;
+    const int64_t bPaddedRows = (bRows + PADNUM - 1) / PADNUM * PADNUM;
+    const int64_t aPaddedCols = (aCols + PADNUM - 1) / PADNUM * PADNUM;
+    const int64_t bPaddedCols = (bCols + PADNUM - 1) / PADNUM * PADNUM;
+    ASDSIP_ECHECK(lda <= maxElements / aCols && ldb <= maxElements / bCols && ldc <= maxElements / n &&
+                      aPaddedRows <= maxElements / aPaddedCols && bPaddedRows <= maxElements / bPaddedCols,
+                  "Cgemm storage size exceeds address range.", ErrorType::ACL_ERROR_INVALID_PARAM);
     return ErrorType::ACL_SUCCESS;
 }
 
@@ -89,15 +112,13 @@ AspbStatus asdBlasCgemm(asdBlasHandle handle, asdBlasOperation_t transa, asdBlas
     ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "blas asdBlasCgemm dtype check failed.",
                  return ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
+    ret = CgemmParamCheck(transa, transb, m, n, k, lda, ldb, ldc);
+    ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "Cgemm parameter check failed.", return ret);
     int64_t aCols = (transa == asdBlasOperation_t::ASDBLAS_OP_N) ? k : m;
     int64_t bCols = (transb == asdBlasOperation_t::ASDBLAS_OP_N) ? n : k;
     ret = CgemmShapeCheck(parm, lda * aCols, ldb * bCols, ldc * n);
     ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "blas asdBlasCgemm shape check failed.",
                  return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-
-    ret = asdBlasCgemmParamCheck(lda, ldb, ldc);
-    ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "blas asdBlasCgemm param check failed.",
-                 return ErrorType::ACL_ERROR_INVALID_PARAM);
 
     try {
         AsdSip::BlasCgemmPlan& plan = dynamic_cast<AsdSip::BlasCgemmPlan&>(BlasPlanCache::getPlan(handle));
@@ -118,11 +139,6 @@ AspbStatus asdBlasCgemm(asdBlasHandle handle, asdBlasOperation_t transa, asdBlas
 
         int64_t gTransA = GetTrans(transa);
         int64_t gTransB = GetTrans(transb);
-        // 非法枚举显式拒绝（issue #265，对齐 gemm_batched 的 trans 校验口径）：
-        // 原哨兵 -1 透传到内核后被按非 0/1 即 OP_C 的三分支解释，静默按共轭
-        // 转置计算并返回成功
-        ASDSIP_ECHECK(gTransA != -1 && gTransB != -1, "blas asdBlasCgemm get invalid transa/transb enum.",
-                      ErrorType::ACL_ERROR_INVALID_PARAM);
         int64_t ldaPad = (transa == asdBlasOperation_t::ASDBLAS_OP_N) ? ((m + PADNUM - 1) / PADNUM * PADNUM) :
                                                                         ((k + PADNUM - 1) / PADNUM * PADNUM);
         int64_t ldbPad = (transb == asdBlasOperation_t::ASDBLAS_OP_N) ? ((k + PADNUM - 1) / PADNUM * PADNUM) :
@@ -169,8 +185,8 @@ AspbStatus asdBlasMakeCgemmPlan(asdBlasHandle handle, asdBlasOperation_t transa,
     ASDSIP_ECHECK(!BlasPlanCache::doesPlanExist(handle),
                   "blas handle already bound to a plan, repeated initialization is not allowed.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
-    ASDSIP_ECHECK(m > 0 && n > 0 && k > 0, "blas asdBlasMakeCgemmPlan get m <= 0 || n <= 0 || k <= 0.",
-                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    auto ret = CgemmParamCheck(transa, transb, m, n, k, lda, ldb, ldc);
+    ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "Cgemm plan parameter check failed.", return ret);
 
     // 异常安全（issue #171）：plan 由局部 unique_ptr 持有至 MakePlan 成功——
     // MakePlan 内部 unique_ptr 已接管 plan，catch 再 delete 构成 double-free；

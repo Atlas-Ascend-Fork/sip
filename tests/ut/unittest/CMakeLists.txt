@@ -83,7 +83,8 @@ add_library(test_src_thetensor_neg OBJECT
 
 # blasplan FreeTensor 判空守卫负向用例（issue #717）
 add_library(test_src_blasplan_neg OBJECT
-            ${CMAKE_CURRENT_LIST_DIR}/blas/blasplan/test_blas_plan_free_tensor_negative.cpp)
+            ${CMAKE_CURRENT_LIST_DIR}/blas/blasplan/test_blas_plan_free_tensor_negative.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/blas/blasplan/test_blas_bounds.cpp)
 target_include_directories(test_src_blasplan_neg PRIVATE $ENV{CODE_ROOT}/core/blas/blasplan/include)
 
 # Slice/Concat dim/concatDim 范围校验负向用例（issue #749）

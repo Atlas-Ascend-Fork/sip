@@ -9,6 +9,7 @@
  */
 
 #include <vector>
+#include <memory>
 
 #include <mki/utils/rt/rt.h>
 #include <mki/utils/platform/platform_info.h>
@@ -172,17 +173,8 @@ AspbStatus DFTCore::InitRotationMatrix()
     int64_t outSize = 2 * fftN;
 
     std::function<FFTensor*()> func = [=]() -> FFTensor* {
-        FFTensor* rotationMatrixPtr = new FFTensor;
+        auto rotationMatrixPtr = std::make_unique<FFTensor>();
         FFTensor& rotationMatrix_ = *rotationMatrixPtr;
-
-        float* rotationMatrixHost = nullptr;
-        try {
-            rotationMatrixHost = new float[outSize * inSize];
-        } catch (std::bad_alloc& e) {
-            delete rotationMatrixPtr;
-            ASDSIP_LOG(ERROR) << "rotationMatrixHost malloc failed.";
-            throw std::runtime_error("rotationMatrixHost malloc failed.");
-        }
 
         std::vector<float> cosTable(static_cast<size_t>(fftN));
         std::vector<float> sinTable(static_cast<size_t>(fftN));
@@ -190,6 +182,11 @@ AspbStatus DFTCore::InitRotationMatrix()
             cosTable[i] = cos(K_2PI * i / fftN);
             sinTable[i] = sin(K_2PI * i / fftN);
         }
+        rotationMatrix_.desc = {
+            Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {outSize, inSize}, {}, 0};
+        // FFTensor owns the buffer. The loop below writes every element.
+        rotationMatrix_.hostData = new float[outSize * inSize];
+        auto* rotationMatrixHost = static_cast<float*>(rotationMatrix_.hostData);
         for (int64_t i = 0; i < fftN; i++) {
             for (int64_t j = 0; j < fftN; j++) {
                 *(rotationMatrixHost + (2 * i) * (2 * fftN) + 2 * j) = cosTable[(i * j) % fftN];
@@ -199,12 +196,9 @@ AspbStatus DFTCore::InitRotationMatrix()
             }
         }
 
-        rotationMatrix_.desc = {
-            Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {outSize, inSize}, {}, 0};
-        rotationMatrix_.hostData = rotationMatrixHost;
         rotationMatrix_.dataSize = sizeof(float) * static_cast<size_t>(outSize * inSize);
 
-        return rotationMatrixPtr;
+        return rotationMatrixPtr.release();
     };
 
     CoeffKey key = {coreType, 0, {outSize}, 0};

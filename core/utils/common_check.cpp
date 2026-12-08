@@ -96,6 +96,7 @@ AsdSip::AspbStatus AsdTensorInvalidShapeCheck(const aclTensor* tensor)
     CHECK_STATUS_WITH_ACL_RETURN(aclGetStorageShape(tensor, &storageDims, &storageDimsNum), "aclGetStorageShape");
     // 防护: 0 维张量(rank=0)时 storageDims 可能为 nullptr, 直接解引用会崩溃
     if (storageDims == nullptr || storageDimsNum == 0) {
+        delete[] storageDims;
         ASDSIP_LOG(ERROR) << "Tensor shape is invalid, storage dims is empty.";
         return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
     }

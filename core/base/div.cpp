@@ -58,7 +58,6 @@ AsdSip::AspbStatus Div(const Mki::Tensor& inTensorA, const Mki::Tensor& inTensor
 
     ret = aclnnDiv(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
-        aclDestroyAclOpExecutor(executor);
         ASDSIP_LOG(ERROR) << "aclnnDiv failed. ERROR: " << ret;
         aclDestroyTensor(divBAclTensor);
         aclDestroyTensor(divBclTensor);
@@ -66,7 +65,6 @@ AsdSip::AspbStatus Div(const Mki::Tensor& inTensorA, const Mki::Tensor& inTensor
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyAclOpExecutor(executor);
     aclDestroyTensor(divBAclTensor);
     aclDestroyTensor(divBclTensor);
     aclDestroyTensor(outAclTensor);
