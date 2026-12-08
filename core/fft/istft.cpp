@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <limits>
 #include "utils/assert.h"
 #include "utils/sip_lock.h"
 #include "fftplan/fft_plan_cache.h"
@@ -266,6 +267,20 @@ int64_t ComputerExpectedSliceSignalLen(struct IstftDesc& istftAnyParms)
     return end - start + expectedOutputSignalLen;
 }
 
+bool IstftCheckShapeOverflow(const struct IstftDesc& istftAnyParms)
+{
+    const int64_t maxInt64 = std::numeric_limits<int64_t>::max();
+    if (istftAnyParms.channel > maxInt64 / istftAnyParms.nFrames) {
+        ASDSIP_LOG(ERROR) << "istft input channel * nFrames overflows int64_t.";
+        return false;
+    }
+    if (istftAnyParms.nFrames - 1 > (maxInt64 - istftAnyParms.nFft) / istftAnyParms.hopLengthOpt) {
+        ASDSIP_LOG(ERROR) << "istft expected output signal length overflows int64_t.";
+        return false;
+    }
+    return true;
+}
+
 // istft params check
 bool IstftParamsCheck(struct IstftDesc& istftAnyParms, const aclTensor* input)
 {
@@ -323,6 +338,10 @@ bool IstftParamsCheck(struct IstftDesc& istftAnyParms, const aclTensor* input)
         ASDSIP_LOG(WARN) << "warning: Currently, the supported returnComplex is only true.";
     }
 
+    // channel check
+    ASDSIP_CHECK(istftAnyParms.channel > 0, "Currently, the channel dim value of input should be more than 0",
+                 return false);
+
     // frame check
     ASDSIP_CHECK(istftAnyParms.nFrames > 1, "Currently, the nFrames dim value of input should be more than 1",
                  return false);
@@ -359,6 +378,10 @@ bool IstftParamsCheck(struct IstftDesc& istftAnyParms, const aclTensor* input)
                  return false);
     ASDSIP_CHECK(istftAnyParms.hopLengthOpt < SUPPORTED_MAX_N_FFT,
                  "Currently, the hoplen size should be less than 1500.", return false);
+
+    if (!IstftCheckShapeOverflow(istftAnyParms)) {
+        return false;
+    }
 
     int64_t expectedSliceSignalLen = ComputerExpectedSliceSignalLen(istftAnyParms);
     istftAnyParms.outSignalLen = expectedSliceSignalLen;

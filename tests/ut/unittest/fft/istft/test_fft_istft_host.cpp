@@ -19,6 +19,7 @@
 
 #include <gtest/gtest.h>
 #include <complex>
+#include <limits>
 #include <vector>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -100,6 +101,23 @@ aclTensor* MakeOutputTensor(int64_t batch, int64_t signalLen, uint64_t dimNum, a
     std::vector<std::complex<float>> host(static_cast<size_t>(batch * signalLen), {0.0f, 0.0f});
     if (CreateAclTensor(host, {batch, signalLen, 1}, deviceAddr, dtype, &t) != 0) {
         return nullptr;
+    }
+    return t;
+}
+
+aclTensor* MakeDescriptorInputTensor(int64_t channel, int64_t nFft, int64_t frames, void** deviceAddr)
+{
+    auto ret = aclrtMalloc(deviceAddr, 64, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ::ACL_SUCCESS) {
+        return nullptr;
+    }
+    std::vector<int64_t> dims = {channel, nFft, frames};
+    std::vector<int64_t> strides = {1, 1, 1};
+    aclTensor* t = aclCreateTensor(dims.data(), dims.size(), aclDataType::ACL_COMPLEX64, strides.data(), 0,
+                                   aclFormat::ACL_FORMAT_ND, dims.data(), dims.size(), *deviceAddr);
+    if (t == nullptr) {
+        aclrtFree(*deviceAddr);
+        *deviceAddr = nullptr;
     }
     return t;
 }
@@ -462,6 +480,58 @@ TEST(TestFftIstftHost, PlanRejectDestroyedHandle)
     asdFftDestroy(handle);
     EXPECT_EQ(asdFftIstftMakePlan(handle, input, 128, 32, 128, true, false, false, 0, true),
               AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestFftIstftHost, PlanRejectZeroChannel)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* inputAddr = nullptr;
+    aclTensor* input = MakeDescriptorInputTensor(0, 128, 6, &inputAddr);
+    ASSERT_NE(input, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftIstftMakePlan(handle, input, 128, 32, 128, true, false, false, 0, true),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestFftIstftHost, PlanRejectBatchMulOverflow)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* inputAddr = nullptr;
+    aclTensor* input = MakeDescriptorInputTensor(1LL << 40, 128, 1LL << 25, &inputAddr);
+    ASSERT_NE(input, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftIstftMakePlan(handle, input, 128, 32, 128, true, false, false, 0, true),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestFftIstftHost, PlanRejectSignalLenOverflow)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* inputAddr = nullptr;
+    const int64_t overflowFrames = (std::numeric_limits<int64_t>::max() / 32) + 2;
+    aclTensor* input = MakeDescriptorInputTensor(1, 128, overflowFrames, &inputAddr);
+    ASSERT_NE(input, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftIstftMakePlan(handle, input, 128, 32, 128, true, false, false, 0, true),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
     DestroyAclTensorWithAddr(input, inputAddr);
     TensorContext context;
     OpTestEnd(0, context, stream);
