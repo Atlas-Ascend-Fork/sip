@@ -20,6 +20,7 @@
 #include <mki/utils/rt/rt.h>
 
 #include "fftcore/fft_c2c_decompose_core.h"
+#include "log/log.h"
 #include "ops.h"
 #include "params/fft_c2c_decompose.h"
 
@@ -120,8 +121,14 @@ DevicePtr KernelSpectrum(FftOperation& fft, const std::vector<Complex>& chirp, i
         if (aclrtSynchronizeStream(stream) != ACL_SUCCESS)
             throw std::runtime_error("Bluestein kernel FFT failed");
     } catch (...) {
-        aclrtSynchronizeStream(stream);
-        aclrtDestroyStream(stream);
+        aclError syncRet = aclrtSynchronizeStream(stream);
+        if (syncRet != ACL_SUCCESS) {
+            ASDSIP_LOG(ERROR) << "aclrtSynchronizeStream failed during Bluestein cleanup, error: " << syncRet;
+        }
+        aclError destroyRet = aclrtDestroyStream(stream);
+        if (destroyRet != ACL_SUCCESS) {
+            ASDSIP_LOG(ERROR) << "aclrtDestroyStream failed during Bluestein cleanup, error: " << destroyRet;
+        }
         throw;
     }
     if (aclrtDestroyStream(stream) != ACL_SUCCESS)
