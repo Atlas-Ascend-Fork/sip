@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -23,6 +23,8 @@ using namespace Mki;
 constexpr int TWO = 2;
 constexpr int THREE = 3;
 constexpr int64_t PADNUM = 128;
+// 文档约束：batchCount ∈ [1,26208]
+constexpr int64_t GEMM_BATCHED_MAX_BATCH = 26208;
 
 namespace AsdSip {
 
@@ -61,6 +63,9 @@ static AspbStatus ValidateBatchedGemmInputs(const int64_t m, const int64_t n, co
     ASDSIP_ECHECK(m <= 32 && k <= 32 && n <= 32, "blas CgemmBatched only supports m <= 32 && k <= 32 && n <= 32.",
                   ErrorType::ACL_ERROR_INTERNAL_ERROR);
     ASDSIP_ECHECK(A != nullptr && B != nullptr && C != nullptr, "blas GemmBatched requires non-null tensors.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 文档约束：batchCount ∈ [1,26208]，上界须先于元素数乘法校验
+    ASDSIP_ECHECK(batchCount <= GEMM_BATCHED_MAX_BATCH, "blas GemmBatched only supports batchCount <= 26208.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
     const int64_t maxMatElems = std::max({m * k, k * n, m * n});
     const int64_t elementBytes = dtype == aclDataType::ACL_COMPLEX32 ? sizeof(std::complex<op::fp16_t>) :

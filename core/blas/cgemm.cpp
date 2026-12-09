@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -21,6 +21,8 @@ using namespace Mki;
 constexpr int TWO = 2;
 constexpr int THREE = 3;
 constexpr int64_t PADNUM = 128;
+// 文档约束：m,n,k ∈ [1,8192]
+constexpr int64_t CGEMM_MAX_DIM = 8192;
 
 namespace AsdSip {
 int64_t GetTrans(const asdBlasOperation_t trans)
@@ -47,6 +49,9 @@ static AspbStatus CgemmParamCheck(asdBlasOperation_t transa, asdBlasOperation_t 
 {
     ASDSIP_ECHECK(GetTrans(transa) >= 0 && GetTrans(transb) >= 0, "Invalid Cgemm transpose mode.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 文档约束：m,n,k ∈ [1,8192]（docs/zh/API_Reference/BLAS/Cgemm.md），先于按维度的乘法/字节推算
+    ASDSIP_ECHECK(m >= 1 && m <= CGEMM_MAX_DIM && n >= 1 && n <= CGEMM_MAX_DIM && k >= 1 && k <= CGEMM_MAX_DIM,
+                  "blas asdBlasCgemm get m/n/k out of [1,8192].", ErrorType::ACL_ERROR_INVALID_PARAM);
     // The kernel reads the low uint32_t of each tiling dimension. Padding must fit too.
     constexpr int64_t maxDim = UINT32_MAX - (PADNUM - 1);
     ASDSIP_ECHECK(m > 0 && n > 0 && k > 0 && m <= maxDim && n <= maxDim && k <= maxDim,
@@ -61,6 +66,9 @@ static AspbStatus CgemmParamCheck(asdBlasOperation_t transa, asdBlasOperation_t 
             ", ldc >= " + std::to_string(m) + " within uint32 range. Got " + std::to_string(lda) + ", " +
             std::to_string(ldb) + ", " + std::to_string(ldc),
         ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 文档未约定 lda/ldb/ldc 上界；在 uint32 口径之上再按 int32 收紧
+    ASDSIP_ECHECK(lda > 0 && lda <= INT32_MAX && ldb > 0 && ldb <= INT32_MAX && ldc > 0 && ldc <= INT32_MAX,
+                  "blas asdBlasCgemm get invalid lda/ldb/ldc.", ErrorType::ACL_ERROR_INVALID_PARAM);
     constexpr int64_t maxElements = std::numeric_limits<int64_t>::max() / sizeof(std::complex<float>);
     const int64_t aPaddedRows = (aRows + PADNUM - 1) / PADNUM * PADNUM;
     const int64_t bPaddedRows = (bRows + PADNUM - 1) / PADNUM * PADNUM;
@@ -112,6 +120,7 @@ AspbStatus asdBlasCgemm(asdBlasHandle handle, asdBlasOperation_t transa, asdBlas
     ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "blas asdBlasCgemm dtype check failed.",
                  return ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
+    // 参数上界先于元素数乘法校验，避免 lda * aCols 等溢出
     ret = CgemmParamCheck(transa, transb, m, n, k, lda, ldb, ldc);
     ASDSIP_CHECK(ret == ErrorType::ACL_SUCCESS, "Cgemm parameter check failed.", return ret);
     int64_t aCols = (transa == asdBlasOperation_t::ASDBLAS_OP_N) ? k : m;

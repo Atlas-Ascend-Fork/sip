@@ -1,5 +1,5 @@
 /**
- * Copyright (c) 2025 Huawei Technologies Co., Ltd.
+ * Copyright (c) 2025-2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -55,7 +55,8 @@ AspbStatus asdBlasCgemvBatchedShapeCheck(CgemvBatchedImplParam implParam)
         // x 元素数需求随 trans 变化：N 需 n 个，T/C 需 m 个（issue 实测：trans='c'
         // 且 m>n 时合法调用被 m-only 校验误拒）
         int64_t xNeedPerBatch = (implParam.trans == asdBlasOperation_t::ASDBLAS_OP_N) ? implParam.n : implParam.m;
-        xShapeOk = xTotalElems >= implParam.batchCount * xNeedPerBatch;
+        // 改为除法比较，避免 batchCount * xNeedPerBatch 溢出
+        xShapeOk = xNeedPerBatch > 0 && implParam.batchCount <= xTotalElems / xNeedPerBatch;
     }
     if (!xShapeOk) {
         delete[] xstorageDims;
@@ -86,7 +87,8 @@ AspbStatus asdBlasCgemvBatchedShapeCheck(CgemvBatchedImplParam implParam)
         // y 元素数需求随 trans 变化：N 需 m 个，T/C 需 n 个（issue 实测：trans='c'
         // 且 m>n 时 y=n 的合法调用被误拒——kernel IS_TRANS 路径本就只写 n 元素）
         int64_t yNeedPerBatch = (implParam.trans == asdBlasOperation_t::ASDBLAS_OP_N) ? implParam.m : implParam.n;
-        yShapeOk = yTotalElems >= implParam.batchCount * yNeedPerBatch;
+        // 改为除法比较，避免 batchCount * yNeedPerBatch 溢出
+        yShapeOk = yNeedPerBatch > 0 && implParam.batchCount <= yTotalElems / yNeedPerBatch;
     }
     if (!yShapeOk) {
         delete[] ystorageDims;

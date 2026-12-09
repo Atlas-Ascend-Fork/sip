@@ -205,13 +205,18 @@ def gen_compile_cmd_c310(args, dst: str, sub_arch: str, compile_options):
     return compile_cmd
 
 
-def get_asc_tool(name):
+def get_ascend_home():
+    """Return the CANN root; raise when ASCEND_HOME_PATH is not configured."""
     ascend_home_path = os.getenv("ASCEND_HOME_PATH")
     if not ascend_home_path:
         raise ValueError(
             "ASC sources require ASCEND_HOME_PATH from the CANN environment"
         )
-    return os.path.join(ascend_home_path, "tools", "bisheng_compiler", "bin", name)
+    return ascend_home_path
+
+
+def get_asc_tool(name):
+    return os.path.join(get_ascend_home(), "tools", "bisheng_compiler", "bin", name)
 
 
 def gen_compile_cmd_asc(args, dst: str, compile_options):
@@ -315,8 +320,9 @@ def get_common_options(args):
     if args.srcs.endswith(".asc"):
         # The ASC source and toolchain must use the same CANN installation;
         # legacy tikcpp paths may still point at another toolkit release.
-        get_asc_tool("bisheng")
-        ascend_home_path = os.environ["ASCEND_HOME_PATH"]
+        # 校验并取得 CANN 根目录：get_ascend_home() 内部校验 ASCEND_HOME_PATH，
+        # 与下方 -I 路径拼接共用同一来源（原实现对同一环境变量先后读取两次）
+        ascend_home_path = get_ascend_home()
         options = ["-x", "asc", "-I."]
         for suffix in (
             "include",
