@@ -16,12 +16,18 @@
 
 namespace AsdSip {
 
-AspbStatus rsInterpolationBySinc(const aclTensor *inputTensor, const aclTensor *sincTab,
-                                 const aclTensor *posFloor, const aclTensor *posToTabIndex,
-                                 aclTensor *outputTensor, int interpNum, int quantNum, int interpLength,
-                                 void *stream, void *workSpace = nullptr);
+AspbStatus rsInterpolationBySinc(const aclTensor* inputTensor, const aclTensor* sincTab, const aclTensor* posFloor,
+                                 const aclTensor* posToTabIndex, aclTensor* outputTensor, int interpNum, int quantNum,
+                                 int interpLength, void* stream, void* workSpace = nullptr);
 
-AspbStatus rsInterpolationBySincGetWorkspaceSize(size_t &workspaceSize);
+AspbStatus rsInterpolationBySincGetWorkspaceSize(size_t& workspaceSize);
 
-}
+// ---- 非相干去色散 (delay-and-sum) ----
+// data: (nF, nT) float32; freq: (nF) float32 MHz 单调不减; dm: (nDm) float32; out: (nDm, nT) float32
+AspbStatus rsDedispersion(const aclTensor* data, const aclTensor* freq, const aclTensor* dm, aclTensor* out,
+                          float timeReso, float downTimeRate, void* stream, void* workSpace = nullptr);
+
+// 本算子不使用 workspace, 返回值恒为 0
+AspbStatus rsDedispersionGetWorkspaceSize(size_t& workspaceSize);
+} // namespace AsdSip
 #endif

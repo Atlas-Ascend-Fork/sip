@@ -280,6 +280,9 @@ MulOperation:
 ConvolveOperation:
     ConvolveKernel:
         ascend910b: true
+DedispersionOperation:
+    DedispersionKernel:
+        ascend910b: true
 
 InterpByCoeffOperation:
     InterpByCoeffKernel:

@@ -50,10 +50,11 @@ add_subdirectory(base)
 add_subdirectory(fft)
 add_subdirectory(blas)
 add_subdirectory(filter)
+add_subdirectory(contrib)
 add_subdirectory(utils)
 
 add_library(asdsip_core SHARED ops.cpp)
-target_link_libraries(asdsip_core PUBLIC "-Wl,--whole-archive" blas_obj fft_obj base_obj filter_obj "-Wl,--no-whole-archive")
+target_link_libraries(asdsip_core PUBLIC "-Wl,--whole-archive" blas_obj fft_obj base_obj filter_obj contrib_obj "-Wl,--no-whole-archive")
 
 message("ops ops_objects: ${ops_objects}")
 if("$ENV{TEST_TYPE}" STREQUAL "UT" OR "$ENV{TEST_TYPE}" STREQUAL "FT")
