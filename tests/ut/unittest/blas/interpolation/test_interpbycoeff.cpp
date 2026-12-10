@@ -187,3 +187,50 @@ TEST(TestAsdInterpWithCoeffGuard, RejectZeroDimInput)
     TensorContext context;
     OpTestEnd(0, context, stream);
 }
+
+// 输出张量 shape 与 [batch, interpLength, totalSubcarrier] 不一致及 coeff interpLength==0 时显式拒绝
+TEST(TestAsdInterpWithCoeffGuard, RejectInvalidCoeffAndOutputShape)
+{
+    MkiRtStream stream = OpTestInit(0);
+    InterpCoeffTensorBundle bundle;
+    ASSERT_EQ(CreateInterpCoeffTensors(bundle, aclDataType::ACL_COMPLEX64, aclDataType::ACL_COMPLEX64, {1.0f, 0.0f},
+                                       {0.0f, 0.0f}),
+              0);
+
+    // 1) output 尺寸不匹配：{1, 1, 8} != {1, 2, 8}
+    std::vector<std::complex<float>> smallOutHost(8, {0.0f, 0.0f});
+    void* smallOutAddr = nullptr;
+    aclTensor* smallOut = nullptr;
+    ASSERT_EQ(CreateAclTensor(smallOutHost, {1, 1, 8}, &smallOutAddr, aclDataType::ACL_COMPLEX64, &smallOut), 0);
+    EXPECT_EQ(asdInterpWithCoeff(bundle.x, bundle.coeff, smallOut, static_cast<void*>(stream), nullptr),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    aclDestroyTensor(smallOut);
+    DestroyWorkspace(smallOutAddr);
+
+    // 2) output 维度错误：2D {1, 16} != 3D {1, 2, 8}
+    std::vector<std::complex<float>> rank2OutHost(16, {0.0f, 0.0f});
+    void* rank2OutAddr = nullptr;
+    aclTensor* rank2Out = nullptr;
+    ASSERT_EQ(CreateAclTensor(rank2OutHost, {1, 16}, &rank2OutAddr, aclDataType::ACL_COMPLEX64, &rank2Out), 0);
+    EXPECT_EQ(asdInterpWithCoeff(bundle.x, bundle.coeff, rank2Out, static_cast<void*>(stream), nullptr),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    aclDestroyTensor(rank2Out);
+    DestroyWorkspace(rank2OutAddr);
+
+    // 3) coefficient interpLength == 0：{1, 0, 2}
+    void* zeroCoeffAddr = nullptr;
+    ASSERT_EQ(aclrtMalloc(&zeroCoeffAddr, 2 * sizeof(float), ACL_MEM_MALLOC_HUGE_FIRST), ::ACL_SUCCESS);
+    int64_t zeroDims[3] = {1, 0, 2};
+    int64_t zeroStrides[3] = {0, 2, 1};
+    aclTensor* zeroCoeff = aclCreateTensor(zeroDims, 3, aclDataType::ACL_COMPLEX64, zeroStrides, 0,
+                                           aclFormat::ACL_FORMAT_ND, zeroDims, 3, zeroCoeffAddr);
+    ASSERT_NE(zeroCoeff, nullptr);
+    EXPECT_EQ(asdInterpWithCoeff(bundle.x, zeroCoeff, bundle.output, static_cast<void*>(stream), nullptr),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    aclDestroyTensor(zeroCoeff);
+    DestroyWorkspace(zeroCoeffAddr);
+
+    DestroyInterpCoeffTensors(bundle);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}

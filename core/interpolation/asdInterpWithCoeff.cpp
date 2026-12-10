@@ -31,6 +31,8 @@ constexpr int64_t INTERP_RS_TWO = 2;
 constexpr int64_t INTERP_RS_FOUR = 4;
 constexpr int64_t MAX_TOTAL_SUBCARRIER = 32760;
 constexpr int64_t MAX_SIGNAL_NUM = 14;
+constexpr int DIMS_ZERO = 0;
+constexpr int DIMS_ONE = 1;
 constexpr int DIMS_TWO = 2;
 
 namespace AsdSip {
@@ -67,14 +69,32 @@ int64_t* getCoeffShape(const aclTensor* coefficient)
     int64_t* coeffDims = nullptr;
     uint64_t coeffDimsNum = 0;
     auto ret = aclGetStorageShape(coefficient, &coeffDims, &coeffDimsNum);
-    // 先判空再解引用（issue #245，同 getInputShape 口径）
+    // 先判空再解引用（issue #245，同 getInputShape 口径）；interpLength=0 亦无有效插值输出，拒绝 <= 0
     if (ret != ACL_SUCCESS || coeffDims == nullptr || coeffDimsNum < 1 || *coeffDims <= 0 ||
-        coeffDimsNum != INTERP_DIMS_THREE || coeffDims[1] < 0 || coeffDims[1] > MAX_SIGNAL_NUM) {
+        coeffDimsNum != INTERP_DIMS_THREE || coeffDims[1] <= 0 || coeffDims[1] > MAX_SIGNAL_NUM) {
         delete[] coeffDims;
         coeffDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "interpByCoeff get wrong coefficient tensor.";
     }
     return coeffDims;
+}
+
+bool validateOutputShape(const aclTensor* output, const int64_t* storageDims, const int64_t* coeffDims)
+{
+    int64_t* outDims = nullptr;
+    uint64_t outDimsNum = 0;
+    auto ret = aclGetStorageShape(output, &outDims, &outDimsNum);
+    const bool valid = ret == ACL_SUCCESS && outDims != nullptr && outDimsNum == INTERP_DIMS_THREE &&
+                       outDims[DIMS_ZERO] == storageDims[DIMS_ZERO] && outDims[DIMS_ONE] == coeffDims[DIMS_ONE] &&
+                       outDims[DIMS_TWO] == storageDims[DIMS_TWO];
+    if (outDims != nullptr) {
+        delete[] outDims;
+        outDims = nullptr;
+    }
+    if (!valid) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "interpByCoeff output tensor shape does not match.";
+    }
+    return valid;
 }
 
 void cleanAcl(int64_t* storageDims, int64_t* coeffDims)
@@ -122,6 +142,10 @@ AspbStatus asdInterpWithCoeff(const aclTensor* x, const aclTensor* coefficient, 
     if (storageDims[0] != coeffDims[0] || storageDims[1] != coeffDims[DIMS_TWO]) {
         cleanAcl(storageDims, coeffDims);
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "input and coefficient do not match.";
+        return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
+    if (!validateOutputShape(output, storageDims, coeffDims)) {
+        cleanAcl(storageDims, coeffDims);
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
 
