@@ -48,7 +48,7 @@ def get_build_target_list():
         logging.error("no target device is set")
         sys.exit(1)
 
-    device_list = list(set(device_list))
+    device_list = list(dict.fromkeys(device_list))
     return device_list
 
 
