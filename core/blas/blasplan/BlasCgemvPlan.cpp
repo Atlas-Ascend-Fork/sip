@@ -14,6 +14,7 @@
 #include "log/log.h"
 #include "utils/aspb_status.h"
 
+#include <limits>
 #include "acl/acl.h"
 #include "aclnn/acl_meta.h"
 
@@ -84,6 +85,10 @@ AsdSip::AspbStatus BlasCgemvPlan::SetMaskTensor()
     }
     toAclTensor(maskTensor, maskAclTensor);
     if (maskAclTensor == nullptr) {
+        FreeTensorInDevice(maskTensor);
+        maskTensor.data = nullptr;
+        delete[] static_cast<uint32_t*>(maskTensor.hostData);
+        maskTensor.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
@@ -91,27 +96,37 @@ AsdSip::AspbStatus BlasCgemvPlan::SetMaskTensor()
     return ErrorType::ACL_SUCCESS;
 };
 
-AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
+static AsdSip::AspbStatus CalcYTensorByteSize(aclTensor* y, int64_t& ySize)
 {
     int64_t* storageDims = nullptr;
     uint64_t storageDimsNum = 0;
     auto ret = aclGetStorageShape(y, &storageDims, &storageDimsNum);
-    if (ret != 0 || storageDims == nullptr || *storageDims <= 0) {
-        if (storageDims != nullptr) {
-            delete[] storageDims;
-            storageDims = nullptr;
-        }
+    if (ret != 0 || storageDims == nullptr || storageDimsNum == 0) {
+        delete[] storageDims;
+        storageDims = nullptr;
         ASDSIP_LOG(ERROR) << "blas asdBlasCgemv get wrong y tensor num.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
-    int64_t ySize = sizeof(std::complex<float>);
+    ySize = static_cast<int64_t>(sizeof(std::complex<float>));
     for (uint64_t i = 0; i < storageDimsNum; i++) {
+        if (storageDims[i] <= 0 || ySize > std::numeric_limits<int64_t>::max() / storageDims[i]) {
+            delete[] storageDims;
+            storageDims = nullptr;
+            ASDSIP_LOG(ERROR) << "blas asdBlasCgemv get invalid y tensor dim.";
+            return ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
         ySize *= storageDims[i];
     }
+    delete[] storageDims;
+    storageDims = nullptr;
+    return ErrorType::ACL_SUCCESS;
+}
 
-    if (storageDims != nullptr) {
-        delete[] storageDims;
-        storageDims = nullptr;
+AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
+{
+    int64_t ySize = 0;
+    if (CalcYTensorByteSize(y, ySize) != ErrorType::ACL_SUCCESS) {
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
     yInTensor.desc = {
@@ -125,7 +140,7 @@ AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
         yInTensor.data = nullptr;
     }
 
-    ret = aclrtMalloc(&yInTensor.data, ySize, ACL_MEM_MALLOC_HUGE_FIRST);
+    auto ret = aclrtMalloc(&yInTensor.data, ySize, ACL_MEM_MALLOC_HUGE_FIRST);
     if (ret != 0) {
         ASDSIP_LOG(ERROR) << "Device malloc y_in failed.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
