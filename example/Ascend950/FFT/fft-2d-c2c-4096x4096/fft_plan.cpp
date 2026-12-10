@@ -121,7 +121,9 @@ bool FftPlanCreate(FftPlan& plan, int64_t fftN, int64_t batch, int32_t direction
 
     ret = aclrtMemcpy(plan.dCoeffs, plan.coeffsSize, hostCoeffs.data(), plan.coeffsSize, ACL_MEMCPY_HOST_TO_DEVICE);
     if (ret != ACL_ERROR_NONE) {
-        std::cerr << "copy coeffs failed" << std::endl;
+        std::cerr << "FftPlanCreate: copy coeffs failed: " << ret << std::endl;
+        aclrtFree(plan.dCoeffs);
+        plan.dCoeffs = nullptr;
         return false;
     }
 

@@ -76,7 +76,13 @@ if(EXISTS $ENV{ASCEND_HOME_PATH}/lib64/libunified_dlog.so)
     target_link_libraries(fft_2d_c2c_4096x4096 PRIVATE unified_dlog)
 endif()
 
-target_link_libraries(fft_2d_c2c_4096x4096 PRIVATE $ENV{ASCEND_HOME_PATH}/x86_64-linux/devlib/libascend_hal.so)
+# HAL 库路径按主机架构推导（对齐 fft-2d-r2c-4096x4096 写法与主 build.sh 的 ${HOSTTYPE}-linux 惯例），
+# 避免 aarch64 环境链接到不存在的 x86_64-linux 路径
+set(ASDSIP_HOST_ARCH_LINUX "x86_64-linux")
+if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
+    set(ASDSIP_HOST_ARCH_LINUX "aarch64-linux")
+endif()
+target_link_libraries(fft_2d_c2c_4096x4096 PRIVATE $ENV{ASCEND_HOME_PATH}/${ASDSIP_HOST_ARCH_LINUX}/devlib/libascend_hal.so)
 
 # -----------------------------------------------------------------------------------------------------------
 # fft_mmad reusable device-trio self-test (standalone; not yet wired into the FFT pipeline above).
@@ -120,4 +126,4 @@ if(EXISTS $ENV{ASCEND_HOME_PATH}/lib64/libunified_dlog.so)
     target_link_libraries(fft_mmad_selftest PRIVATE unified_dlog)
 endif()
 
-target_link_libraries(fft_mmad_selftest PRIVATE $ENV{ASCEND_HOME_PATH}/x86_64-linux/devlib/libascend_hal.so)
+target_link_libraries(fft_mmad_selftest PRIVATE $ENV{ASCEND_HOME_PATH}/${ASDSIP_HOST_ARCH_LINUX}/devlib/libascend_hal.so)

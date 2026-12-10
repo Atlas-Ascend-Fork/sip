@@ -114,27 +114,91 @@ bool FftR2C2DPlanCreate(FftR2C2DPlan& plan, int64_t fftN, int32_t batch, int32_t
     plan.wSize = plan.zSize;
     plan.w2Size = plan.ySize;
 
-    ACL_CHECK(aclrtSetDevice(deviceId));
+    // 创建路径逐段判返（对齐 fft-2d-c2c-4096x4096 写法，issue #773）：ACL_CHECK 失败仅打
+    // 日志不中止，malloc 失败后会以 nullptr 继续后续流程；失败时经 Destroy 释放全部已分配
+    // 缓冲并置空（plan 字段均默认 nullptr，仅释放实际已分配项），避免失败重试泄漏显存
+    aclError ret = aclrtSetDevice(deviceId);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: aclrtSetDevice failed: " << ret << std::endl;
+        return false;
+    }
 
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dCoeffs), plan.coeffsSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dWorkspace), plan.workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dTiling1), plan.tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dTiling2), plan.tilingSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dY), plan.ySize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dZ), plan.zSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dW), plan.wSize, ACL_MEM_MALLOC_HUGE_FIRST));
-    ACL_CHECK(aclrtMalloc(reinterpret_cast<void**>(&plan.dW2), plan.w2Size, ACL_MEM_MALLOC_HUGE_FIRST));
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dCoeffs), plan.coeffsSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc coeffs failed: " << ret << std::endl;
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dWorkspace), plan.workspaceSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc workspace failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dTiling1), plan.tilingSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc tiling1 failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dTiling2), plan.tilingSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc tiling2 failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dY), plan.ySize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc y failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dZ), plan.zSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc z failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dW), plan.wSize, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc w failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
+
+    ret = aclrtMalloc(reinterpret_cast<void**>(&plan.dW2), plan.w2Size, ACL_MEM_MALLOC_HUGE_FIRST);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: malloc w2 failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
 
     if (!BuildAndCopyCoeffs(plan.dCoeffs, plan.tiling1.N1, direction, fftN)) {
+        FftR2C2DPlanDestroy(plan);
         return false;
     }
 
     FftTilingData devTiling{};
     FillDeviceTiling(plan.tiling1, devTiling);
-    ACL_CHECK(aclrtMemcpy(plan.dTiling1, plan.tilingSize, &devTiling, plan.tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    ret = aclrtMemcpy(plan.dTiling1, plan.tilingSize, &devTiling, plan.tilingSize, ACL_MEMCPY_HOST_TO_DEVICE);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: copy tiling1 failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
 
     FillDeviceTiling(plan.tiling2, devTiling);
-    ACL_CHECK(aclrtMemcpy(plan.dTiling2, plan.tilingSize, &devTiling, plan.tilingSize, ACL_MEMCPY_HOST_TO_DEVICE));
+    ret = aclrtMemcpy(plan.dTiling2, plan.tilingSize, &devTiling, plan.tilingSize, ACL_MEMCPY_HOST_TO_DEVICE);
+    if (ret != ACL_ERROR_NONE) {
+        std::cerr << "FftR2C2DPlanCreate: copy tiling2 failed: " << ret << std::endl;
+        FftR2C2DPlanDestroy(plan);
+        return false;
+    }
 
     std::cout << "FftR2C2DPlanCreate: fftN=" << fftN << " halfN=" << halfN << " padHalf=" << padHalf
               << " coeffsSize=" << plan.coeffsSize << " workspaceSize=" << plan.workspaceSize << " ySize=" << plan.ySize
