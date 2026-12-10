@@ -349,7 +349,7 @@ inline c10::Scalar ConvertTensorToScalar(const at::Tensor& tensor)
 inline void Release(aclTensor* p)
 {
     static const auto aclDestroyTensor = GET_OP_API_FUNC(aclDestroyTensor);
-    if (aclDestroyTensor == nullptr) {
+    if (p == nullptr || aclDestroyTensor == nullptr) {
         return;
     }
     aclDestroyTensor(p);
@@ -358,7 +358,7 @@ inline void Release(aclTensor* p)
 inline void Release(aclScalar* p)
 {
     static const auto aclDestroyScalar = GET_OP_API_FUNC(aclDestroyScalar);
-    if (aclDestroyScalar == nullptr) {
+    if (p == nullptr || aclDestroyScalar == nullptr) {
         return;
     }
     aclDestroyScalar(p);
@@ -367,7 +367,7 @@ inline void Release(aclScalar* p)
 inline void Release(aclIntArray* p)
 {
     static const auto aclDestroyIntArray = GET_OP_API_FUNC(aclDestroyIntArray);
-    if (aclDestroyIntArray == nullptr) {
+    if (p == nullptr || aclDestroyIntArray == nullptr) {
         return;
     }
 
@@ -377,7 +377,7 @@ inline void Release(aclIntArray* p)
 inline void Release(aclBoolArray* p)
 {
     static const auto aclDestroyBoolArray = GET_OP_API_FUNC(aclDestroyBoolArray);
-    if (aclDestroyBoolArray == nullptr) {
+    if (p == nullptr || aclDestroyBoolArray == nullptr) {
         return;
     }
 
@@ -387,7 +387,7 @@ inline void Release(aclBoolArray* p)
 inline void Release(aclTensorList* p)
 {
     static const auto aclDestroyTensorList = GET_OP_API_FUNC(aclDestroyTensorList);
-    if (aclDestroyTensorList == nullptr) {
+    if (p == nullptr || aclDestroyTensorList == nullptr) {
         return;
     }
 
