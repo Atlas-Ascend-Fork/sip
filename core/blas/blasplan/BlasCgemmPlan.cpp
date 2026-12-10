@@ -33,6 +33,10 @@ BlasCgemmPlan::BlasCgemmPlan(CgemmPlanParam planParam) : BlasPlan(), planParam{p
 AsdSip::AspbStatus MallocTensorImpl(SVector<Tensor>& tensorList, int tensorNum, int64_t tensorSize,
                                     SVector<aclTensor*>& aclTensorList)
 {
+    if (tensorSize <= 0) {
+        ASDSIP_LOG(ERROR) << "BlasCgemmPlan invalid tensorSize: " << tensorSize;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
     for (int i = 0; i < tensorNum; i++) {
         float* tensorData = nullptr;
         try {
@@ -45,25 +49,29 @@ AsdSip::AspbStatus MallocTensorImpl(SVector<Tensor>& tensorList, int tensorNum, 
         Mki::Tensor curr;
         curr.desc = {TENSOR_DTYPE_FLOAT, TENSOR_FORMAT_ND, {tensorSize}, {}, 0};
         curr.hostData = tensorData;
-        curr.dataSize = tensorSize * sizeof(float);
-        if (!MallocTensorInDevice((curr)).Ok()) {
+        curr.dataSize = static_cast<uint64_t>(tensorSize) * sizeof(float);
+        if (!MallocTensorInDevice(curr).Ok()) {
             delete[] tensorData;
             curr.hostData = nullptr;
             tensorData = nullptr;
             ASDSIP_LOG(ERROR) << "BlasCgemmPlan malloc tensor in device failed.";
             return ErrorType::ACL_ERROR_INTERNAL_ERROR;
         }
-        tensorList.push_back(curr);
 
         aclTensor* augAclTensor = nullptr;
         toAclTensor(curr, augAclTensor);
         if (augAclTensor == nullptr) {
+            FreeTensorInDevice(curr);
+            curr.data = nullptr;
+            delete[] tensorData;
+            curr.hostData = nullptr;
+            tensorData = nullptr;
             ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
             return ErrorType::ACL_ERROR_INTERNAL_ERROR;
         }
 
+        tensorList.push_back(curr);
         aclTensorList.push_back(augAclTensor);
-
         tensorData = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
@@ -130,7 +138,9 @@ void BlasCgemmPlan::FreeGivenTensor(Mki::Tensor& tensor) const
 void BlasCgemmPlan::FreeAclTensors(Mki::SVector<aclTensor*>& aclTensorList) const
 {
     for (auto* ptr : aclTensorList) {
-        aclDestroyTensor(ptr);
+        if (ptr != nullptr) {
+            (void)aclDestroyTensor(ptr);
+        }
     }
     aclTensorList.clear();
 }
