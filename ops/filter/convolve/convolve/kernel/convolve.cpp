@@ -49,13 +49,14 @@ __aicore__ inline int64_t GET_FFST_MSG(int64_t mode, int64_t flagId)
 template <typename DTYPE = float, typename MM_OUT_DTYPE = float>
 class Conv1dAic {
 public:
-    __aicore__ __attribute__((always_inline)) inline Conv1dAic()
-    {}
+    __aicore__ __attribute__((always_inline)) inline Conv1dAic() {}
 
-    __aicore__ __attribute__((always_inline)) inline void SetArgs(__gm__ uint8_t *__restrict__ sync,
-        __gm__ uint8_t *__restrict__ inTensor, __gm__ uint8_t *__restrict__ kernelTensor,
-        __gm__ uint8_t *__restrict__ outTensor, __gm__ uint8_t *__restrict__ workspace,
-        __gm__ uint8_t *__restrict__ tilingGm)
+    __aicore__ __attribute__((always_inline)) inline void SetArgs(__gm__ uint8_t* __restrict__ sync,
+                                                                  __gm__ uint8_t* __restrict__ inTensor,
+                                                                  __gm__ uint8_t* __restrict__ kernelTensor,
+                                                                  __gm__ uint8_t* __restrict__ outTensor,
+                                                                  __gm__ uint8_t* __restrict__ workspace,
+                                                                  __gm__ uint8_t* __restrict__ tilingGm)
     {
         SetFftsBaseAddr((uint64_t)sync);
         SetPadding<uint64_t>(0);
@@ -63,27 +64,19 @@ public:
         SetNdpara(1, 0, 0);
         SetMasknorm();
 
-        signal_gm = reinterpret_cast<__gm__ DTYPE *>(inTensor);
-        kernel_gm = reinterpret_cast<__gm__ DTYPE *>(kernelTensor);
-        out_gm = reinterpret_cast<__gm__ DTYPE *>(outTensor);
-        workspace_gm = reinterpret_cast<__gm__ DTYPE *>(workspace);
+        signal_gm = reinterpret_cast<__gm__ DTYPE*>(inTensor);
+        kernel_gm = reinterpret_cast<__gm__ DTYPE*>(kernelTensor);
+        out_gm = reinterpret_cast<__gm__ DTYPE*>(outTensor);
+        workspace_gm = reinterpret_cast<__gm__ DTYPE*>(workspace);
 
-        signal_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(signal_gm));
-        kernel_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(kernel_gm));
-        out_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(out_gm));
-        workspace_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(workspace_gm));
+        signal_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(signal_gm));
+        kernel_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(kernel_gm));
+        out_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(out_gm));
+        workspace_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(workspace_gm));
 
-        sigLen = (int64_t)(*((__gm__ int64_t *)tilingGm));
-        kernelLen = (int64_t)(*((__gm__ int64_t *)tilingGm + 1));
-        batchCount = (int64_t)(*((__gm__ int64_t *)tilingGm + 2));
-
-        kernelMatOriM = BASE_COL_BLOCK - kernelLen + 1;
-        kernelMatOriN = 2;
-        kernelMatOriK = BASE_COL_BLOCK;
-
-        kernelMatComputeM = sigLen;
-        kernelMatComputeN = 2;
-        kernelMatComputeK = sigLen;
+        sigLen = (int64_t)(*((__gm__ int64_t*)tilingGm));
+        kernelLen = (int64_t)(*((__gm__ int64_t*)tilingGm + 1));
+        batchCount = (int64_t)(*((__gm__ int64_t*)tilingGm + 2));
     }
 
     __aicore__ __attribute__((always_inline)) inline void Run()
@@ -106,15 +99,7 @@ public:
         uint64_t colOffset = 0;
         uint64_t startOffset = 0;
 
-        uint32_t iterNum = sigLen * 2 / currN;
-        uint32_t remainNum = sigLen * 2 % currN;
-
         uint32_t L1_PINGPONG_BUFFER_LEN = 256 * 1024 / sizeof(DTYPE);
-
-        if (remainNum > 0)
-            iterNum += 1;  // 3
-
-        uint32_t currTaskId = -1;
 
         uint64_t signalBatchOffset = sigLen * 2;
         uint64_t outBatchOffset = sigLen * 2;
@@ -131,38 +116,24 @@ public:
                 if (rowRemainNum > 0 && rowBlockIdx == rowBlockIterNum - 1)
                     currM = rowRemainNum;
 
-                base_matmul_single_core_dev(signal_gm_tensor[rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
+                base_matmul_single_core_dev(
+                    signal_gm_tensor[rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
                     workspace_gm_tensor[matOffset * workspaceColNum * 2],
-                    out_gm_tensor[rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
-                    l1_base_a_tensor,
-                    l1_base_b_tensor,
-                    l0a_base_tensor,
-                    l0b_base_tensor,
-                    l0c_buf_tensor,
-                    currM,
-                    2 * sigLen,
-                    2 * sigLen,  // M, N, K
-                    batchCount,
-                    2 * sigLen,
-                    workspaceRowNum,
-                    workspaceColNum,
-                    batchCount,
-                    2 * sigLen,
-                    0,
-                    0,
-                    1,
-                    1);
+                    out_gm_tensor[rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK], l1_base_a_tensor, l1_base_b_tensor,
+                    l0a_base_tensor, l0b_base_tensor, l0c_buf_tensor, currM, 2 * sigLen,
+                    2 * sigLen, // M, N, K
+                    batchCount, 2 * sigLen, workspaceRowNum, workspaceColNum, batchCount, 2 * sigLen, 0, 0, 1, 1);
             }
             return;
         }
 
         uint32_t forwardIterNum = (sigLen * 2 - computeNum + BASE_COL_BLOCK - 1) / BASE_COL_BLOCK;
         uint32_t remainSigLen = sigLen * 2 - forwardIterNum * BASE_COL_BLOCK;
-        uint32_t backwardIterNum = remainSigLen / BASE_COL_BLOCK;  // 1
+        uint32_t backwardIterNum = remainSigLen / BASE_COL_BLOCK; // 1
         uint32_t backwardRemainSigLen = remainSigLen % BASE_COL_BLOCK;
 
         for (uint32_t taskId = currBlockId; taskId < forwardIterNum; taskId += totalBlockNum) {
-            uint32_t leftMatOffset = taskId == 0 ? 0 : taskId * BASE_COL_BLOCK - 2 * matOffset;  // complex to float32
+            uint32_t leftMatOffset = taskId == 0 ? 0 : taskId * BASE_COL_BLOCK - 2 * matOffset; // complex to float32
             uint32_t outOffset = taskId == 0 ? 0 : taskId * BASE_COL_BLOCK;
             uint32_t startOffset = taskId == 0 ? matOffset : 0;
             currM = BASE_COL_BLOCK;
@@ -172,27 +143,13 @@ public:
                 if (rowRemainNum > 0 && rowBlockIdx == rowBlockIterNum - 1)
                     currM = rowRemainNum;
 
-                base_matmul_single_core_dev(signal_gm_tensor[leftMatOffset + rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
+                base_matmul_single_core_dev(
+                    signal_gm_tensor[leftMatOffset + rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
                     workspace_gm_tensor[startOffset * workspaceColNum * 2],
-                    out_gm_tensor[outOffset + rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
-                    l1_base_a_tensor,
-                    l1_base_b_tensor,
-                    l0a_base_tensor,
-                    l0b_base_tensor,
-                    l0c_buf_tensor,
-                    currM,
-                    currN,
-                    currK,  // M, N, K
-                    batchCount,
-                    2 * sigLen,
-                    workspaceRowNum,
-                    workspaceColNum,
-                    batchCount,
-                    2 * sigLen,
-                    0,
-                    0,
-                    1,
-                    1);
+                    out_gm_tensor[outOffset + rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK], l1_base_a_tensor,
+                    l1_base_b_tensor, l0a_base_tensor, l0b_base_tensor, l0c_buf_tensor, currM, currN,
+                    currK, // M, N, K
+                    batchCount, 2 * sigLen, workspaceRowNum, workspaceColNum, batchCount, 2 * sigLen, 0, 0, 1, 1);
             }
         }
 
@@ -203,28 +160,15 @@ public:
                 if (rowRemainNum > 0 && rowBlockIdx == rowBlockIterNum - 1)
                     currM = rowRemainNum;
 
-                base_matmul_single_core_dev(signal_gm_tensor[forwardIterNum * BASE_COL_BLOCK - 2 * matOffset +
-                                                             rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
+                base_matmul_single_core_dev(
+                    signal_gm_tensor[forwardIterNum * BASE_COL_BLOCK - 2 * matOffset +
+                                     rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
                     workspace_gm_tensor[0],
                     out_gm_tensor[forwardIterNum * BASE_COL_BLOCK + rowBlockIdx * sigLen * 2 * BASE_COL_BLOCK],
-                    l1_base_a_tensor,
-                    l1_base_b_tensor,
-                    l0a_base_tensor,
-                    l0b_base_tensor,
-                    l0c_buf_tensor,
-                    currM,
+                    l1_base_a_tensor, l1_base_b_tensor, l0a_base_tensor, l0b_base_tensor, l0c_buf_tensor, currM,
                     remainSigLen,
-                    remainSigLen + 2 * matOffset,  // M, N, K
-                    batchCount,
-                    2 * sigLen,
-                    workspaceRowNum,
-                    workspaceColNum,
-                    batchCount,
-                    2 * sigLen,
-                    0,
-                    0,
-                    1,
-                    1);
+                    remainSigLen + 2 * matOffset, // M, N, K
+                    batchCount, 2 * sigLen, workspaceRowNum, workspaceColNum, batchCount, 2 * sigLen, 0, 0, 1, 1);
             }
         }
 
@@ -233,10 +177,10 @@ public:
 
 private:
 private:
-    __gm__ DTYPE *__restrict__ signal_gm{nullptr};
-    __gm__ DTYPE *__restrict__ kernel_gm{nullptr};
-    __gm__ DTYPE *__restrict__ out_gm{nullptr};
-    __gm__ DTYPE *__restrict__ workspace_gm{nullptr};
+    __gm__ DTYPE* __restrict__ signal_gm{nullptr};
+    __gm__ DTYPE* __restrict__ kernel_gm{nullptr};
+    __gm__ DTYPE* __restrict__ out_gm{nullptr};
+    __gm__ DTYPE* __restrict__ workspace_gm{nullptr};
 
     AscendC::GlobalTensor<DTYPE> signal_gm_tensor;
     AscendC::GlobalTensor<DTYPE> kernel_gm_tensor;
@@ -257,12 +201,6 @@ private:
     int64_t sigLen{0};
     int64_t kernelLen{0};
     int64_t batchCount{0};
-    uint32_t kernelMatOriM{0};
-    uint32_t kernelMatOriN{0};
-    uint32_t kernelMatOriK{0};
-    uint32_t kernelMatComputeM{0};
-    uint32_t kernelMatComputeN{0};
-    uint32_t kernelMatComputeK{0};
 };
 #endif
 
@@ -270,13 +208,14 @@ private:
 template <typename DTYPE = float, typename MM_OUT_DTYPE = float>
 class Conv1dAiv {
 public:
-    __aicore__ __attribute__((always_inline)) inline Conv1dAiv()
-    {}
+    __aicore__ __attribute__((always_inline)) inline Conv1dAiv() {}
 
-    __aicore__ __attribute__((always_inline)) inline void SetArgs(__gm__ uint8_t *__restrict__ sync,
-        __gm__ uint8_t *__restrict__ inTensor, __gm__ uint8_t *__restrict__ kernelTensor,
-        __gm__ uint8_t *__restrict__ outTensor, __gm__ uint8_t *__restrict__ workspace,
-        __gm__ uint8_t *__restrict__ tilingGm)
+    __aicore__ __attribute__((always_inline)) inline void SetArgs(__gm__ uint8_t* __restrict__ sync,
+                                                                  __gm__ uint8_t* __restrict__ inTensor,
+                                                                  __gm__ uint8_t* __restrict__ kernelTensor,
+                                                                  __gm__ uint8_t* __restrict__ outTensor,
+                                                                  __gm__ uint8_t* __restrict__ workspace,
+                                                                  __gm__ uint8_t* __restrict__ tilingGm)
     {
         SetFftsBaseAddr((uint64_t)sync);
         sub_block_idx = static_cast<uint64_t>(GetSubBlockidx());
@@ -284,20 +223,20 @@ public:
         SetMasknorm();
         SetVectorMask<int8_t>((uint64_t)-1, (uint64_t)-1);
 
-        signal_gm = reinterpret_cast<__gm__ DTYPE *>(inTensor);
-        kernel_gm = reinterpret_cast<__gm__ DTYPE *>(kernelTensor);
-        out_gm = reinterpret_cast<__gm__ DTYPE *>(outTensor);
-        workspace_gm = reinterpret_cast<__gm__ DTYPE *>(workspace);
+        signal_gm = reinterpret_cast<__gm__ DTYPE*>(inTensor);
+        kernel_gm = reinterpret_cast<__gm__ DTYPE*>(kernelTensor);
+        out_gm = reinterpret_cast<__gm__ DTYPE*>(outTensor);
+        workspace_gm = reinterpret_cast<__gm__ DTYPE*>(workspace);
 
-        signal_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(signal_gm));
-        kernel_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(kernel_gm));
-        out_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(out_gm));
-        workspace_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE *>(workspace_gm));
+        signal_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(signal_gm));
+        kernel_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(kernel_gm));
+        out_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(out_gm));
+        workspace_gm_tensor.SetGlobalBuffer(reinterpret_cast<__gm__ DTYPE*>(workspace_gm));
 
-        sigLen = (int64_t)(*((__gm__ int64_t *)tilingGm));
-        kernelLen = (int64_t)(*((__gm__ int64_t *)tilingGm + 1));
-        batchCount = (int64_t)(*((__gm__ int64_t *)tilingGm + 2));
-        dtype = (int64_t)(*((__gm__ int64_t *)tilingGm + 3));
+        sigLen = (int64_t)(*((__gm__ int64_t*)tilingGm));
+        kernelLen = (int64_t)(*((__gm__ int64_t*)tilingGm + 1));
+        batchCount = (int64_t)(*((__gm__ int64_t*)tilingGm + 2));
+        dtype = (int64_t)(*((__gm__ int64_t*)tilingGm + 3));
     }
 
     __aicore__ __attribute__((always_inline)) inline void Run()
@@ -329,10 +268,10 @@ public:
     }
 
 private:
-    __gm__ DTYPE *__restrict__ signal_gm{nullptr};
-    __gm__ DTYPE *__restrict__ kernel_gm{nullptr};
-    __gm__ DTYPE *__restrict__ out_gm{nullptr};
-    __gm__ DTYPE *__restrict__ workspace_gm{nullptr};
+    __gm__ DTYPE* __restrict__ signal_gm{nullptr};
+    __gm__ DTYPE* __restrict__ kernel_gm{nullptr};
+    __gm__ DTYPE* __restrict__ out_gm{nullptr};
+    __gm__ DTYPE* __restrict__ workspace_gm{nullptr};
 
     AscendC::GlobalTensor<DTYPE> signal_gm_tensor;
     AscendC::GlobalTensor<DTYPE> kernel_gm_tensor;
@@ -351,9 +290,11 @@ private:
 
 #endif
 
-extern "C" __global__ __aicore__ void convolve(__gm__ uint8_t *__restrict__ sync, __gm__ uint8_t *__restrict__ inTensor,
-    __gm__ uint8_t *__restrict__ kernelTensor, __gm__ uint8_t *__restrict__ outTensor,
-    __gm__ uint8_t *__restrict__ workspace, __gm__ uint8_t *__restrict__ tilingGm)
+extern "C" __global__ __aicore__ void convolve(__gm__ uint8_t* __restrict__ sync, __gm__ uint8_t* __restrict__ inTensor,
+                                               __gm__ uint8_t* __restrict__ kernelTensor,
+                                               __gm__ uint8_t* __restrict__ outTensor,
+                                               __gm__ uint8_t* __restrict__ workspace,
+                                               __gm__ uint8_t* __restrict__ tilingGm)
 {
     SetFftsBaseAddr((unsigned long)sync);
     SetAtomicnone();
@@ -365,7 +306,7 @@ extern "C" __global__ __aicore__ void convolve(__gm__ uint8_t *__restrict__ sync
     SetNdpara(1, 0, 0);
 #endif
 
-    int64_t dtype = (int64_t)(*((__gm__ int64_t *)tilingGm + 3));
+    int64_t dtype = (int64_t)(*((__gm__ int64_t*)tilingGm + 3));
     if (dtype == 0) {
         // complex64
 #ifdef __DAV_C220_CUBE__
