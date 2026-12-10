@@ -192,7 +192,7 @@ AspbStatus asdBlasStrmm(
 
 ## Constraints
 
-  - The number of input elements `m` and `n` is currently supported in the range [1, 8193].
+  - The dimension of the triangular matrix (`m` for side = ASDBLAS_SIDE_LEFT, `n` for side = ASDBLAS_SIDE_RIGHT) is currently supported in the range [1, INT32_MAX/2], and the other dimension is currently supported in the range [1, INT32_MAX].
   - When side = ASDBLAS_SIDE_LEFT, the operator input shapes are [m, m] and [m, n], and the output shape is [m, n].
   - When side = ASDBLAS_SIDE_RIGHT, the operator input shapes are [n, n] and [m, n], and the output shape is [m, n].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).

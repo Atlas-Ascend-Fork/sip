@@ -202,7 +202,7 @@ AspbStatus asdBlasCgemv(
 
 ## Constraints
 
-- The number of input elements m and n is currently supported in the range [1, 8193].
+- The number of input elements m and n is currently supported in the range [1, INT32_MAX/2].
 - The operator input matrix A is in column-major order. The input shapes are [m, n], [m], and [n], and the output shape is [m].
 - `lda` must satisfy `lda == m` (compact layout); any other value causes the call to return an error.
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
