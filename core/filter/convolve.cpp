@@ -7,6 +7,7 @@
  * INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT, MERCHANTABILITY, OR FITNESS FOR A PARTICULAR PURPOSE.
  * See LICENSE in the root of the software repository for the full text of the License.
  */
+#include <cstdint>
 #include "utils/assert.h"
 #include "log/log.h"
 #include "filter_api.h"
@@ -24,6 +25,27 @@ namespace AsdSip {
 constexpr uint64_t DIMS_ONE = 1;
 constexpr uint64_t DIMS_TWO = 2;
 constexpr uint64_t BASE_COL_BLOCK = 128;
+
+// kernelLen 上界（issue #760）：AIV 路径以固定 192KB UB 缓冲构造 kernel 矩阵，矩阵元素数
+// (BASE_COL_BLOCK + 2k - 2) * (BASE_COL_BLOCK + 4k - 4) 随 kernelLen 二次增长，元素宽度上界
+// 4B（DTYPE=float，complex64/complex32 两 dtype 的 kernel 矩阵均按 DTYPE 宽度写入 UB，见
+// ops/filter/convolve/convolve/kernel/convolve.cpp Conv1dAiv::Run 的 Duplicate/SetValue/
+// DataCopyExtParams），超限时越界写 UB 破坏相邻内存。按 HardwareInfo<ArchType::ASCEND_V220>::
+// ubSize（192KB，convolve 仅此单架构）除以 4B 最坏元素宽度收口：(2k+126)(4k+124) <= 49152
+// 解得 k <= 33（k=33 时 192x256=49152 恰好等于容量，k=34 时 194x260=50440 超限）；complex32
+// 场景（half，2B/元素，容量上限本可到 k=65）同步按 4B 最坏宽度收紧，与 getWorkspaceSize
+// （API 无 dtype 参数）保持单一口径。BASE_COL_BLOCK 调整时需同步重推本常量
+constexpr int64_t KERNEL_LEN_UB_LIMIT = 33;
+// 2*signalLen 承载上限（issue #762）：AIC 路径将 2*signalLen 以 uint32 形参传入
+// base_matmul_single_core_dev（M/N/K），matmul_base_impl.h 的 k_loop 按 int32 计算，
+// 2*signalLen 超 int32 正域时形参回绕或循环计数溢出为 0/负值，整轮 matmul 被跳过、
+// 输出静默错误且返回成功，故 signalLen 上界 = INT32_MAX / 2
+constexpr int64_t SIGNAL_LEN_CARRY_LIMIT = static_cast<int64_t>(INT32_MAX) / static_cast<int64_t>(DIMS_TWO);
+// batchCount 承载上限（issue #762）：AIC 路径 batchCount 以 uint32 形参传入 matmul 辅助函数
+// （leftRow/outRow），rowBlockIterNum = batchCount / BASE_COL_BLOCK 亦按 uint32 承载，超
+// 2^32-1 时分块轮数回绕、部分 batch 静默跳过；GM 偏移链路（rowBlockIdx * sigLen * 2 *
+// BASE_COL_BLOCK 等）均按 int64 求值，无需收紧
+constexpr int64_t BATCH_COUNT_CARRY_LIMIT = static_cast<int64_t>(UINT32_MAX);
 
 AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel, aclTensor* output,
                                asdConvolveMode_t mode, void* stream, void* workspace)
@@ -57,6 +79,20 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
     delete[] storageDims;
     storageDims = nullptr;
 
+    // 2*signalLen 承载上限校验（issue #762，与 asdConvolveGetWorkspaceSize 口径对齐）：
+    // AIC 路径将 2*signalLen 以 uint32 形参传入 matmul 辅助函数，过大时形参回绕或 k_loop
+    // int32 溢出，整轮 matmul 被跳过且返回成功
+    if (signalLen > SIGNAL_LEN_CARRY_LIMIT) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM) << "asdConvolve get too large signalLen: " << signalLen;
+        return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
+    // batchCount 承载上限校验（issue #762）：AIC 路径 batchCount 以 uint32 形参传入 matmul
+    // 辅助函数且 rowBlockIterNum 按 uint32 承载，超 2^32-1 时分块轮数回绕、部分 batch 静默跳过
+    if (batchCount > BATCH_COUNT_CARRY_LIMIT) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM) << "asdConvolve get too large batchCount: " << batchCount;
+        return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
+
     CHECK_STATUS_WITH_ACL_RETURN(
         aclGetStorageShape(static_cast<const aclTensor*>(kernel), &storageDims, &storageDimsNum),
         "asdConvolve: aclGetStorageShape");
@@ -74,6 +110,14 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
 
     delete[] storageDims;
     storageDims = nullptr;
+
+    // kernelLen UB 容量上界校验（issue #760，与 asdConvolveGetWorkspaceSize 口径一致）：
+    // AIV 路径以固定 192KB UB 缓冲构造 kernel 矩阵，kernelLen 过大时 Duplicate/SetValue
+    // 越界写 UB，推导见 KERNEL_LEN_UB_LIMIT 注释
+    if (kernelLen > KERNEL_LEN_UB_LIMIT) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM) << "asdConvolve get too large kernelLen: " << kernelLen;
+        return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
 
     // dtype 获取改走 ACL 查询接口（issue #572）：原对三张量裸解引用 GetDataType 取 dtype，
     // 其中 output 全程无任何 ACL 查询接口校验，调用方误传空指针/非法张量指针时宿主侧
@@ -123,6 +167,24 @@ AspbStatus asdConvolveGetWorkspaceSize(int64_t signalLen, int64_t kernelLen, siz
 {
     ASDSIP_ECHECK(signalLen > 0 && kernelLen > 0, "asdConvolveGetWorkspaceSize get invalid params",
                   AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    // 2*signalLen 承载上限校验（issue #762，与 asdConvolve 执行入口口径对齐）：AIC 路径将
+    // 2*signalLen 以 uint32 形参传入 matmul 辅助函数，过大时形参回绕或 k_loop int32 溢出，
+    // 整轮 matmul 被跳过且返回成功
+    if (signalLen > SIGNAL_LEN_CARRY_LIMIT) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM)
+            << "asdConvolveGetWorkspaceSize get too large signalLen: " << signalLen;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
+
+    // kernelLen UB 容量上界校验（issue #760，与 asdConvolve 执行入口口径一致）：AIV 路径以
+    // 固定 192KB UB 缓冲构造 kernel 矩阵，kernelLen 过大时 Duplicate/SetValue 越界写 UB，
+    // 推导见 KERNEL_LEN_UB_LIMIT 注释
+    if (kernelLen > KERNEL_LEN_UB_LIMIT) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM)
+            << "asdConvolveGetWorkspaceSize get too large kernelLen: " << kernelLen;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
 
     if (kernelLen > static_cast<int64_t>(SIZE_MAX / DIMS_TWO / DIMS_TWO)) {
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM)
