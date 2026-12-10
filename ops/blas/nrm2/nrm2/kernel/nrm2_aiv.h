@@ -217,6 +217,9 @@ __aicore__ inline void Nrm2AIV<T>::Process()
 
     uint32_t repeatTimes = this->calNum / this->maxDataCount;
     uint32_t remainNum = this->calNum % this->maxDataCount;
+    // DataCopyPad.blockLen 为 16 位字段，尾块 dataCount*4 超过 65535 会截断（issue #771），
+    // 尾块达到 maxCopyPadNum 时先拆一次非 pad 拷贝，与 sasum_aiv.h 同款守卫
+    uint32_t maxCopyPadNum = (UINT16_MAX + 1) / sizeof(T);
 
     uint32_t currOffset = this->startOffset;
 
@@ -227,7 +230,15 @@ __aicore__ inline void Nrm2AIV<T>::Process()
     }
 
     if (remainNum > 0) {
-        SingleIterationAligned(currOffset, remainNum);
+        if (remainNum >= maxCopyPadNum) {
+            SingleIteration(currOffset, maxCopyPadNum);
+            currOffset += maxCopyPadNum;
+            remainNum -= maxCopyPadNum;
+        }
+
+        if (remainNum > 0) {
+            SingleIterationAligned(currOffset, remainNum);
+        }
     }
     SetAtomicNone();
     SyncAll();

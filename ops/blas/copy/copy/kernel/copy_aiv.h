@@ -47,7 +47,7 @@ private:
     uint32_t startOffset = 0;
     uint32_t calNum = 0;
     uint32_t useCoreNum = 0;
-    uint32_t n = 0;  // total elements num(float32)
+    uint32_t n = 0; // total elements num(float32)
 
     int elementsPerRepeat = UB_BYTENUM_PER_REPEAT / BYTENUM_PER_FLOAT32;
     int elementsPerBlock = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT32;
@@ -61,10 +61,10 @@ __aicore__ inline void CopyAIV<T>::Init(GM_ADDR x, GM_ADDR y, GM_ADDR workSpace,
 
     ParseTilingData(tilingGm);
 
-    inGM.SetGlobalBuffer((__gm__ T *)x, this->n);
-    outGM.SetGlobalBuffer((__gm__ T *)y, this->n);
+    inGM.SetGlobalBuffer((__gm__ T*)x, this->n);
+    outGM.SetGlobalBuffer((__gm__ T*)y, this->n);
 
-    this->maxDataCount = 90 * 1024 / BYTENUM_PER_FLOAT32;  // 90kb / 4b
+    this->maxDataCount = 90 * 1024 / BYTENUM_PER_FLOAT32; // 90kb / 4b
 
     pipe.InitBuffer(inQueue, BUFFER_NUM, maxDataCount * sizeof(T));
 
@@ -74,14 +74,14 @@ __aicore__ inline void CopyAIV<T>::Init(GM_ADDR x, GM_ADDR y, GM_ADDR workSpace,
 template <typename T>
 __aicore__ inline void CopyAIV<T>::ParseTilingData(GM_ADDR tilingGm)
 {
-    auto tilingAddr = reinterpret_cast<__gm__ uint8_t *>(tilingGm);
+    auto tilingAddr = reinterpret_cast<__gm__ uint8_t*>(tilingGm);
 
-    this->n = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingAddr));
-    this->useCoreNum = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingAddr + sizeof(uint32_t)));
-    this->startOffset = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingAddr
-                                     + sizeof(uint32_t) * this->vecIdx + 2 * sizeof(uint32_t)));
-    this->calNum = (*(__gm__ uint32_t *)((__gm__ uint8_t *)tilingAddr + this->totalVecCoreNum * sizeof(uint32_t)
-                                     + sizeof(uint32_t) * this->vecIdx + 2 * sizeof(uint32_t)));
+    this->n = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingAddr));
+    this->useCoreNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingAddr + sizeof(uint32_t)));
+    this->startOffset = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingAddr + sizeof(uint32_t) * this->vecIdx +
+                                             2 * sizeof(uint32_t)));
+    this->calNum = (*(__gm__ uint32_t*)((__gm__ uint8_t*)tilingAddr + this->totalVecCoreNum * sizeof(uint32_t) +
+                                        sizeof(uint32_t) * this->vecIdx + 2 * sizeof(uint32_t)));
 }
 
 template <typename T>
@@ -133,6 +133,9 @@ __aicore__ inline void CopyAIV<T>::Process()
 
     uint32_t repeatTimes = this->calNum / this->maxDataCount;
     uint32_t remainNum = this->calNum % this->maxDataCount;
+    // DataCopyPad.blockLen 为 16 位字段，尾块 dataCount*4 超过 65535 会截断（issue #770），
+    // 尾块达到 maxCopyPadNum 时先拆一次非 pad 拷贝，与 sasum_aiv.h 同款守卫
+    uint32_t maxCopyPadNum = (UINT16_MAX + 1) / sizeof(T);
 
     uint32_t curOffset = this->startOffset;
 
@@ -142,9 +145,17 @@ __aicore__ inline void CopyAIV<T>::Process()
     }
 
     if (remainNum > 0) {
-        SingleIterationAligned(curOffset, remainNum);
+        if (remainNum >= maxCopyPadNum) {
+            SingleIteration(curOffset, maxCopyPadNum);
+            curOffset += maxCopyPadNum;
+            remainNum -= maxCopyPadNum;
+        }
+
+        if (remainNum > 0) {
+            SingleIterationAligned(curOffset, remainNum);
+        }
     }
     return;
 }
-}
-#endif  // COPY_AIV_H
+} // namespace Copy
+#endif // COPY_AIV_H
