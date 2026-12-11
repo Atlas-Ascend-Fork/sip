@@ -68,6 +68,9 @@ repos:
     rev: v1.0.6
     hooks:
       - id: oat-check
+        entry: python scripts/oat_check.py
+        additional_dependencies:
+          - "psutil>=5.9; sys_platform == 'win32'"
         pass_filenames: true
         stages: [pre-commit]
         verbose: true
