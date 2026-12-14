@@ -193,7 +193,7 @@ AspbStatus asdBlasStrmv(
 
 ## 约束说明
 
-  - 输入的元素个数n当前覆盖支持[1,8192]。
+  - 输入的元素个数n当前覆盖支持[1, 2^31-1]（`INT32_MAX`）。
   - 算子输入shape为[n,n]、[n]，输出shape为[n]。
   - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
   - 当前仅支持紧凑存储与单位步长：要求 lda == n、incx == 1，传入其他取值将返回 ACL_ERROR_INVALID_PARAM。

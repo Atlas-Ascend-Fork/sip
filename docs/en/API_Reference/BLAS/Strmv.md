@@ -180,7 +180,7 @@ AspbStatus asdBlasStrmv(
 
 ## Constraints
 
-  - The number of input elements `n` is currently supported in the range [1, 8192].
+  - The number of input elements `n` is currently supported in the range [1, 2^31-1] (`INT32_MAX`).
   - The input shapes of the operator are [n, n] and [n], and the output shape is [n].
   - The current version requires `lda = n` and `incx = 1`.
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).

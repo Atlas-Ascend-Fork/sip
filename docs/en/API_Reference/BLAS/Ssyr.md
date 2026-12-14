@@ -153,7 +153,7 @@ AspbStatus asdBlasSsyr(
 
 ## Constraints
 
-  - The number of input elements `n` is currently supported in the range [1, 16384].
+  - The number of input elements `n` is currently supported in the range [1, 2^31-1] (`INT32_MAX`). Note: the multi-block kernel path has a known numerical defect for `n` > 12160 (see issue #792), so large-`n` scenarios are not recommended for now.
   - The operator input shapes are [n] and [n, n], and the output shape is [n, n].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
