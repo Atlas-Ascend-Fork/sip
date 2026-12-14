@@ -1138,6 +1138,36 @@ AspbStatus InitMixRadixTWMatrix(FFTCoreType coreType, int64_t fftN, bool forward
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
+static void CalcMixRadixStepWorkspace(int64_t stepIndex, int64_t stepLen, int64_t batchPartLen, int64_t n0, int64_t n1,
+                                      int64_t n2, int64_t& maxBytes, int64_t& syncBytes)
+{
+    int32_t tileM0 = 0;
+    int32_t tileK0 = 0;
+    int32_t tileN0 = 0;
+    getTile(n1, (n2 > 1) ? n2 : n0, stepIndex, stepLen, tileM0, tileN0, tileK0);
+    int64_t n2Padding = ROUND(n2, tileN0);
+    int64_t tileK64 = (tileK0 == 0) ? 1 : static_cast<int64_t>(tileK0);
+    int64_t tileN64 = (tileN0 == 0) ? 1 : static_cast<int64_t>(tileN0);
+    int64_t batchLen = static_cast<int64_t>(L0AB_PINGPONG_BUFFER_LEN) * TWO_MUL / (tileK64 * tileN64);
+    batchLen += static_cast<int64_t>(batchLen == 0);
+    int64_t nowMaxBytes = 32;
+    if (stepIndex == 0 ||
+        (stepLen >= RADIX_LEN_FOUR_NUM && stepIndex < stepLen - RADIX_LEN_EVEN_NUM && stepIndex != 0)) {
+        nowMaxBytes = batchPartLen * n0 * TWO_MUL * n1 * n2Padding * K_SIZE_OF_FLOAT;
+    }
+    if (stepLen >= RADIX_LEN_THREE_NUM && stepIndex == stepLen - RADIX_LEN_EVEN_NUM) {
+        nowMaxBytes = batchPartLen * n0 * TWO_MUL * n1 * static_cast<int64_t>(tileN0) * K_SIZE_OF_FLOAT;
+    }
+    if (stepIndex == stepLen - 1) {
+        nowMaxBytes = batchPartLen * TWO_MUL * ROUND(n1, ROUND_16) * ROUND(n0, tileN0) * K_SIZE_OF_FLOAT;
+    }
+    nowMaxBytes = ROUND(nowMaxBytes, RADIX_ADDR_START);
+    int64_t nowSyncBytes = static_cast<int64_t>(20) * TWO_MUL * batchLen * static_cast<int64_t>(tileM0) *
+                           static_cast<int64_t>(tileN0) * K_SIZE_OF_FLOAT;
+    maxBytes = std::max(nowMaxBytes, maxBytes);
+    syncBytes = std::max(nowSyncBytes, syncBytes);
+}
+
 // to estimate workspace
 void InitMixRadixParam(int64_t parity, int64_t fftN, int64_t batchSize, std::vector<int64_t>& radixVecRef,
                        int64_t& workspaceInputSize, int64_t& workspaceOutputSize, int64_t& workspaceSyncSize,
@@ -1168,7 +1198,7 @@ void InitMixRadixParam(int64_t parity, int64_t fftN, int64_t batchSize, std::vec
         batchPartLen = tmpBatchSize;
     }
 
-    int64_t tmpWorkspaceMaxBytes = (stepLen == 1) ? 0 : batchPartLen * 2 * fftN * sizeof(float);
+    int64_t tmpWorkspaceMaxBytes = (stepLen == 1) ? 0 : batchPartLen * TWO_MUL * fftN * K_SIZE_OF_FLOAT;
     int64_t n0 = 1;
     int64_t tmpWorkspaceSyncBytes = 0;
     for (int64_t stepIndex = 0; stepIndex < stepLen; stepIndex++) {
@@ -1177,30 +1207,8 @@ void InitMixRadixParam(int64_t parity, int64_t fftN, int64_t batchSize, std::vec
             continue;
         }
         int64_t n2 = fftN / n1 / n0;
-        int32_t tileM0;
-        int32_t tileK0;
-        int32_t tileN0;
-        getTile(n1, (n2 > 1) ? n2 : n0, stepIndex, stepLen, tileM0, tileN0, tileK0);
-        int64_t N2_padding = ROUND(n2, tileN0);
-        int64_t batchLen = L0AB_PINGPONG_BUFFER_LEN * 2 / (tileK0 * tileN0);
-        batchLen += static_cast<int64_t>(batchLen == 0);
-        int64_t tmpNowWorkspaceMaxBytes = 32;
-        if (stepIndex == 0 ||
-            (stepLen >= RADIX_LEN_FOUR_NUM && stepIndex < stepLen - RADIX_LEN_EVEN_NUM && stepIndex != 0)) {
-            tmpNowWorkspaceMaxBytes = (batchPartLen * n0 * TWO_MUL * n1 * N2_padding) * sizeof(float);
-        }
-        if (stepLen >= RADIX_LEN_THREE_NUM && stepIndex == stepLen - RADIX_LEN_EVEN_NUM) {
-            tmpNowWorkspaceMaxBytes = batchPartLen * n0 * TWO_MUL * n1 * (tileN0) * sizeof(float);
-        }
-        if (stepIndex == stepLen - 1) {
-            tmpNowWorkspaceMaxBytes = batchPartLen * TWO_MUL * ROUND(n1, ROUND_16) * ROUND(n0, tileN0) * sizeof(float);
-        }
-        tmpNowWorkspaceMaxBytes = ROUND(tmpNowWorkspaceMaxBytes, RADIX_ADDR_START);
-        int64_t tmpNowWorkspaceSyncBytes = 20 * 2 * batchLen * tileM0 * tileN0 * sizeof(float);
-        tmpWorkspaceMaxBytes = tmpNowWorkspaceMaxBytes > tmpWorkspaceMaxBytes ? tmpNowWorkspaceMaxBytes :
-                                                                                tmpWorkspaceMaxBytes;
-        tmpWorkspaceSyncBytes = tmpNowWorkspaceSyncBytes > tmpWorkspaceSyncBytes ? tmpNowWorkspaceSyncBytes :
-                                                                                   tmpWorkspaceSyncBytes;
+        CalcMixRadixStepWorkspace(stepIndex, stepLen, batchPartLen, n0, n1, n2, tmpWorkspaceMaxBytes,
+                                  tmpWorkspaceSyncBytes);
         n0 *= n1;
     }
 
@@ -1209,7 +1217,7 @@ void InitMixRadixParam(int64_t parity, int64_t fftN, int64_t batchSize, std::vec
 
     workspaceSyncSize = ROUND(tmpWorkspaceSyncBytes, ROUND_32);
 
-    workspaceC2cOutputSize = ROUND(sizeof(std::complex<float>) * fftN * batchSize, ROUND_32);
+    workspaceC2cOutputSize = ROUND(static_cast<int64_t>(sizeof(std::complex<float>)) * fftN * batchSize, ROUND_32);
 
     workspaceAuxilSize = AUXILSIZE;
 }
