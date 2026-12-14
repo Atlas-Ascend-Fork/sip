@@ -50,6 +50,10 @@ AsdSip::AspbStatus Muls(const Mki::Tensor& inTensorA, float value, Mki::Tensor& 
     auto ret = aclnnMulsGetWorkspaceSize(inAclTensor, other, outAclTensor, &workspaceSize, &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMulsGetWorkspaceSize failed. ERROR: " << ret;
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+            executor = nullptr;
+        }
         aclDestroyTensor(inAclTensor);
         aclDestroyScalar(other);
         aclDestroyTensor(outAclTensor);
