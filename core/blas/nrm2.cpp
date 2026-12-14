@@ -35,7 +35,10 @@ AspbStatus asdBlasNrm2Impl(asdBlasHandle handle, const int64_t n, aclTensor* x, 
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
     int64_t xSize = scnrm == 1 ? *storageDims * ELEMENTS_EACH_COMPLEX64 : *storageDims;
-    if (xSize != n) {
+    // rank 精确收敛（issue #815）：原仅比对第 0 维时，[n,k] 首维恰为 n 的 rank>=2 输入
+    // 可通过校验，kernel 按参数 n 只处理存储区前 n 个元素并返回成功（输出静默错误）；
+    // 对齐 iamax issue #587 口径显式要求 1 维，正常路径零改动
+    if (nrm2StorageDimsNum != 1 || xSize != n) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasNrm2Impl get wrong x tensor num.";
@@ -55,7 +58,9 @@ AspbStatus asdBlasNrm2Impl(asdBlasHandle handle, const int64_t n, aclTensor* x, 
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasNrm2Impl get 0-dim tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
-    if (*storageDims != RESULT_SIZE) {
+    // result 侧同口径（issue #815）：result 传 [1,k] 二维张量同样仅比对首维即可静默通过，
+    // 显式要求 1 维 [1]
+    if (nrm2StorageDimsNum != 1 || *storageDims != RESULT_SIZE) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasNrm2Impl get wrong result tensor num.";

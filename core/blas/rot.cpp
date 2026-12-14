@@ -42,8 +42,13 @@ AspbStatus asdBlasRotImpl(OpParam::Rot::RotType rotType, asdBlasHandle handle, R
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasRotImpl get 0-dim tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
-    if (*storageDims * COMPLEX_NUM !=
-        implParam.elementCount) { // 先判空再解引用（issue #343）：0 维（标量）张量 dimsNum=0 且 dims 为空指针，
+    // rank 精确收敛（issue #815）：原仅比对第 0 维时，[n,k] 首维恰为 n 的 rank>=2 输入
+    // 可通过校验（n*COMPLEX_NUM 恰等于 2n 载荷域），kernel 按参数 n 只处理存储区前 n 个
+    // 复数元素并返回成功（输出静默错误）；对齐 iamax issue #587 口径显式要求 1 维，
+    // 正常路径零改动
+    if (rotStorageDimsNum != 1 ||
+        *storageDims * COMPLEX_NUM !=
+            implParam.elementCount) { // 先判空再解引用（issue #343）：0 维（标量）张量 dimsNum=0 且 dims 为空指针，
         // 对齐 asdInterpWithCoeff/convolve 的 #245 口径，正常路径零改动
         if (storageDims == nullptr || rotStorageDimsNum < 1) {
             delete[] storageDims;
@@ -71,7 +76,8 @@ AspbStatus asdBlasRotImpl(OpParam::Rot::RotType rotType, asdBlasHandle handle, R
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasRotImpl get 0-dim tensor.";
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
-    if (*storageDims * COMPLEX_NUM != implParam.elementCount) {
+    // y 侧同口径（issue #815）：y 与 x 同为旋转向量，rank>=2 的 [n,k] 同样静默通过
+    if (rotStorageDimsNum != 1 || *storageDims * COMPLEX_NUM != implParam.elementCount) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasRotImpl get wrong y tensor num.";
