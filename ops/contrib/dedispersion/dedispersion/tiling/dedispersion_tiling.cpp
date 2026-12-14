@@ -103,11 +103,17 @@ AsdSip::AspbStatus DedispersionTiling(const LaunchParam& launchParam, KernelInfo
     // 反例(nDm=128/40 核): 每组 3 个 DM -> 43 个 tile -> 40 块里 3 块跑 2 轮, 完工 = 6 个 DM,
     // 效率只有 53%; 按下面的 eff 判据改选每组 1~2 个, 实测 496 -> 696 Gelem/s(1.40×)。
     //   eff = 理想载荷(nDm*nTTiles/coreNum) / 实际载荷(波数 × 每组 DM 数)
+    // 枚举上界收紧为 min(nDm, coreNum)(issue #783): actual >= ideal 恒成立且取整数, dp=1 时
+    // actual = ceil(ideal) 已达整数下界, 即 eff 在 dp=1 处恒为全局最优, 更大 dp 不会带来严格
+    // 更优解; 超大 nDm(1e8+)按 [1, nDm] 全量枚举时 tiling 耗时达秒~分钟级, 收紧后固定为核数
+    // 量级, 选组结果不变。dTiles 用 uint64 计算: nDm 接近 uint32 上界时 (nDm + dp - 1) 会
+    // 回绕为 0 导致 waves 除零崩溃。
     uint32_t nDmPerBlk = 1;
     double bestEff = -1.0;
-    for (uint32_t dp = 1; dp <= nDm; ++dp) {
-        const uint32_t dTiles = (nDm + dp - 1) / dp;
-        const uint64_t tiles64 = static_cast<uint64_t>(dTiles) * static_cast<uint64_t>(nTTiles);
+    const uint32_t dpUpper = (nDm < coreNum) ? nDm : coreNum;
+    for (uint32_t dp = 1; dp <= dpUpper; ++dp) {
+        const uint64_t dTiles = (static_cast<uint64_t>(nDm) + dp - 1) / dp;
+        const uint64_t tiles64 = dTiles * static_cast<uint64_t>(nTTiles);
         const uint32_t blk = (tiles64 < coreNum) ? static_cast<uint32_t>(tiles64) : coreNum;
         const uint32_t waves = static_cast<uint32_t>((tiles64 + blk - 1) / blk);
         const double actual = static_cast<double>(waves) * static_cast<double>(dp);

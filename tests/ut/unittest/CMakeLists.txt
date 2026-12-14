@@ -100,6 +100,10 @@ add_library(test_src_dimrange_neg OBJECT
 add_library(test_src_blas_workspace_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/blas/blasworkspace/test_blas_workspace_negative.cpp)
 
+# DedispersionTiling 超大 nDm 枚举上界/uint32 回绕守卫用例（issue #783）
+add_library(test_src_dedispersion_tiling_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_tiling_bounds.cpp)
+
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/base/asd_mul TEST_SRC_ASD_MUL)
 add_library(test_src_asd_mul OBJECT ${TEST_SRC_ASD_MUL})
 
@@ -264,6 +268,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_thetensor_neg>
     $<TARGET_OBJECTS:test_src_blasplan_neg>
     $<TARGET_OBJECTS:test_src_blas_workspace_neg>
+    $<TARGET_OBJECTS:test_src_dedispersion_tiling_neg>
     $<TARGET_OBJECTS:test_src_dimrange_neg>
     # $<TARGET_OBJECTS:test_src_swaplast2axes>
     # $<TARGET_OBJECTS:test_src_function>
