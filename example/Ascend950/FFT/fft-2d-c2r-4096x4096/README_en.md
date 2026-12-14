@@ -36,4 +36,4 @@ bash run_perf.sh <device_id>   # Performance (--benchmark --perf)
 
 ## 5. Link Dependencies
 
-The `libascend_hal.so` library must be linked (full path: `$ASCEND_HOME_PATH/x86_64-linux/devlib/libascend_hal.so`).
+CMake selects `libascend_hal.so` for the host architecture from the CANN `devlib/linux/<arch>` or `devlib` directory.

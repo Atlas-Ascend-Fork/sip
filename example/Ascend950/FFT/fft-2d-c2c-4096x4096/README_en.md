@@ -64,5 +64,5 @@ bash run_perf.sh <device_id>
 
 ## 6. Link Dependencies
 
-The `libascend_hal.so` library must be linked (full path: `$ASCEND_HOME_PATH/x86_64-linux/devlib/libascend_hal.so`).
+CMake selects `libascend_hal.so` for the host architecture from the CANN `devlib/linux/<arch>` or `devlib` directory.
 This HAL library is a unified link dependency of Ascend. If it is missing, some misaligned data copies (such as `DataCopyPad<Compact>`) may fail silently.

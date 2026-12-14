@@ -65,5 +65,5 @@ bash run_perf.sh <device_id>
 
 ## 6. 链接依赖
 
-需链接 `libascend_hal.so`（全路径 `$ASCEND_HOME_PATH/x86_64-linux/devlib/libascend_hal.so`）。
+CMake 按主机架构在 CANN 的 `devlib/linux/<arch>` 或 `devlib` 中查找 `libascend_hal.so`。
 该 HAL 库为 Ascend 统一链接项，缺失时部分非对齐 data 搬运（如 `DataCopyPad<Compact>`）会静默出错。

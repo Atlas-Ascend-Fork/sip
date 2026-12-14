@@ -90,8 +90,20 @@ endif()
 
 # HAL 库路径按主机架构推导（对齐 fft-2d-r2c-4096x4096 写法与主 build.sh 的 ${HOSTTYPE}-linux 惯例），
 # 避免 aarch64 环境链接到不存在的 x86_64-linux 路径
-set(ASDSIP_HOST_ARCH_LINUX "x86_64-linux")
+set(ASDSIP_HOST_ARCH "x86_64")
 if(CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$")
-    set(ASDSIP_HOST_ARCH_LINUX "aarch64-linux")
+    set(ASDSIP_HOST_ARCH "aarch64")
 endif()
-target_link_libraries(fft_2d_c2c_500x50 PRIVATE $ENV{ASCEND_HOME_PATH}/${ASDSIP_HOST_ARCH_LINUX}/devlib/libascend_hal.so)
+# Search the active SDK on every configure, even after switching CANN versions.
+set(ASDSIP_HAL_DEVLIB $ENV{ASCEND_HOME_PATH}/${ASDSIP_HOST_ARCH}-linux/devlib)
+unset(ASDSIP_HAL_LIBRARY CACHE)
+find_library(ASDSIP_HAL_LIBRARY NAMES libascend_hal.so
+    PATHS ${ASDSIP_HAL_DEVLIB}/linux/${ASDSIP_HOST_ARCH} ${ASDSIP_HAL_DEVLIB}
+    NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+if(NOT ASDSIP_HAL_LIBRARY)
+    message(FATAL_ERROR
+        "CANN HAL for ${ASDSIP_HOST_ARCH} was not found. Checked:\n"
+        "  ${ASDSIP_HAL_DEVLIB}/linux/${ASDSIP_HOST_ARCH}/libascend_hal.so\n"
+        "  ${ASDSIP_HAL_DEVLIB}/libascend_hal.so")
+endif()
+target_link_libraries(fft_2d_c2c_500x50 PRIVATE ${ASDSIP_HAL_LIBRARY})

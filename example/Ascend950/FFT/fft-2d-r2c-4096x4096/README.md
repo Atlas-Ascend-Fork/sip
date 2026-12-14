@@ -38,5 +38,5 @@ bash run_perf.sh <device_id>   # 性能
 
 ## 5. 链接依赖
 
-需链接 `libascend_hal.so`（全路径 `$ASCEND_HOME_PATH/x86_64-linux/devlib/libascend_hal.so`）。
+CMake 按主机架构在 CANN 的 `devlib/linux/<arch>` 或 `devlib` 中查找 `libascend_hal.so`。
 S5 的 `DataCopyPad<Compact>` 非对齐裁剪依赖该 HAL，缺失时精度错误（MARE ~1.4e-1）。
