@@ -77,6 +77,11 @@ add_library(test_src_fft_zerodim_neg OBJECT
 add_library(test_src_fft_workspace_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/fft/fftworkspace/test_fft_workspace_negative.cpp)
 
+# dedispersion InferShape 输出形状与 dm 非有限值行为用例（issue #793 #794）
+add_library(test_src_dedispersion OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_infershape.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_dm_nonfinite.cpp)
+
 # TheTensor 移动赋值自赋值负向用例（issue #595）
 add_library(test_src_thetensor_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/base/thetensor/test_thetensor_negative.cpp)
@@ -255,6 +260,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_convolve_neg>
     $<TARGET_OBJECTS:test_src_fft_zerodim_neg>
     $<TARGET_OBJECTS:test_src_fft_workspace_neg>
+    $<TARGET_OBJECTS:test_src_dedispersion>
     $<TARGET_OBJECTS:test_src_thetensor_neg>
     $<TARGET_OBJECTS:test_src_blasplan_neg>
     $<TARGET_OBJECTS:test_src_blas_workspace_neg>

@@ -179,6 +179,8 @@ AspbStatus rsDedispersion(
 - nF、nT、nDm 均需大于等于1；out 的形状需与 (nDm, nT) 一致。
 - data、freq、dm、out 的数据类型必须一致且为FLOAT32；当前版本不支持FLOAT16/BFLOAT16。
 - freq 需按通道索引单调不减，否则计算结果无物理意义；参考通道固定取 freq[nF-1]。
+- dm 需为有限值（NaN/Inf 为非法输入）：dm 为 NaN/Inf 时对应 DM 行的全部频率通道偏移无定义，
+  输出该行整行为 0 且接口返回成功，调用方需保证输入数值域合法。
 - 偏移量按截断（trunc）取整，越界部分裁剪；调用方应与其它实现（如 PRESTO/dedisperse）保持同一取整口径。
 - 单次最多使用该芯片的全部向量核（Atlas A2训练系列产品为40个），blockDim 由 tiling 自动选取，无需在参数中指定。
 - 本算子不使用workspace。

@@ -55,7 +55,7 @@ protected:
                      return Status::FailStatus(ERROR_INVALID_VALUE));
         outTensors[0].desc.dtype = launchParam.GetOutTensor(0).desc.dtype;
         outTensors[0].desc.format = launchParam.GetOutTensor(0).desc.format;
-        outTensors[0].desc.dims = SVector<int64_t>{launchParam.GetInTensor(1).Numel(), dataTensor.desc.dims[1]};
+        outTensors[0].desc.dims = SVector<int64_t>{launchParam.GetInTensor(2).Numel(), dataTensor.desc.dims[1]};
 
         return Status::OkStatus();
     }
