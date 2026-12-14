@@ -144,7 +144,12 @@ static bool ReadBin(const std::string& path, std::vector<float>& data, size_t ex
         return false;
     }
     f.seekg(0, std::ios::end);
-    size_t bytes = static_cast<size_t>(f.tellg());
+    const std::streamoff rawBytes = f.tellg();
+    if (!f || rawBytes < 0) {
+        std::cerr << "Cannot stat size: " << path << std::endl;
+        return false;
+    }
+    const size_t bytes = static_cast<size_t>(rawBytes);
     f.seekg(0, std::ios::beg);
     if (bytes != expectedFloats * sizeof(float)) {
         std::cerr << "Size mismatch: " << path << " got " << bytes << "B, expected " << expectedFloats * sizeof(float)
@@ -153,6 +158,10 @@ static bool ReadBin(const std::string& path, std::vector<float>& data, size_t ex
     }
     data.resize(expectedFloats);
     f.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(bytes));
+    if (!f) {
+        std::cerr << "Read failed: " << path << std::endl;
+        return false;
+    }
     return true;
 }
 
