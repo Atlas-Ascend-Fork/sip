@@ -86,8 +86,8 @@ void IstftApplyNormalization(Tensor& out, int64_t normalization, int64_t signal,
     }
 }
 
-void Slice(Tensor& input, Tensor& out, int64_t dim, int64_t start, int64_t end, int64_t step, void* stream,
-           uint8_t* deviceBuffer)
+AspbStatus Slice(Tensor& input, Tensor& out, int64_t dim, int64_t start, int64_t end, int64_t step, void* stream,
+                 uint8_t* deviceBuffer)
 {
     input.desc.dtype = Mki::TensorDType::TENSOR_DTYPE_FLOAT;
     SVector<int64_t> originalShape = input.desc.dims;
@@ -119,19 +119,20 @@ void Slice(Tensor& input, Tensor& out, int64_t dim, int64_t start, int64_t end, 
         strides[i] = tmpStrides[i] * step;
     }
 
-    CheckOpStatus(AsStrided(input, out, tmpDims, strides, stream, start * strides[dim] * 2, deviceBuffer), "AsStrided");
+    return AsStrided(input, out, tmpDims, strides, stream, start * strides[dim] * 2, deviceBuffer);
 }
 
-void Expand(Tensor& input, Tensor& out, int64_t expandDim, int64_t expandDimValue, void* stream, uint8_t* deviceBuffer)
+AspbStatus Expand(Tensor& input, Tensor& out, int64_t expandDim, int64_t expandDimValue, void* stream,
+                  uint8_t* deviceBuffer)
 {
     SVector<int64_t> shape = input.desc.dims;
     std::vector<int64_t> strides = input.desc.strides;
     SVector<int64_t> expandStrides(strides.size(), 0);
     SVector<int64_t> expandShape(shape.size(), 0);
 
-    if (shape[expandDim] != 1) {
+    if (expandDim < 0 || static_cast<size_t>(expandDim) >= shape.size() || shape[expandDim] != 1) {
         ASDSIP_LOG(ERROR) << "invalid param! Expanded original dim should be 1.";
-        return;
+        return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
     // stirdeds
@@ -146,7 +147,7 @@ void Expand(Tensor& input, Tensor& out, int64_t expandDim, int64_t expandDimValu
     }
     expandShape[expandDim] = expandDimValue;
 
-    CheckOpStatus(AsStrided(input, out, expandShape, expandStrides, stream, 0, deviceBuffer), "AsStrided");
+    return AsStrided(input, out, expandShape, expandStrides, stream, 0, deviceBuffer);
 }
 
 void GetRealAndImagTensor(Tensor& complexTensor, Tensor& realTensor, Tensor& imagTensor, void* stream,
@@ -303,7 +304,7 @@ void ComputeWindowEnvelop(Tensor& window, Tensor& windowEnvelop, const IstftDesc
         window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {1, nFrames, nFft}, {nFrames * nFft, nFft, 1}, 0};
     expandWin.dataSize = static_cast<size_t>(nFrames) * static_cast<size_t>(nFft) * elemSize;
     expandWin.data = bufs.windowExpand;
-    Expand(windowSq, expandWin, 1, nFrames, stream, bufs.device);
+    CheckOpStatus(Expand(windowSq, expandWin, 1, nFrames, stream, bufs.device), "Expand");
 
     windowEnvelop.desc = {
         window.desc.dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {1, expectedLen}, {expectedLen, 1}, 0};
@@ -434,7 +435,7 @@ void FFTCoreIstftAny::Run(Tensor& input, Tensor& window, Tensor& output, void* s
 
     // 归一化
     CheckOpStatus(Div(y, windowEnvelop, y, stream, deviceBuffer), "Div");
-    Slice(y, output, DIM_SLICE, start, end, 1, stream, deviceBuffer);
+    CheckOpStatus(Slice(y, output, DIM_SLICE, start, end, 1, stream, deviceBuffer), "Slice");
 
     ASDSIP_LOG(INFO) << "FFTCoreAny run success.";
 }
