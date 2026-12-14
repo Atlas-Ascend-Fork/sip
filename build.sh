@@ -274,19 +274,13 @@ EOF
     rm -rf $CODE_ROOT/output/host
     rm -rf $CODE_ROOT/output/device/
 
-    # api.h 归档
-    chmod 755 -R $CODE_ROOT/scripts/install.sh
     cp $CODE_ROOT/scripts/install.sh $CODE_ROOT/output/
     cp $CODE_ROOT/scripts/set_env.sh $CODE_ROOT/output/
-
-
     chmod 755 -R $CODE_ROOT/output
 
     ARCH=`uname -m`
 
     mkdir -p $OUTPUT_DIR/scripts
-    cp $CODE_ROOT/scripts/install.sh $OUTPUT_DIR
-    cp $CODE_ROOT/scripts/set_env.sh $OUTPUT_DIR
     cp $CODE_ROOT/scripts/uninstall.sh $OUTPUT_DIR/scripts
     cp $CODE_ROOT/scripts/filelist.csv $OUTPUT_DIR/scripts
     # 收编的 ops-fft 制品登记进 filelist.csv, 否则 --uninstall 按 csv 清理会遗留孤儿文件
@@ -306,16 +300,26 @@ EOF
     sed -i "s!LOG_PATH_PLACEHOLDER!${LOG_PATH}!" $OUTPUT_DIR/scripts/uninstall.sh
     sed -i "s!LOG_NAME_PLACEHOLDER!${LOG_NAME}!" $OUTPUT_DIR/scripts/uninstall.sh
 
+    local run_file=$RUN_OUTPUT_DIR/Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run
     makeself_dir=${ASCEND_HOME_PATH}/toolkit/tools/op_project_templates/ascendc/customize/cmake/util/makeself
-    $makeself_dir/makeself.sh --header $makeself_dir/makeself-header.sh \
-        --help-header $CODE_ROOT/scripts/help.info --pigz --complevel 4 --nomd5 --sha256 --chown \
-        $CODE_ROOT/output $OUTPUT_DIR/Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run ASCEND_SIP_RUN_PACKAGE ./install.sh
+    (
+        # Keep spaces and wildcards in --output literal only while writing the archive.
+        IFS=
+        set -f
+        mkdir -p -- $RUN_OUTPUT_DIR
+        $makeself_dir/makeself.sh --header $makeself_dir/makeself-header.sh \
+            --help-header $CODE_ROOT/scripts/help.info --pigz --complevel 4 --nomd5 --sha256 --chown \
+            $OUTPUT_DIR $run_file ASCEND_SIP_RUN_PACKAGE ./install.sh
+    )
 
-    echo "Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run is successfully generated in $OUTPUT_DIR"
+    echo "Run package generated at $run_file"
 }
 
 function fn_compile_and_pack()
 {
+    # Only the archive destination is configurable. CMake installs to output/.
+    RUN_OUTPUT_DIR=$OUTPUT_DIR
+    OUTPUT_DIR=$CODE_ROOT/output
     cmake $1 $2
     # 并行度: 默认 CPU 全核; ccec kernel 编译内存占用较高, 可用 BUILD_JOBS 显式上限保护
     local jobs="${BUILD_JOBS:-$(nproc)}"
@@ -967,7 +971,7 @@ function help_info() {
     echo "--ut                           编译执行单元测试用例."
     echo
     echo "options:"
-    echo "--output=<dir>               指定编译输出目录，默认为sip/output目录."
+    echo "--output=<dir>               指定 .run 安装包输出目录，默认为 sip/output 目录."
     echo "--use_cxx11_abi=0            设置-D_GLIBCXX_USE_CXX11_ABI=0 (默认选项)."
     echo "--use_cxx11_abi=1            设置-D_GLIBCXX_USE_CXX11_ABI=1."
     echo "--use_ops_fft                开启 ops-fft 联合构建(默认不构建), 制品由源码级联编译产出."
