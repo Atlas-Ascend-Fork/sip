@@ -240,4 +240,70 @@ TEST(TestBlasStrmvPlanGuard, RejectNMismatch)
               AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 }
 
+// 精确 shape 校验负向用例（issue #798）：A 传入 1 维 [n*n]（dims[0]=n*n != n 但元素数
+// 恰好匹配）时，tiling 原以 dims[0] 充当矩阵阶，kernel 按错误大阶对 A/workspace/x
+// 越界读写且返回成功；修复后应被精确 shape 校验拦截返回 ACL_ERROR_OP_INPUT_NOT_MATCH
+TEST(TestBlasStrmvShapeGuard, RejectRank1A)
+{
+    MkiRtStream stream = OpTestInit(0);
+    const int64_t n = 4;
+    std::vector<float> xHost(n, 1.0f);
+    std::vector<float> aHost(n * n, 1.0f);
+    aclTensor* aclX = nullptr;
+    aclTensor* aclA = nullptr;
+    void* xAddr = nullptr;
+    void* aAddr = nullptr;
+    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n}, &xAddr, aclDataType::ACL_FLOAT, &aclX), 0);
+    ASSERT_EQ(CreateAclTensor(aHost, std::vector<int64_t>{n * n}, &aAddr, aclDataType::ACL_FLOAT, &aclA), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(
+        asdBlasMakeStrmvPlan(handle, asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER, asdBlasOperation_t::ASDBLAS_OP_N, n),
+        AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasStrmv(handle, asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER, asdBlasOperation_t::ASDBLAS_OP_N,
+                           asdBlasDiagType_t::ASDBLAS_DIAG_NON_UNIT, n, aclA, n, aclX, 1),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+
+    asdBlasDestroy(handle);
+    aclDestroyTensor(aclX);
+    aclDestroyTensor(aclA);
+    aclrtFree(xAddr);
+    aclrtFree(aAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+// x 传入 2 维 [n,1]（元素数恰好 n）同被精确 shape 校验拦截
+TEST(TestBlasStrmvShapeGuard, RejectRank2X)
+{
+    MkiRtStream stream = OpTestInit(0);
+    const int64_t n = 4;
+    std::vector<float> xHost(n, 1.0f);
+    std::vector<float> aHost(n * n, 1.0f);
+    aclTensor* aclX = nullptr;
+    aclTensor* aclA = nullptr;
+    void* xAddr = nullptr;
+    void* aAddr = nullptr;
+    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n, 1}, &xAddr, aclDataType::ACL_FLOAT, &aclX), 0);
+    ASSERT_EQ(CreateAclTensor(aHost, std::vector<int64_t>{n, n}, &aAddr, aclDataType::ACL_FLOAT, &aclA), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(
+        asdBlasMakeStrmvPlan(handle, asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER, asdBlasOperation_t::ASDBLAS_OP_N, n),
+        AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasStrmv(handle, asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER, asdBlasOperation_t::ASDBLAS_OP_N,
+                           asdBlasDiagType_t::ASDBLAS_DIAG_NON_UNIT, n, aclA, n, aclX, 1),
+              AsdSip::ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+
+    asdBlasDestroy(handle);
+    aclDestroyTensor(aclX);
+    aclDestroyTensor(aclA);
+    aclrtFree(xAddr);
+    aclrtFree(aAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
 } // namespace

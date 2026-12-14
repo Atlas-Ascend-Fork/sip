@@ -1,4 +1,3 @@
-
 /**
  * Copyright (c) 2025 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
@@ -21,28 +20,31 @@ using namespace Mki;
 
 constexpr uint32_t CORE_SPLIT_NUM = 128;
 
-AsdSip::AspbStatus StrmvTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AsdSip::AspbStatus StrmvTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
-    void *tilingData = kernelInfo.GetTilingHostAddr();
+    void* tilingData = kernelInfo.GetTilingHostAddr();
 
-    StrmvTilingData *tilingDataPtr = (StrmvTilingData *)(tilingData);
+    StrmvTilingData* tilingDataPtr = (StrmvTilingData*)(tilingData);
 
     ASDSIP_CHECK(tilingData != nullptr, "tilingDataPtr should not be empty",
-              return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     uint32_t cubeCoreNum = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
 
-    const TensorDesc &inTensor = launchParam.GetInTensor(1).desc;
-    uint32_t matSizeN = inTensor.dims.at(0);  // 阶
-    uint32_t m0 = CORE_SPLIT_NUM;             // 128 分核
+    // 矩阵阶改用入口已校验的 API 参数（issue #798）：host 入口 StrmvShapeCheck 已精确
+    // 校验 A 为 2 维 [n,n] 且 StrmvCheckAndMapParam 强制 lda == n，param.lda 即校验后的
+    // 矩阵阶 n；原取 inTensor.dims.at(0) 在维度校验缺失时（1 维 [n*n] 输入 dims[0]=n*n）
+    // kernel 按错误大阶访存，对 A/workspace/x 越界读写，tiling 不再依赖未校验的张量维度
+    OpParam::Strmv param = AnyCast<OpParam::Strmv>(launchParam.GetParam());
+    uint32_t matSizeN = param.lda; // 阶
+    uint32_t m0 = CORE_SPLIT_NUM;  // 128 分核
     uint32_t m0TileNumOfM = (matSizeN + m0 - 1) / m0;
-    uint32_t usedCubeCoreNum = m0TileNumOfM;  // 需要的cube core 个数
+    uint32_t usedCubeCoreNum = m0TileNumOfM; // 需要的cube core 个数
     usedCubeCoreNum = usedCubeCoreNum < cubeCoreNum ? usedCubeCoreNum : cubeCoreNum;
     if (usedCubeCoreNum == 0) {
         usedCubeCoreNum = 1;
     }
 
-    OpParam::Strmv param = AnyCast<OpParam::Strmv>(launchParam.GetParam());
     uint32_t lda = param.lda;
     uint32_t incx = param.incx;
 
@@ -55,10 +57,10 @@ AsdSip::AspbStatus StrmvTiling(const LaunchParam &launchParam, KernelInfo &kerne
     tilingDataPtr->m0 = m0;
 
     int64_t defaultWorkspaceSize = 1024;
-    kernelInfo.SetBlockDim(usedCubeCoreNum);  // 16 * 16 matmul
+    kernelInfo.SetBlockDim(usedCubeCoreNum); // 16 * 16 matmul
     kernelInfo.GetScratchSizes().push_back(defaultWorkspaceSize);
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
-}
+} // namespace AsdSip

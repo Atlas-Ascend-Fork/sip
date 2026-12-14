@@ -38,8 +38,13 @@ AspbStatus StrmvShapeCheck(struct StrmvTensorParam parm, const int64_t n)
     // 维度数校验：0 维张量（dims 为空）会使 tiling 层 dims.at(0) 抛 std::out_of_range（issue #139）
     SIP_OP_CHECK_INVALID_SHAPE(parm.A, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
     SIP_OP_CHECK_INVALID_SHAPE(parm.x, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(parm.A, n * n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
-    SIP_OP_CHECK_NUM_NOT_MATCH(parm.x, n, ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    // 秩与逐维 shape 精确收敛（issue #798）：tiling 层以 A 张量的 dims[0] 充当矩阵阶驱动
+    // kernel 全部访存（按 M×M、stride=lda 读 A，拷 M 个结果回 x），原仅按 numel 匹配时
+    // 1 维 [n*n] 这类 dims[0] != n 但元素数恰为 n*n 的输入可通过校验，kernel 按错误大阶
+    // 执行，对 A/workspace/x 三块内存越界读写且返回成功；对齐 ssyr/ssyr2 的精确 shape
+    // 口径，显式要求 A 为 2 维 [n,n]、x 为 1 维 [n]，正常路径零改动
+    SIP_OP_CHECK_SHAPE_NOT_MATCH(parm.A, (std::vector<int64_t>{n, n}), ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
+    SIP_OP_CHECK_SHAPE_NOT_MATCH(parm.x, (std::vector<int64_t>{n}), ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH);
     return ErrorType::ACL_SUCCESS;
 }
 
