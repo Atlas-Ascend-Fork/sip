@@ -12,6 +12,11 @@ add_subdirectory(convolve)
 
 set(operations_objects ${operations_objects} ${ops_objects} PARENT_SCOPE)
 
+# An architecture can have no device kernels in this category.
+if(NOT BINARY_SRC_LIST)
+    return()
+endif()
+
 set_source_files_properties(${BINARY_SRC_LIST} PROPERTIES GENERATED TRUE)
 
 add_custom_command(

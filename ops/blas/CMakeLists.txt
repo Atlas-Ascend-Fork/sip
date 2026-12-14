@@ -41,6 +41,11 @@ add_subdirectory(smatinv_batched)
 message("blas ops_objects: ${ops_objects}")
 set(operations_objects ${operations_objects} ${ops_objects} ops_common_tiling PARENT_SCOPE)
 
+# An architecture can have no device kernels in this category.
+if(NOT BINARY_SRC_LIST)
+    return()
+endif()
+
 set_source_files_properties(${BINARY_SRC_LIST} PROPERTIES GENERATED TRUE)
 message("BINARY_SRC_LIST: ${BINARY_SRC_LIST}")
 message("BINARY_TARGET_LIST: ${BINARY_TARGET_LIST}")
