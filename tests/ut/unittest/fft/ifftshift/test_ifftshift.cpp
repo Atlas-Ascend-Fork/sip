@@ -150,9 +150,11 @@ void RunIfftShiftOpCase(const std::string& dataDir, size_t caseIdx, int64_t row,
         constexpr int REPEAT = 10;
         auto t0 = std::chrono::steady_clock::now();
         for (int i = 0; i < REPEAT; i++) {
-            (void)asdIfftShift(row, col, batch, dist, scale, aclInput, aclOutput, aclStream, nullptr);
+            opStatus = asdIfftShift(row, col, batch, dist, scale, aclInput, aclOutput, aclStream, nullptr);
+            ASSERT_EQ(opStatus, AsdSip::ErrorType::ACL_SUCCESS);
         }
-        (void)aclrtSynchronizeStream(aclStream);
+        ret = aclrtSynchronizeStream(aclStream);
+        ASSERT_EQ(ret, ::ACL_SUCCESS);
         auto t1 = std::chrono::steady_clock::now();
         double avgMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / REPEAT;
         double bytesMoved = (static_cast<double>(inElems) + static_cast<double>(outElems)) *
