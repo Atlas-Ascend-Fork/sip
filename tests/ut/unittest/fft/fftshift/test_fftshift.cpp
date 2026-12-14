@@ -95,6 +95,30 @@ int GenerateGoldenViaPipe(const std::string& dataDir, size_t caseIdx, int64_t ro
     return pclose(pipe);
 }
 
+void BenchmarkFftShiftSteadyState(size_t caseIdx, int64_t row, int64_t col, int64_t batch, int64_t dist,
+                                  int64_t inElems, int64_t outElems, aclTensor* aclInput, aclTensor* aclOutput,
+                                  aclrtStream aclStream)
+{
+    constexpr int REPEAT = 10;
+    auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < REPEAT; i++) {
+        AspbStatus repeatStatus = asdFftShift(row, col, batch, dist, aclInput, aclOutput, aclStream, nullptr);
+        EXPECT_EQ(repeatStatus, AsdSip::ErrorType::ACL_SUCCESS);
+        if (repeatStatus != AsdSip::ErrorType::ACL_SUCCESS) {
+            break;
+        }
+    }
+    auto syncRet = aclrtSynchronizeStream(aclStream);
+    EXPECT_EQ(syncRet, ::ACL_SUCCESS);
+    auto t1 = std::chrono::steady_clock::now();
+    double avgMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / REPEAT;
+    double bytesMoved = (static_cast<double>(inElems) + static_cast<double>(outElems)) *
+                        static_cast<double>(sizeof(std::complex<float>));
+    std::cout << "[TIMING] case " << caseIdx << " (" << row << "x" << col << "x" << batch << ", " << outElems
+              << " elems): op avg " << avgMs << " ms/call over " << REPEAT << " calls, " << (bytesMoved / 1e9)
+              << " GB moved/call, effective BW " << (bytesMoved / (avgMs * 1e-3) / 1e9) << " GB/s" << std::endl;
+}
+
 // 算子执行 + 与 numpy golden 的二进制一致校验（进程内完成，与其他 FFT UT 一致）
 void RunFftShiftOpCase(const std::string& dataDir, size_t caseIdx, int64_t row, int64_t col, int64_t batch,
                        int64_t dist)
@@ -139,21 +163,7 @@ void RunFftShiftOpCase(const std::string& dataDir, size_t caseIdx, int64_t row, 
     ASSERT_EQ(ret, ::ACL_SUCCESS);
     // Steady-state NPU execution time: relaunch the op with the SAME tensors
     // (no re-allocation, kernel-args cache issue does not apply).
-    {
-        constexpr int REPEAT = 10;
-        auto t0 = std::chrono::steady_clock::now();
-        for (int i = 0; i < REPEAT; i++) {
-            (void)asdFftShift(row, col, batch, dist, aclInput, aclOutput, aclStream, nullptr);
-        }
-        (void)aclrtSynchronizeStream(aclStream);
-        auto t1 = std::chrono::steady_clock::now();
-        double avgMs = std::chrono::duration<double, std::milli>(t1 - t0).count() / REPEAT;
-        double bytesMoved = (static_cast<double>(inElems) + static_cast<double>(outElems)) *
-                            static_cast<double>(sizeof(std::complex<float>));
-        std::cout << "[TIMING] case " << caseIdx << " (" << row << "x" << col << "x" << batch << ", " << outElems
-                  << " elems): op avg " << avgMs << " ms/call over " << REPEAT << " calls, " << (bytesMoved / 1e9)
-                  << " GB moved/call, effective BW " << (bytesMoved / (avgMs * 1e-3) / 1e9) << " GB/s" << std::endl;
-    }
+    BenchmarkFftShiftSteadyState(caseIdx, row, col, batch, dist, inElems, outElems, aclInput, aclOutput, aclStream);
 
     aclDestroyTensor(aclInput);
     aclDestroyTensor(aclOutput);
