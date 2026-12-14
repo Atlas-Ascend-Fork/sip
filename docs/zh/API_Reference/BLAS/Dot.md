@@ -204,7 +204,8 @@ AspbStatus asdBlasCdotc(
 
 ## 约束说明
 
-  - 输入的元素个数n当前覆盖支持[1,6.71e+06]。
+  - `asdBlasSdot` 的输入元素个数 `n` 支持范围为[1, 2^31-1]（`INT32_MAX`）。
+  - `asdBlasCdotu` 和 `asdBlasCdotc` 的输入复数元素个数 `n` 支持范围为[1, (2^31-1)/2]（`INT32_MAX / 2`）；每个复数元素在底层按两个 `FLOAT32` 元素承载。
   - 算子输入shape为[n]，输出shape为[1]。
   - 算子实际计算时，不支持ND高维度运算（不支持维度≥3的运算）。
 

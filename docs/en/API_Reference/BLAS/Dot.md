@@ -189,7 +189,8 @@ AspbStatus asdBlasCdotc(
 
 ## Constraints
 
-  - The number of input elements `n` is currently supported in the range [1, 6.71e+06].
+  - `asdBlasSdot` supports `n` in the range [1, 2^31-1] (`INT32_MAX`).
+  - `asdBlasCdotu` and `asdBlasCdotc` support `n` in the range [1, (2^31-1)/2] (`INT32_MAX / 2`); each complex element is carried as two `FLOAT32` elements internally.
   - The operator's input shape is [n], and the output shape is [1].
   - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 

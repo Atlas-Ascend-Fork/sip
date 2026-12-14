@@ -136,7 +136,7 @@ AspbStatus asdBlasCaxpy(
 
 ## Constraints
 
-- The number of input elements `n` is currently supported in the range [1, 6.71e+06].
+- The number of input elements `n` is currently supported in the range [1, INT32_MAX/2]; each complex element is carried as two `FLOAT32` elements internally.
 - The operator input shapes are [n] and [n], and the output shape is [n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 

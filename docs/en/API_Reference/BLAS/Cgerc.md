@@ -161,7 +161,7 @@ AspbStatus asdBlasCgerc(
 
 ## Constraints
 
-- The number of input elements `m` and `n` is currently supported in the range [1, 8192].
+- The number of input elements `m` and `n` is currently supported in the range [1, INT32_MAX/2]; each complex element is carried as two `FLOAT32` elements internally.
 - The operator input shapes are [m], [n], and [m, n], and the output shape is [m, n].
 - During actual computation, the operator does not support high-dimensional ND operations (dimensions ≥ 3).
 
