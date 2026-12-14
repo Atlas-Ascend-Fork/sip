@@ -18,10 +18,37 @@ using namespace Mki;
 using namespace AsdSip;
 
 namespace AsdSip {
+namespace {
+void DestroyAclTensorSafe(aclTensor*& tensor)
+{
+    if (tensor != nullptr) {
+        aclDestroyTensor(tensor);
+        tensor = nullptr;
+    }
+}
+
+struct MatMulAclTensors {
+    aclTensor* inA = nullptr;
+    aclTensor* inB = nullptr;
+    aclTensor* out = nullptr;
+
+    MatMulAclTensors() = default;
+    MatMulAclTensors(const MatMulAclTensors&) = delete;
+    MatMulAclTensors& operator=(const MatMulAclTensors&) = delete;
+
+    ~MatMulAclTensors()
+    {
+        DestroyAclTensorSafe(inA);
+        DestroyAclTensorSafe(inB);
+        DestroyAclTensorSafe(out);
+    }
+};
+} // namespace
+
 AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outTensor, int m, int k, int n,
                   void* stream, uint8_t* deviceBuffer)
 {
-    ASDSIP_CHECK(m > 0 && k > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
+    ASDSIP_CHECK(m > 0 && k > 0 && n > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
 
     SVector<int64_t> dims = inATensor.desc.dims;
     ASDSIP_CHECK(dims.size() > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
@@ -31,35 +58,28 @@ AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outT
     int8_t cubeMathType = 0;
     uint64_t workspaceSize = 0;
     aclOpExecutor* executor = nullptr;
-    aclTensor* inAAclTensor = nullptr;
-    aclTensor* inBAclTensor = nullptr;
-    aclTensor* outAclTensor = nullptr;
-    toAclTensor(inATensor, inAAclTensor);
-    if (inAAclTensor == nullptr) {
+    MatMulAclTensors tensors;
+
+    toAclTensor(inATensor, tensors.inA);
+    if (tensors.inA == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert in mki A tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    toAclTensor(inBTensor, inBAclTensor);
-    if (inBAclTensor == nullptr) {
-        aclDestroyTensor(inAAclTensor);
+    toAclTensor(inBTensor, tensors.inB);
+    if (tensors.inB == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert in mki B tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    toAclTensor(outTensor, outAclTensor);
-    if (outAclTensor == nullptr) {
-        aclDestroyTensor(inAAclTensor);
-        aclDestroyTensor(inBAclTensor);
+    toAclTensor(outTensor, tensors.out);
+    if (tensors.out == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert out mki out tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    auto ret = aclnnMatmulGetWorkspaceSize(inAAclTensor, inBAclTensor, outAclTensor, cubeMathType, &workspaceSize,
+    auto ret = aclnnMatmulGetWorkspaceSize(tensors.inA, tensors.inB, tensors.out, cubeMathType, &workspaceSize,
                                            &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMatmulGetWorkspaceSize failed. ERROR: " << ret;
-        aclDestroyTensor(inAAclTensor);
-        aclDestroyTensor(inBAclTensor);
-        aclDestroyTensor(outAclTensor);
         if (executor != nullptr) {
             aclDestroyAclOpExecutor(executor);
             executor = nullptr;
@@ -67,18 +87,21 @@ AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outT
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
+    if (workspaceSize > 0 && deviceBuffer == nullptr) {
+        ASDSIP_LOG(ERROR) << "deviceBuffer is null while workspaceSize is " << workspaceSize;
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+            executor = nullptr;
+        }
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
+
     ret = aclnnMatmul(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMatmul failed. ERROR: " << ret;
-        aclDestroyTensor(inAAclTensor);
-        aclDestroyTensor(inBAclTensor);
-        aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyTensor(inAAclTensor);
-    aclDestroyTensor(inBAclTensor);
-    aclDestroyTensor(outAclTensor);
     ASDSIP_LOG(INFO) << "Execute MatMul success.";
     return ErrorType::ACL_SUCCESS;
 }
