@@ -309,14 +309,20 @@ int main(int argc, char** argv)
 
         const int64_t dist = n1rt * n2rt;
         const double invScale = 1.0 / static_cast<double>(dist);
-        aclrtEvent eS0;
-        aclrtEvent eS1;
-        aclrtEvent eI0;
-        aclrtEvent eI1;
-        aclrtCreateEvent(&eS0);
-        aclrtCreateEvent(&eS1);
-        aclrtCreateEvent(&eI0);
-        aclrtCreateEvent(&eI1);
+        aclrtEvent eS0 = nullptr;
+        aclrtEvent eS1 = nullptr;
+        aclrtEvent eI0 = nullptr;
+        aclrtEvent eI1 = nullptr;
+        if (aclrtCreateEvent(&eS0) != ::ACL_SUCCESS || aclrtCreateEvent(&eS1) != ::ACL_SUCCESS ||
+            aclrtCreateEvent(&eI0) != ::ACL_SUCCESS || aclrtCreateEvent(&eI1) != ::ACL_SUCCESS) {
+            printf("[2drtf] aclrtCreateEvent failed\n");
+            for (aclrtEvent ev : {eS0, eS1, eI0, eI1}) {
+                if (ev != nullptr) {
+                    aclrtDestroyEvent(ev);
+                }
+            }
+            return 1;
+        }
         double sumShift = 0.0;
         double sumIshift = 0.0;
         printf("[2drtf] n1=%ld n2=%ld batch=%ld rounds=%ld device=%d invScale=%g\n", (long)n1rt, (long)n2rt,
@@ -489,14 +495,20 @@ int main(int argc, char** argv)
         }
         asdFftSetStream(hF, aclStream);
         asdFftSetStream(hI, aclStream);
-        aclrtEvent evtM0;
-        aclrtEvent evtM1;
-        aclrtEvent evtN0;
-        aclrtEvent evtN1;
-        aclrtCreateEvent(&evtM0);
-        aclrtCreateEvent(&evtM1);
-        aclrtCreateEvent(&evtN0);
-        aclrtCreateEvent(&evtN1);
+        aclrtEvent evtM0 = nullptr;
+        aclrtEvent evtM1 = nullptr;
+        aclrtEvent evtN0 = nullptr;
+        aclrtEvent evtN1 = nullptr;
+        if (aclrtCreateEvent(&evtM0) != ::ACL_SUCCESS || aclrtCreateEvent(&evtM1) != ::ACL_SUCCESS ||
+            aclrtCreateEvent(&evtN0) != ::ACL_SUCCESS || aclrtCreateEvent(&evtN1) != ::ACL_SUCCESS) {
+            printf("[2drt] aclrtCreateEvent failed\n");
+            for (aclrtEvent ev : {evtM0, evtM1, evtN0, evtN1}) {
+                if (ev != nullptr) {
+                    aclrtDestroyEvent(ev);
+                }
+            }
+            return 1;
+        }
         double sumM = 0.0;
         double sumN = 0.0;
         double sumGap = 0.0;
