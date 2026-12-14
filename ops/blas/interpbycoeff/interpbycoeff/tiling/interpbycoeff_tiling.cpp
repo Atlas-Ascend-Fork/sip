@@ -83,6 +83,33 @@ bool InterpByCoeffTCubeTiling(uint8_t* tilingData, int32_t tilingKey)
     return true;
 }
 
+namespace {
+bool ValidateInterpByCoeffParam(const AsdSip::OpParam::InterpByCoeff& param)
+{
+    return param.batch > 0 && param.rsNum > 0 && param.totalSubcarrier > 0 && param.interpLength > 0;
+}
+
+void ComputeTailBatchSplit(int32_t totalSubcarrier, int32_t cubeCoreNum, int32_t tailBatch, int32_t splitLength,
+                           int32_t repeatNum, int32_t& blocksPerBatch, int32_t& blockLength)
+{
+    if (cubeCoreNum % tailBatch == 0) {
+        blocksPerBatch = cubeCoreNum / tailBatch;
+    } else {
+        blockLength = (totalSubcarrier * tailBatch + cubeCoreNum - 1) / cubeCoreNum;
+        blockLength = blockLength > 0 ? blockLength : 1;
+        blocksPerBatch = (totalSubcarrier + blockLength - 1) / blockLength;
+    }
+    blockLength = (totalSubcarrier + blocksPerBatch - 1) / blocksPerBatch;
+    if (blockLength > splitLength) {
+        blockLength = splitLength;
+    } else {
+        blockLength = (blockLength + repeatNum - 1) / repeatNum * repeatNum;
+    }
+    blockLength = blockLength > 0 ? blockLength : 1;
+    blocksPerBatch = (totalSubcarrier + blockLength - 1) / blockLength;
+}
+} // namespace
+
 AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
     uint8_t* tilingData = kernelInfo.GetTilingHostAddr();
@@ -103,11 +130,14 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
 
     TensorDType inDtype = launchParam.GetInTensor(0).desc.dtype;
     AsdSip::OpParam::InterpByCoeff param = AnyCast<OpParam::InterpByCoeff>(launchParam.GetParam());
+    ASDSIP_CHECK(ValidateInterpByCoeffParam(param),
+                 "InterpByCoeffTiling invalid param: batch, rsNum, totalSubcarrier and interpLength must be > 0",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
     int32_t tilingKey = 1; // Complex32
     int32_t repeatNum = REPEAT_32;
     int32_t maxBaseN = static_cast<int32_t>(L0_SIZE / BASE_MATMUL_SIZE / sizeof(float)) / (param.rsNum * 2) *
                        BASE_MATMUL_SIZE; // Complex32
-    ASDSIP_CHECK(maxBaseN != 0, "maxBaseN is 0!", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     if (inDtype == TensorDType::TENSOR_DTYPE_COMPLEX64) {
         tilingKey = 0;
@@ -115,41 +145,21 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
         maxBaseN = static_cast<int32_t>(L0_SIZE / BASE_MATMUL_SIZE / (sizeof(float) * 2)) / (param.rsNum * 2) *
                    BASE_MATMUL_SIZE;
     }
+    ASDSIP_CHECK(maxBaseN > 0, "maxBaseN must be > 0!", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     int32_t splitN = (param.totalSubcarrier + maxBaseN - 1) / maxBaseN;
     int32_t splitLength = (param.totalSubcarrier / splitN + repeatNum - 1) / repeatNum * repeatNum;
 
-    int32_t batchPerCore = 0;
-    int32_t tailBatch = 0;
+    int32_t batchPerCore = param.batch >= cubeCoreNum ? param.batch / cubeCoreNum : 0;
+    int32_t tailBatch = param.batch >= cubeCoreNum ? param.batch % cubeCoreNum : param.batch;
     int32_t blocksPerBatch = 0;
     int32_t blockLength = 0;
-    int32_t usedCubeCoreNum = cubeCoreNum;
-    if (param.batch >= cubeCoreNum) {
-        batchPerCore = param.batch / cubeCoreNum;
-        tailBatch = param.batch % cubeCoreNum;
-    } else {
-        batchPerCore = 0;
-        tailBatch = param.batch;
-    }
-
     if (tailBatch != 0) {
-        if (cubeCoreNum % tailBatch == 0) {
-            blocksPerBatch = cubeCoreNum / tailBatch;
-        } else {
-            blockLength = (param.totalSubcarrier * tailBatch + cubeCoreNum - 1) / cubeCoreNum;
-            blocksPerBatch = (param.totalSubcarrier + blockLength - 1) / blockLength;
-        }
-        blockLength = (param.totalSubcarrier + blocksPerBatch - 1) / blocksPerBatch;
-        if (blockLength > splitLength) {
-            blockLength = splitLength;
-        } else {
-            blockLength = (blockLength + repeatNum - 1) / repeatNum * repeatNum;
-        }
-        blocksPerBatch = (param.totalSubcarrier + blockLength - 1) / blockLength;
+        ComputeTailBatchSplit(param.totalSubcarrier, cubeCoreNum, tailBatch, splitLength, repeatNum, blocksPerBatch,
+                              blockLength);
     }
-
-    if (batchPerCore == 0 && blocksPerBatch * tailBatch < cubeCoreNum) {
-        usedCubeCoreNum = blocksPerBatch * tailBatch;
-    }
+    int32_t usedCubeCoreNum = (batchPerCore == 0 && blocksPerBatch * tailBatch < cubeCoreNum) ?
+                                  blocksPerBatch * tailBatch :
+                                  cubeCoreNum;
 
     // 值初始化整结构（issue #460，对齐已合入值初始化 CleanCode 口径）：reserved 保留
     // 字段随整结构下发设备，未初始化会携带宿主缓冲不确定值上行，赋值前整体清零
