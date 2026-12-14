@@ -31,12 +31,13 @@ AsdSip::AspbStatus BlasCtrmvPlan::CreateTensor() { return SetUploTensor(); }
 
 AsdSip::AspbStatus BlasCtrmvPlan::SetUploTensor()
 {
-    int64_t blockSize = N0 * N0 * static_cast<int64_t>(sizeof(float));
+    int64_t elementCount = N0 * N0;
+    int64_t blockSize = elementCount * static_cast<int64_t>(sizeof(float));
     float ele = (uplo == asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER) ? 0 : 1;
 
     float* uploMatrixData = nullptr;
     try {
-        uploMatrixData = new float[blockSize];
+        uploMatrixData = new float[elementCount];
     } catch (std::bad_alloc& e) {
         ASDSIP_LOG(ERROR) << "BlasCtrmvPlan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
@@ -68,6 +69,8 @@ AsdSip::AspbStatus BlasCtrmvPlan::SetUploTensor()
     toAclTensor(uploTensor, uploAclTensor);
     if (uploAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "convert to aclTensor fail.";
+        FreeTensor();
+        uploMatrixData = nullptr;
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     uploMatrixData = nullptr;
