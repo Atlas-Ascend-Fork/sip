@@ -58,7 +58,7 @@ private:
     LocalTensor<float> castTensor;
     LocalTensor<float> tmpTensor;
 
-    uint32_t n = 0;  // total num(complex64)
+    uint64_t n = 0; // total num(complex64)
     uint32_t useCoreNum = 0;
     int64_t calNum = 0;
     uint32_t maxDataCnt = 0;
@@ -83,9 +83,9 @@ __aicore__ inline void CMulAIV<T>::Init(GM_ADDR x, GM_ADDR y, GM_ADDR output, GM
         this->maxDataCnt = 19 * 1024 / sizeof(T) / ELENUM_PER_COMPLEX;
     }
 
-    this->inXGM.SetGlobalBuffer((__gm__ T *)x, this->n * ELENUM_PER_COMPLEX);
-    this->inYGM.SetGlobalBuffer((__gm__ T *)y, this->n * ELENUM_PER_COMPLEX);
-    this->outGM.SetGlobalBuffer((__gm__ T *)output, this->n * ELENUM_PER_COMPLEX);
+    this->inXGM.SetGlobalBuffer((__gm__ T*)x, this->n * ELENUM_PER_COMPLEX);
+    this->inYGM.SetGlobalBuffer((__gm__ T*)y, this->n * ELENUM_PER_COMPLEX);
+    this->outGM.SetGlobalBuffer((__gm__ T*)output, this->n * ELENUM_PER_COMPLEX);
 
     this->pipe.InitBuffer(this->inXQueue, BUFFER_NUM, this->maxDataCnt * ELENUM_PER_COMPLEX * sizeof(T));
     this->pipe.InitBuffer(this->inYQueue, BUFFER_NUM, this->maxDataCnt * ELENUM_PER_COMPLEX * sizeof(T));
@@ -102,17 +102,17 @@ template <typename T>
 __aicore__ inline void CMulAIV<T>::ParseTilingData(GM_ADDR tilingGm)
 {
     int64_t locId = 0;
-    auto tilingBuf = reinterpret_cast<__gm__ uint8_t *>(tilingGm);
+    auto tilingBuf = reinterpret_cast<__gm__ uint8_t*>(tilingGm);
 
-    this->n = (*(__gm__ int64_t *)((__gm__ uint8_t *)tilingBuf + locId * sizeof(int64_t)));
+    this->n = static_cast<uint64_t>(*(__gm__ int64_t*)((__gm__ uint8_t*)tilingBuf + locId * sizeof(int64_t)));
     locId++;
-    this->useCoreNum = (*(__gm__ int64_t *)((__gm__ uint8_t *)tilingBuf + locId * sizeof(int64_t)));
+    this->useCoreNum = (*(__gm__ int64_t*)((__gm__ uint8_t*)tilingBuf + locId * sizeof(int64_t)));
     locId++;
-    this->calNum =
-        (*(__gm__ int64_t *)((__gm__ uint8_t *)tilingBuf + locId * sizeof(int64_t) + sizeof(int64_t) * this->vecIdx));
+    this->calNum = (*(__gm__ int64_t*)((__gm__ uint8_t*)tilingBuf + locId * sizeof(int64_t) +
+                                       sizeof(int64_t) * this->vecIdx));
     locId += MAX_CORE_COUNT;
-    this->startOffset =
-        (*(__gm__ int64_t *)((__gm__ uint8_t *)tilingBuf + locId * sizeof(int64_t) + sizeof(int64_t) * this->vecIdx));
+    this->startOffset = (*(__gm__ int64_t*)((__gm__ uint8_t*)tilingBuf + locId * sizeof(int64_t) +
+                                            sizeof(int64_t) * this->vecIdx));
 }
 
 template <typename T>
@@ -175,8 +175,8 @@ __aicore__ inline void CMulAIV<T>::CalC64(uint32_t curCalNum, LocalTensor<float>
     Mul(tmpIrLocal, tmpXImagLocal, tmpYRealLocal, calCount);
     PipeBarrier<PIPE_V>();
 
-    Sub(tmpXRealLocal, tmpRrLocal, tmpIiLocal, calCount);  // rr - ii
-    Add(tmpXImagLocal, tmpRiLocal, tmpIrLocal, calCount);  // ri + ir
+    Sub(tmpXRealLocal, tmpRrLocal, tmpIiLocal, calCount); // rr - ii
+    Add(tmpXImagLocal, tmpRiLocal, tmpIrLocal, calCount); // ri + ir
     PipeBarrier<PIPE_V>();
 }
 
@@ -252,6 +252,6 @@ __aicore__ inline void CMulAIV<T>::Process()
         curOffset += this->maxDataCnt;
     }
 }
-}  // namespace CMul
+} // namespace CMul
 
-#endif  // COMPLEX_MUL_AIV_H
+#endif // COMPLEX_MUL_AIV_H
