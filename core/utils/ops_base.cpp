@@ -374,7 +374,13 @@ Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<in
                 max_id = i;
             }
         }
-        std::vector<int64_t> storageShape{stride[max_id] * shape[max_id] + inTensor.desc.offset};
+        int64_t storageSize = 0;
+        if (__builtin_mul_overflow(stride[max_id], shape[max_id], &storageSize) ||
+            __builtin_add_overflow(storageSize, inTensor.desc.offset, &storageSize)) {
+            outTensor = nullptr;
+            return Status::FailStatus(ERROR_INVALID_VALUE, "tensor storage size overflows int64");
+        }
+        std::vector<int64_t> storageShape{storageSize};
         outTensor = aclCreateTensor(shape.data(), shape.size(), static_cast<aclDataType>(inTensor.desc.dtype),
                                     stride.data(), inTensor.desc.offset, static_cast<aclFormat>(inTensor.desc.format),
                                     storageShape.data(), storageShape.size(), inTensor.data);

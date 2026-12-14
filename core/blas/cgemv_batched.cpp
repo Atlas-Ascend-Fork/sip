@@ -9,6 +9,7 @@
  */
 #include "cgemv_batched.h"
 #include "blas_common.h"
+#include "utils/common_check.h"
 #include "blasplan/include/blasplan/BlasCgemvBatchedPlan.h"
 
 using namespace AsdSip;
@@ -46,17 +47,14 @@ AspbStatus asdBlasCgemvBatchedShapeCheck(CgemvBatchedImplParam implParam)
                                  "asdBlasCgemvBatched: aclGetStorageShape");
     // 判空防 0 维张量崩溃 + 元素总数校验（issue #264）：内核按批偏移访问
     // x[startMatId * n * 2]，元素总数 < batchCount*n 时设备越界读写
-    int64_t xTotalElems = 1;
     bool xShapeOk = (xstorageDims != nullptr && xstorageDimsNum >= 1 && xstorageDimsNum <= DIM_3);
     if (xShapeOk) {
-        for (uint64_t d = 0; d < xstorageDimsNum; ++d) {
-            xTotalElems *= xstorageDims[d];
-        }
+        const auto xTotalElems = GetTensorNum(xstorageDimsNum, xstorageDims);
         // x 元素数需求随 trans 变化：N 需 n 个，T/C 需 m 个（issue 实测：trans='c'
         // 且 m>n 时合法调用被 m-only 校验误拒）
         int64_t xNeedPerBatch = (implParam.trans == asdBlasOperation_t::ASDBLAS_OP_N) ? implParam.n : implParam.m;
         // 改为除法比较，避免 batchCount * xNeedPerBatch 溢出
-        xShapeOk = xNeedPerBatch > 0 && implParam.batchCount <= xTotalElems / xNeedPerBatch;
+        xShapeOk = xTotalElems.has_value() && xNeedPerBatch > 0 && implParam.batchCount <= *xTotalElems / xNeedPerBatch;
     }
     if (!xShapeOk) {
         delete[] xstorageDims;
@@ -78,17 +76,14 @@ AspbStatus asdBlasCgemvBatchedShapeCheck(CgemvBatchedImplParam implParam)
                                  "asdBlasCgemvBatched: aclGetStorageShape");
     // 判空 + 元素总数校验（issue #264）：y 侧内核按 outOffset = startMatId*m*2
     // 逐批写入，元素总数不足 batchCount*m 时越界写
-    int64_t yTotalElems = 1;
     bool yShapeOk = (ystorageDims != nullptr && ystorageDimsNum >= 1 && ystorageDimsNum <= DIM_3);
     if (yShapeOk) {
-        for (uint64_t d = 0; d < ystorageDimsNum; ++d) {
-            yTotalElems *= ystorageDims[d];
-        }
+        const auto yTotalElems = GetTensorNum(ystorageDimsNum, ystorageDims);
         // y 元素数需求随 trans 变化：N 需 m 个，T/C 需 n 个（issue 实测：trans='c'
         // 且 m>n 时 y=n 的合法调用被误拒——kernel IS_TRANS 路径本就只写 n 元素）
         int64_t yNeedPerBatch = (implParam.trans == asdBlasOperation_t::ASDBLAS_OP_N) ? implParam.m : implParam.n;
         // 改为除法比较，避免 batchCount * yNeedPerBatch 溢出
-        yShapeOk = yNeedPerBatch > 0 && implParam.batchCount <= yTotalElems / yNeedPerBatch;
+        yShapeOk = yTotalElems.has_value() && yNeedPerBatch > 0 && implParam.batchCount <= *yTotalElems / yNeedPerBatch;
     }
     if (!yShapeOk) {
         delete[] ystorageDims;

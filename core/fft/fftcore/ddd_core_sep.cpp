@@ -42,6 +42,8 @@ AspbStatus DddCoreSep::InitRotationMatrix(FFTCoreType coreType, int64_t fftN,
     // for simplicity, we construct one rotation matrix, the first half is real part, and the second half is the imag
     // part.
     std::function<FFTensor*()> func = [=]() -> FFTensor* {
+        std::vector<float> cosTable(static_cast<size_t>(fftN));
+        std::vector<float> sinTable(static_cast<size_t>(fftN));
         FFTensor* rotationMatrixPtr = new FFTensor;
         FFTensor& rotationMatrix_ = *rotationMatrixPtr;
 
@@ -54,8 +56,6 @@ AspbStatus DddCoreSep::InitRotationMatrix(FFTCoreType coreType, int64_t fftN,
             throw std::runtime_error("dddRotationMatrixHost malloc failed.");
         }
 
-        std::vector<float> cosTable(static_cast<size_t>(fftN));
-        std::vector<float> sinTable(static_cast<size_t>(fftN));
         for (int64_t i = 0; i < fftN; i++) {
             cosTable[i] = cos(flag * K_2PI * i / fftN);
             sinTable[i] = sin(flag * K_2PI * i / fftN);

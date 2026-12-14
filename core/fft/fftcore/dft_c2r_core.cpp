@@ -110,6 +110,8 @@ AspbStatus DftC2RCore::InitRotationMatrix()
     size_t inSize = 2 * (fftN / 2 + 1);
 
     std::function<AsdSip::FFTensor*()> func = [=]() -> AsdSip::FFTensor* {
+        std::vector<float> cosTable(static_cast<size_t>(fftN));
+        std::vector<float> sinTable(static_cast<size_t>(fftN));
         AsdSip::FFTensor* rotation_matrix_ptr = new AsdSip::FFTensor;
         AsdSip::FFTensor& rotation_matrix = *rotation_matrix_ptr;
 
@@ -122,8 +124,6 @@ AspbStatus DftC2RCore::InitRotationMatrix()
             throw std::runtime_error("rotation_matrix_host malloc failed.");
         }
 
-        std::vector<float> cosTable(static_cast<size_t>(fftN));
-        std::vector<float> sinTable(static_cast<size_t>(fftN));
         for (size_t i = 0; i < fftN; i++) {
             cosTable[i] = cos(K_2PI * i / fftN);
             sinTable[i] = sin(K_2PI * i / fftN);

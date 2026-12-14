@@ -86,11 +86,27 @@ size_t GetRadix2TwiddleFloatCount(int64_t n)
     return totalTwComplex * 2;
 }
 
+template <typename T>
+AsdSip::FFTensor* AllocateCoeffTensor(size_t count, Mki::TensorDType dtype)
+{
+    auto* tensor = new AsdSip::FFTensor;
+    try {
+        tensor->desc = {dtype, Mki::TensorFormat::TENSOR_FORMAT_ND, {static_cast<int64_t>(count)}, {}, 0};
+        tensor->hostData = new T[count]();
+        tensor->dataSize = count * sizeof(T);
+    } catch (...) {
+        delete tensor;
+        throw;
+    }
+    return tensor;
+}
+
 AsdSip::FFTensor* BuildRadix2TwiddleTensor(int64_t n, bool forward)
 {
     double sign = forward ? -1.0 : 1.0;
     size_t totalTwFloats = GetRadix2TwiddleFloatCount(n);
-    float* host = new float[totalTwFloats]();
+    auto* tensor = AllocateCoeffTensor<float>(totalTwFloats, Mki::TensorDType::TENSOR_DTYPE_FLOAT);
+    auto* host = static_cast<float*>(tensor->hostData);
 
     size_t offset = 0;
     for (int64_t len = 2; len <= n; len <<= 1) {
@@ -103,14 +119,6 @@ AsdSip::FFTensor* BuildRadix2TwiddleTensor(int64_t n, bool forward)
         offset += static_cast<size_t>(half);
     }
 
-    AsdSip::FFTensor* tensor = new AsdSip::FFTensor;
-    tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
-                    Mki::TensorFormat::TENSOR_FORMAT_ND,
-                    {static_cast<int64_t>(totalTwFloats)},
-                    {},
-                    0};
-    tensor->hostData = host;
-    tensor->dataSize = totalTwFloats * sizeof(float);
     return tensor;
 }
 
@@ -133,29 +141,18 @@ std::vector<int32_t> FactorizeMixed(int64_t n)
 
 AsdSip::FFTensor* BuildRadixListTensor(const std::vector<int32_t>& radices)
 {
-    AsdSip::FFTensor* tensor = new AsdSip::FFTensor;
-    int32_t* host = new int32_t[radices.size()];
+    auto* tensor = AllocateCoeffTensor<int32_t>(radices.size(), Mki::TensorDType::TENSOR_DTYPE_INT32);
+    auto* host = static_cast<int32_t*>(tensor->hostData);
     for (size_t i = 0; i < radices.size(); ++i) {
         host[i] = radices[i];
     }
-    tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_INT32,
-                    Mki::TensorFormat::TENSOR_FORMAT_ND,
-                    {static_cast<int64_t>(radices.size())},
-                    {},
-                    0};
-    tensor->hostData = host;
-    tensor->dataSize = radices.size() * sizeof(int32_t);
     return tensor;
 }
 
 AsdSip::FFTensor* BuildRadix2DftTensor()
 {
-    AsdSip::FFTensor* tensor = new AsdSip::FFTensor;
-    float* host = new float[1]();
-    tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {1}, {}, 0};
-    tensor->hostData = host;
-    tensor->dataSize = sizeof(float);
-    return tensor;
+    // The radix-2 path uses a single zero as its DFT matrix placeholder.
+    return AllocateCoeffTensor<float>(1, Mki::TensorDType::TENSOR_DTYPE_FLOAT);
 }
 
 AsdSip::FFTensor* BuildMixedTwiddleTensor(const std::vector<int32_t>& radices, bool forward)
@@ -168,7 +165,9 @@ AsdSip::FFTensor* BuildMixedTwiddleTensor(const std::vector<int32_t>& radices, b
         prev *= radix;
     }
 
-    float* host = new float[static_cast<size_t>(totalTwComplex) * 2]();
+    auto* tensor = AllocateCoeffTensor<float>(static_cast<size_t>(totalTwComplex) * 2,
+                                              Mki::TensorDType::TENSOR_DTYPE_FLOAT);
+    auto* host = static_cast<float*>(tensor->hostData);
     prev = 1;
     int64_t len = 1;
     int64_t off = 0;
@@ -185,11 +184,6 @@ AsdSip::FFTensor* BuildMixedTwiddleTensor(const std::vector<int32_t>& radices, b
         prev = len;
     }
 
-    AsdSip::FFTensor* tensor = new AsdSip::FFTensor;
-    tensor->desc = {
-        Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {totalTwComplex * 2}, {}, 0};
-    tensor->hostData = host;
-    tensor->dataSize = static_cast<size_t>(totalTwComplex) * 2 * sizeof(float);
     return tensor;
 }
 
@@ -201,7 +195,9 @@ AsdSip::FFTensor* BuildMixedDftTensor(const std::vector<int32_t>& radices, bool 
         totalDftComplex += radix * radix;
     }
 
-    float* host = new float[static_cast<size_t>(totalDftComplex) * 2]();
+    auto* tensor = AllocateCoeffTensor<float>(static_cast<size_t>(totalDftComplex) * 2,
+                                              Mki::TensorDType::TENSOR_DTYPE_FLOAT);
+    auto* host = static_cast<float*>(tensor->hostData);
     int64_t off = 0;
     for (int32_t radix : radices) {
         for (int32_t q = 0; q < radix; ++q) {
@@ -214,11 +210,6 @@ AsdSip::FFTensor* BuildMixedDftTensor(const std::vector<int32_t>& radices, bool 
         off += radix * radix;
     }
 
-    AsdSip::FFTensor* tensor = new AsdSip::FFTensor;
-    tensor->desc = {
-        Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {totalDftComplex * 2}, {}, 0};
-    tensor->hostData = host;
-    tensor->dataSize = static_cast<size_t>(totalDftComplex) * 2 * sizeof(float);
     return tensor;
 }
 
