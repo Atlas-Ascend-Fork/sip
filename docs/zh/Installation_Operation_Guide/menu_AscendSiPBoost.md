@@ -122,6 +122,9 @@
     <!-- npu="A3,910b" id33 -->
     - [rsInterpolationBySinc](../API_Reference/Domain/rsInterpolationBySinc.md)
     <!-- end id33 -->
+    <!-- npu="910b" id38 -->
+    - [rsDedispersion](../API_Reference/Domain/rsDedispersion.md)
+    <!-- end id38 -->
   - [Interpolation](./Interpolation.md)
     <!-- npu="A3,910b" id34 -->
     - [asdInterpWithCoeff](../API_Reference/Interpolation/asdInterpWithCoeff.md)

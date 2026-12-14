@@ -52,6 +52,7 @@
     - [asdConvolve](../API_Reference/Filter/asdConvolve.md)
   - [Domain](./Domain.md)
     - [rsInterpolationBySinc](../API_Reference/Domain/rsInterpolationBySinc.md)
+    - [rsDedispersion](../API_Reference/Domain/rsDedispersion.md)
   - [Interpolation](./Interpolation.md)
     - [asdInterpWithCoeff](../API_Reference/Interpolation/asdInterpWithCoeff.md)
 - [Maintainability and Measurability](./Maintainability_and_Measurability.md)
