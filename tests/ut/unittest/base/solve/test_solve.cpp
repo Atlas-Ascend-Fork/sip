@@ -123,6 +123,44 @@ const CaseDesc g_cases[] = {
     {"大N_n256_大cols_[4,256,256]x[4,256,300]", 4, 256, 300, 1e-3, false}, // 多列块 + 尾块
 };
 
+struct SolveTestGuard {
+    int deviceId;
+    MkiRtStream stream;
+    aclTensor* aclA = nullptr;
+    aclTensor* aclB = nullptr;
+    aclTensor* aclX = nullptr;
+    void* aDev = nullptr;
+    void* bDev = nullptr;
+    void* xDev = nullptr;
+
+    SolveTestGuard(int devId, MkiRtStream s) : deviceId(devId), stream(s) {}
+
+    ~SolveTestGuard()
+    {
+        if (aclA != nullptr) {
+            aclDestroyTensor(aclA);
+        }
+        if (aclB != nullptr) {
+            aclDestroyTensor(aclB);
+        }
+        if (aclX != nullptr) {
+            aclDestroyTensor(aclX);
+        }
+        if (aDev != nullptr) {
+            aclrtFree(aDev);
+        }
+        if (bDev != nullptr) {
+            aclrtFree(bDev);
+        }
+        if (xDev != nullptr) {
+            aclrtFree(xDev);
+        }
+        MkiRtStreamSynchronize(stream);
+        TensorContext emptyCtx;
+        OpTestEnd(deviceId, emptyCtx, stream);
+    }
+};
+
 void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
 {
     const uint32_t batch = cs.batch;
@@ -156,26 +194,21 @@ void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
 
     int deviceId = 0;
     MkiRtStream stream = OpTestInit(deviceId);
+    SolveTestGuard guard(deviceId, stream);
     aclrtStream aclStream = static_cast<aclrtStream>(stream);
 
-    aclTensor* aclA = nullptr;
-    aclTensor* aclB = nullptr;
-    aclTensor* aclX = nullptr;
-    void* aDev = nullptr;
-    void* bDev = nullptr;
-    void* xDev = nullptr;
-    ASSERT_EQ(CreateAclTensor(aHost, aShape, &aDev, aclDataType::ACL_FLOAT, &aclA), 0);
-    ASSERT_EQ(CreateAclTensor(bHost, bShape, &bDev, aclDataType::ACL_FLOAT, &aclB), 0);
-    ASSERT_EQ(CreateAclTensor(xHost, xShape, &xDev, aclDataType::ACL_FLOAT, &aclX), 0);
+    ASSERT_EQ(CreateAclTensor(aHost, aShape, &guard.aDev, aclDataType::ACL_FLOAT, &guard.aclA), 0);
+    ASSERT_EQ(CreateAclTensor(bHost, bShape, &guard.bDev, aclDataType::ACL_FLOAT, &guard.aclB), 0);
+    ASSERT_EQ(CreateAclTensor(xHost, xShape, &guard.xDev, aclDataType::ACL_FLOAT, &guard.aclX), 0);
 
-    AspbStatus st = solve(aclA, aclB, aclX, aclStream, nullptr);
+    AspbStatus st = solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr);
     ASSERT_EQ(st, AsdSip::ErrorType::ACL_SUCCESS);
-    MkiRtStreamSynchronize(stream);
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
 
     if (checkAccuracy) {
-        ASSERT_EQ(
-            aclrtMemcpy(xHost.data(), xElems * sizeof(float), xDev, xElems * sizeof(float), ACL_MEMCPY_DEVICE_TO_HOST),
-            ::ACL_SUCCESS);
+        ASSERT_EQ(aclrtMemcpy(xHost.data(), xElems * sizeof(float), guard.xDev, xElems * sizeof(float),
+                              ACL_MEMCPY_DEVICE_TO_HOST),
+                  ::ACL_SUCCESS);
         std::vector<float> golden;
         HostSolveGolden(aHost, bHost, n, nrhs, bBatch, golden);
 
@@ -213,28 +246,18 @@ void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
 
     if (measurePerf) {
         for (int i = 0; i < 10; i++) {
-            ASSERT_EQ(solve(aclA, aclB, aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
+            ASSERT_EQ(solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
         }
-        MkiRtStreamSynchronize(stream);
+        ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
         auto t0 = std::chrono::steady_clock::now();
         constexpr int iters = 200;
         for (int i = 0; i < iters; i++) {
-            solve(aclA, aclB, aclX, aclStream, nullptr);
+            ASSERT_EQ(solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
         }
-        MkiRtStreamSynchronize(stream);
+        ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
         double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / iters;
         std::cout << "[solve][perf] " << cs.name << ": pipelined = " << us << " us/call" << std::endl;
     }
-
-    aclDestroyTensor(aclA);
-    aclDestroyTensor(aclB);
-    aclDestroyTensor(aclX);
-    aclrtFree(aDev);
-    aclrtFree(bDev);
-    aclrtFree(xDev);
-    MkiRtStreamSynchronize(stream);
-    TensorContext emptyCtx;
-    OpTestEnd(deviceId, emptyCtx, stream);
 }
 } // namespace
 
