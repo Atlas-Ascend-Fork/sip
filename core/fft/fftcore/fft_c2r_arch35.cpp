@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <memory>
 #include <vector>
 
 #include <mki/utils/rt/rt.h>
@@ -184,6 +185,102 @@ void FftC2RCoreArch35::InitRadix()
 //
 // All stages concatenated into dftMatrixArray and twMatrixArray.
 // ============================================================================
+namespace {
+AsdSip::FFTensor* BuildRadixListTensor(const std::vector<FftC2RPlanStage>& plan)
+{
+    size_t planLen = plan.size();
+    auto t = std::make_unique<AsdSip::FFTensor>();
+    int32_t* host = new int32_t[planLen];
+    for (size_t s = 0; s < planLen; s++) {
+        host[s] = static_cast<int32_t>(plan[s].radix);
+    }
+    t->desc = {Mki::TensorDType::TENSOR_DTYPE_INT32,
+               Mki::TensorFormat::TENSOR_FORMAT_ND,
+               {static_cast<int64_t>(planLen)},
+               {},
+               0};
+    t->hostData = host;
+    t->dataSize = planLen * sizeof(int32_t);
+    return t.release();
+}
+
+AsdSip::FFTensor* BuildDftMatrixTensor(const std::vector<FftC2RPlanStage>& plan, size_t totalDftFloats, double sign)
+{
+    auto t = std::make_unique<AsdSip::FFTensor>();
+    float* host = new float[totalDftFloats]();
+    size_t offset = 0;
+    for (const auto& stage : plan) {
+        int64_t radix = stage.radix;
+        for (int64_t u = 0; u < radix; u++) {
+            for (int64_t v = 0; v < radix; v++) {
+                double angle = sign * K_2PI * u * v / radix;
+                host[offset + (2 * u) * radix + v] = static_cast<float>(cos(angle));
+                host[offset + (2 * u + 1) * radix + v] = static_cast<float>(sin(angle));
+            }
+        }
+        offset += 2 * radix * radix;
+    }
+    t->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
+               Mki::TensorFormat::TENSOR_FORMAT_ND,
+               {static_cast<int64_t>(totalDftFloats)},
+               {},
+               0};
+    t->hostData = host;
+    t->dataSize = totalDftFloats * sizeof(float);
+    return t.release();
+}
+
+AsdSip::FFTensor* BuildTwMatrixTensor(const std::vector<FftC2RPlanStage>& plan, size_t totalTwFloats, int64_t initialN,
+                                      double sign)
+{
+    auto t = std::make_unique<AsdSip::FFTensor>();
+    float* host = new float[totalTwFloats]();
+    size_t offset = 0;
+    int64_t tempN = initialN;
+    for (const auto& stage : plan) {
+        int64_t radix = stage.radix;
+        int64_t M = stage.M;
+        for (int64_t k1 = 0; k1 < radix; k1++) {
+            for (int64_t n2 = 0; n2 < M; n2++) {
+                double angle = sign * K_2PI * k1 * n2 / tempN;
+                host[offset + (2 * k1) * M + n2] = static_cast<float>(cos(angle));
+                host[offset + (2 * k1 + 1) * M + n2] = static_cast<float>(sin(angle));
+            }
+        }
+        offset += 2 * radix * M;
+        tempN = M;
+    }
+    t->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
+               Mki::TensorFormat::TENSOR_FORMAT_ND,
+               {static_cast<int64_t>(totalTwFloats)},
+               {},
+               0};
+    t->hostData = host;
+    t->dataSize = totalTwFloats * sizeof(float);
+    return t.release();
+}
+
+AspbStatus UploadC2RDeviceTiling(const std::vector<uint8_t>& hostLaunchBuffer, RunInfo& runInfo)
+{
+    void* tempDevicePtr = nullptr;
+    const size_t launchBufferSize = hostLaunchBuffer.size();
+    int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
+    ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc device memory fail", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
+
+    uint8_t* deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
+    st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
+                      MKIRT_MEMCOPY_HOST_TO_DEVICE);
+    if (st != MKIRT_SUCCESS) {
+        MkiRtMemFreeDevice(deviceLaunchBuffer);
+        deviceLaunchBuffer = nullptr;
+        ASDSIP_ELOG(AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR) << "copy host memory to device fail";
+        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    runInfo.SetTilingDeviceAddr(deviceLaunchBuffer);
+    return AsdSip::ErrorType::ACL_SUCCESS;
+}
+} // namespace
+
 AspbStatus FftC2RCoreArch35::BuildFftPlan()
 {
     if (plan.empty()) {
@@ -198,136 +295,30 @@ AspbStatus FftC2RCoreArch35::BuildFftPlan()
     double sign = problemDesc.forward ? (-1.0) : (1.0);
 
     // ---- 1. Build radixListTensor: int32 [planLen] ----
-    size_t planLen = plan.size();
-    size_t radixListSize = planLen * sizeof(int32_t);
-
-    auto radixListFunc = [=]() -> AsdSip::FFTensor* {
-        AsdSip::FFTensor* t = new AsdSip::FFTensor;
-        int32_t* host = new int32_t[planLen];
-        for (size_t s = 0; s < planLen; s++) {
-            host[s] = static_cast<int32_t>(plan[s].radix);
-        }
-        t->desc = {Mki::TensorDType::TENSOR_DTYPE_INT32,
-                   Mki::TensorFormat::TENSOR_FORMAT_ND,
-                   {static_cast<int64_t>(planLen)},
-                   {},
-                   0};
-        t->hostData = host;
-        t->dataSize = radixListSize;
-        return t;
-    };
     AsdSip::CoeffKey radixKey = {coreType, 100, {static_cast<int64_t>(problemDesc.nDoing)}, problemDesc.forward};
-    radixListTensor = FFTensorCache::getCoeff(radixKey, radixListFunc);
+    radixListTensor = FFTensorCache::getCoeff(radixKey, [this]() { return BuildRadixListTensor(plan); });
 
     // ---- 2. Compute total sizes for dftMatrixArray and twMatrixArray ----
-    // W_R for each stage: 2*radix * radix floats (real-imag interleaved rows)
-    // T   for each stage: 2*radix * M     floats (real-imag interleaved rows)
     size_t totalDftFloats = 0;
     size_t totalTwFloats = 0;
-    for (size_t s = 0; s < planLen; s++) {
-        int64_t radix = plan[s].radix;
-        int64_t M = plan[s].M;
-        totalDftFloats += 2 * radix * radix;
-        totalTwFloats += 2 * radix * M;
+    for (const auto& stage : plan) {
+        totalDftFloats += 2 * stage.radix * stage.radix;
+        totalTwFloats += 2 * stage.radix * stage.M;
     }
 
-    // ---- 3. Build dftMatrixArray: concatenated W_R matrices ----
-    size_t dftDataSize = totalDftFloats * sizeof(float);
-
-    auto dftFunc = [=]() -> AsdSip::FFTensor* {
-        AsdSip::FFTensor* t = new AsdSip::FFTensor;
-        float* host = nullptr;
-        try {
-            host = new float[totalDftFloats](); // zero-initialized
-        } catch (std::bad_alloc& e) {
-            delete t;
-            ASDSIP_LOG(ERROR) << "dftMatrixArray host malloc failed";
-            throw std::runtime_error("dftMatrixArray host malloc failed.");
-        }
-
-        size_t offset = 0;
-
-        for (size_t s = 0; s < planLen; s++) {
-            int64_t radix = plan[s].radix;
-
-            // W_R[u,v] = exp(sign * 2j * pi * u * v / radix)
-            // Matches Python: W_R = np.exp(sign * 2j * np.pi * u * v / radix)
-            // Stored as [2*radix, radix]: row 2*u = real, row 2*u+1 = imag
-            for (int64_t u = 0; u < radix; u++) {
-                for (int64_t v = 0; v < radix; v++) {
-                    double angle = sign * K_2PI * u * v / radix;
-                    host[offset + (2 * u) * radix + v] = static_cast<float>(cos(angle));
-                    host[offset + (2 * u + 1) * radix + v] = static_cast<float>(sin(angle));
-                }
-            }
-            offset += 2 * radix * radix;
-        }
-
-        t->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
-                   Mki::TensorFormat::TENSOR_FORMAT_ND,
-                   {static_cast<int64_t>(totalDftFloats)},
-                   {},
-                   0};
-        t->hostData = host;
-        t->dataSize = dftDataSize;
-        return t;
-    };
-
-    // ---- 4. Build twMatrixArray: concatenated T matrices ----
-    size_t twDataSize = totalTwFloats * sizeof(float);
-
-    auto twFunc = [=]() -> AsdSip::FFTensor* {
-        AsdSip::FFTensor* t = new AsdSip::FFTensor;
-        float* host = nullptr;
-        try {
-            host = new float[totalTwFloats](); // zero-initialized
-        } catch (std::bad_alloc& e) {
-            delete t;
-            ASDSIP_LOG(ERROR) << "twMatrixArray host malloc failed";
-            throw std::runtime_error("twMatrixArray host malloc failed.");
-        }
-
-        size_t offset = 0;
-        int64_t tempN = static_cast<int64_t>(problemDesc.nDoing); // Use full nDoing, NO nFftC2c
-
-        for (size_t s = 0; s < planLen; s++) {
-            int64_t radix = plan[s].radix;
-            int64_t M = plan[s].M;
-
-            // T[k1,n2] = exp(sign * 2j * pi * k1 * n2 / tempN)
-            // Matches Python: T = np.exp(sign * 2j * np.pi * k1 * n2 / temp_N)
-            // Stored as [2*radix, M]: row 2*k1 = real, row 2*k1+1 = imag
-            for (int64_t k1 = 0; k1 < radix; k1++) {
-                for (int64_t n2 = 0; n2 < M; n2++) {
-                    double angle = sign * K_2PI * k1 * n2 / tempN;
-                    host[offset + (2 * k1) * M + n2] = static_cast<float>(cos(angle));
-                    host[offset + (2 * k1 + 1) * M + n2] = static_cast<float>(sin(angle));
-                }
-            }
-            offset += 2 * radix * M;
-
-            // Update tempN for next stage (same as Python: temp_N = M)
-            tempN = M;
-        }
-
-        t->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
-                   Mki::TensorFormat::TENSOR_FORMAT_ND,
-                   {static_cast<int64_t>(totalTwFloats)},
-                   {},
-                   0};
-        t->hostData = host;
-        t->dataSize = twDataSize;
-        return t;
-    };
-
+    // ---- 3. Build dftMatrixArray & twMatrixArray ----
     AsdSip::CoeffKey dftKey = {coreType, 101, {static_cast<int64_t>(problemDesc.nDoing)}, problemDesc.forward};
-    dftMatrixArray = FFTensorCache::getCoeff(dftKey, dftFunc);
+    dftMatrixArray = FFTensorCache::getCoeff(
+        dftKey, [this, totalDftFloats, sign]() { return BuildDftMatrixTensor(plan, totalDftFloats, sign); });
 
     AsdSip::CoeffKey twKey = {coreType, 102, {static_cast<int64_t>(problemDesc.nDoing)}, problemDesc.forward};
-    twMatrixArray = FFTensorCache::getCoeff(twKey, twFunc);
+    int64_t initialN = static_cast<int64_t>(problemDesc.nDoing);
+    twMatrixArray = FFTensorCache::getCoeff(twKey, [this, totalTwFloats, initialN, sign]() {
+        return BuildTwMatrixTensor(plan, totalTwFloats, initialN, sign);
+    });
 
     ASDSIP_LOG(INFO) << "FftC2RCoreArch35 BuildFftPlan success. "
-                     << "planLen=" << planLen << ", dftFloats=" << totalDftFloats << ", twFloats=" << totalTwFloats;
+                     << "planLen=" << plan.size() << ", dftFloats=" << totalDftFloats << ", twFloats=" << totalTwFloats;
 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
@@ -391,7 +382,6 @@ AspbStatus FftC2RCoreArch35::InitTactic()
     ASDSIP_ECHECK(kernel != nullptr, "Get best kernel failed", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     // allocate and initialize tiling workspace
-    uint8_t* deviceLaunchBuffer = nullptr;
     kernel->SetLaunchWithTiling(false);
     uint32_t launchBufferSize = kernel->GetTilingSize(launchParam);
     ASDSIP_ECHECK(launchBufferSize != 0, "empty tiling size", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
@@ -400,20 +390,10 @@ AspbStatus FftC2RCoreArch35::InitTactic()
     kernel->SetTilingHostAddr(hostLaunchBuffer.data(), launchBufferSize);
     ASDSIP_ECHECK(kernel->Init(launchParam).Ok(), "Kernel Init failed.", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
-    void* tempDevicePtr = nullptr;
-    int st = MkiRtMemMallocDevice(&tempDevicePtr, launchBufferSize, MKIRT_MEM_DEFAULT);
-    ASDSIP_ECHECK(st == MKIRT_SUCCESS, "malloc device memory fail", AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
-
-    deviceLaunchBuffer = static_cast<uint8_t*>(tempDevicePtr);
-    st = MkiRtMemCopy(deviceLaunchBuffer, launchBufferSize, hostLaunchBuffer.data(), launchBufferSize,
-                      MKIRT_MEMCOPY_HOST_TO_DEVICE);
-    if (st != MKIRT_SUCCESS) {
-        MkiRtMemFreeDevice(deviceLaunchBuffer);
-        deviceLaunchBuffer = nullptr;
-        ASDSIP_ELOG(AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR) << "copy host memory to device fail";
-        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    AspbStatus uploadStatus = UploadC2RDeviceTiling(hostLaunchBuffer, runInfo);
+    if (uploadStatus != AsdSip::ErrorType::ACL_SUCCESS) {
+        return uploadStatus;
     }
-    runInfo.SetTilingDeviceAddr(deviceLaunchBuffer);
 
     ASDSIP_LOG(INFO) << "FftC2RCoreArch35 init tactic success.";
     return AsdSip::ErrorType::ACL_SUCCESS;
