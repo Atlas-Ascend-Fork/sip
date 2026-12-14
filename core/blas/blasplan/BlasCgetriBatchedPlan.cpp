@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include "include/blasplan/BlasCgetriBatchedPlan.h"
+#include <limits>
 #include <securec.h>
 #include "mki/launch_param.h"
 #include "mki/utils/platform/platform_info.h"
@@ -53,6 +54,9 @@ void BlasCgetriBatchedPlan::GenOffsetAndEyeMatData(std::vector<uint32_t>& gather
 {
     int64_t tileM = TILE_ELENUM;
     int64_t N = this->n;
+    if (N <= 0 || this->batchSize <= 0) {
+        return;
+    }
     int64_t blockM = tileM;
     int64_t blockN = BASE_BLOCK_ELENUM;
     int64_t strideN = (N + COL_ALIGNED_ELENUM - 1) / COL_ALIGNED_ELENUM * COL_ALIGNED_ELENUM;
@@ -97,6 +101,14 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::GenBatchWAclTensor()
     int64_t N = this->n;
     int64_t M = this->n;
     int64_t batchNum = this->batchSize;
+    if (N <= 0 || batchNum <= 0) {
+        ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan invalid n=" << N << " or batchSize=" << batchNum;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
+    if (N > std::numeric_limits<int64_t>::max() - (blockN - 1)) {
+        ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan n overflow: " << N;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
 
     // gen batch w data
     // W pivot 表初值契约: 0xFFFFFFFF 为"未写入"哨兵 —— MIX 路径 LUCustom3
@@ -105,6 +117,10 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::GenBatchWAclTensor()
     // LUCustom1/LUCustom3 同面板写入范围由同一 min(realM,realN) 公式决定,
     // 严格一致, 不消费哨兵值。
     int64_t t = (std::min(M, N) + blockN - 1) / blockN * blockN;
+    if (batchNum > std::numeric_limits<int64_t>::max() / static_cast<int64_t>(sizeof(uint32_t)) / t) {
+        ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan wBatchData size overflow";
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
     int64_t wEleNum = batchNum * t;
     std::vector<uint32_t> wBatchData(wEleNum, 0);
     if (memset_s(wBatchData.data(), wEleNum * sizeof(uint32_t), -1, wEleNum * sizeof(uint32_t)) != EOK) {
@@ -345,8 +361,12 @@ int64_t BlasCgetriBatchedPlan::GetWorkspaceSize()
     int64_t rsvSize = 1024 * 1024; // for rsv
     if (this->dtype == DTYPE_COMPLEX32) {
         int64_t N = this->n;
-        int64_t M = this->n;
-        int64_t castWorkSize = N * M * sizeof(float) * COMPLEX_ELENUM;
+        constexpr int64_t elemBytes = static_cast<int64_t>(sizeof(float)) * COMPLEX_ELENUM;
+        if (N <= 0 || N > (std::numeric_limits<int64_t>::max() - rsvSize) / elemBytes / N) {
+            ASDSIP_LOG(ERROR) << "BlasCgetriBatchedPlan GetWorkspaceSize invalid or overflowing n: " << N;
+            return 0;
+        }
+        int64_t castWorkSize = N * N * elemBytes;
         workspaceSize = castWorkSize + rsvSize;
     } else {
         workspaceSize = rsvSize;
