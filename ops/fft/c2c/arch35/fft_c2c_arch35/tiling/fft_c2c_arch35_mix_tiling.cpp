@@ -32,20 +32,35 @@ bool HasSupportedFactors(int64_t n)
     }
     return n == 1;
 }
-}
+} // namespace
 
-AspbStatus FftC2CArch35MixTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AspbStatus FftC2CArch35MixTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
     if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
-        const auto &param = AnyCast<OpParam::FftC2CArch35>(launchParam.GetParam());
-        FftAllMixTilingData *tilingDataPtr =
-            reinterpret_cast<AsdSip::FftAllMixTilingData *>(kernelInfo.GetTilingHostAddr());
+        const auto& param = AnyCast<OpParam::FftC2CArch35>(launchParam.GetParam());
+        FftAllMixTilingData* tilingDataPtr = reinterpret_cast<AsdSip::FftAllMixTilingData*>(
+            kernelInfo.GetTilingHostAddr());
         ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be empty",
-                return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                     return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
         ASDSIP_CHECK(param.isMixedRadix, "FftC2CArch35MixTiling requires mixed-radix mode",
-                return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                     return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
         ASDSIP_CHECK(HasSupportedFactors(param.fftN), "FftC2CArch35 mixed kernel requires supported factors",
-                return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                     return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+        ASDSIP_CHECK(param.batchSize >= 0 && param.fftN > 0, "Invalid batchSize or fftN",
+                     return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+        int64_t totalElems = 0;
+        int64_t singleBufferSize = 0;
+        int64_t workspaceSize = 0;
+        constexpr int64_t complexFloatBytes = static_cast<int64_t>(2 * sizeof(float));
+        // Double-buffered workspace: workspaceSize = 2 * singleBufferSize
+        constexpr int64_t workspaceBufferCount = 2;
+        if (__builtin_mul_overflow(param.batchSize, param.fftN, &totalElems) ||
+            __builtin_mul_overflow(totalElems, complexFloatBytes, &singleBufferSize) ||
+            __builtin_mul_overflow(singleBufferSize, workspaceBufferCount, &workspaceSize)) {
+            ASDSIP_LOG(ERROR) << "FftC2CArch35MixTiling workspaceSize overflows int64.";
+            return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
 
         tilingDataPtr->batchSize = param.batchSize;
         tilingDataPtr->fftN = param.fftN;
@@ -54,9 +69,6 @@ AspbStatus FftC2CArch35MixTiling(const LaunchParam &launchParam, KernelInfo &ker
         tilingDataPtr->outer = 1;
         tilingDataPtr->scaleOut = 0;
         tilingDataPtr->transpose = 0;
-
-        int64_t singleBufferSize = param.batchSize * param.fftN * 2 * sizeof(float);
-        int64_t workspaceSize = 2 * singleBufferSize;
 
         tilingDataPtr->workspaceOffsets[0] = 0;
         tilingDataPtr->workspaceOffsets[1] = singleBufferSize;
