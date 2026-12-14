@@ -101,8 +101,8 @@ AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInf
         tailLines = param.batch;
     }
 
-    if (linesPerCore == 0 && blocksPerLine * tailLines < cubeCoreNum) {
-        usedCubeCoreNum = blocksPerLine * tailLines;
+    if (linesPerCore == 0 && static_cast<int64_t>(blocksPerLine) * tailLines < cubeCoreNum) {
+        usedCubeCoreNum = static_cast<int32_t>(static_cast<int64_t>(blocksPerLine) * tailLines);
     }
 
     // 值初始化整结构（issue #460，对齐已合入值初始化 CleanCode 口径）：reserved 保留
@@ -134,7 +134,8 @@ AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInf
     ASDSIP_LOG(INFO) << "  workspaceSize : " << tilingDataPtr->workspaceSize;
     InterpolationTCubeTiling(tilingData);
 
-    uint64_t workspaceSize = WORKSPACE_SIZE * usedCubeCoreNum * sizeof(float) * 2;
+    uint64_t workspaceSize = static_cast<uint64_t>(WORKSPACE_SIZE) * static_cast<uint64_t>(usedCubeCoreNum) *
+                             sizeof(float) * 2;
     kernelInfo.SetBlockDim(usedCubeCoreNum);
     kernelInfo.GetScratchSizes() = {workspaceSize};
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
