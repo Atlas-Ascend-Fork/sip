@@ -45,7 +45,11 @@ AspbStatus asdBlasCalImpl(OpParam::Cal::CalType calType, asdBlasHandle handle, C
     }
     int64_t xSize = calType == OpParam::Cal::CalType::CAL_CSSCAL ? *storageDims * ELEMENTS_EACH_COMPLEX64 :
                                                                    *storageDims;
-    if (xSize != implParam.n) {
+    // rank 精确收敛（issue #799）：原仅比对第 0 维时，[n,k] 首维恰为 n 的 rank>=2 输入
+    // 可通过校验，kernel 按参数 n 只处理存储区前 n 个元素并返回成功（输出静默错误）；
+    // 对齐 iamax issue #587 口径显式要求 1 维（复数入口按现实现语义比对 2n 载荷域），
+    // 正常路径零改动
+    if (storageDimsNum != 1 || xSize != implParam.n) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "Input size mismatch between x and implParam.n.";

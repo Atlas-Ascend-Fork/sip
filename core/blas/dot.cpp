@@ -51,7 +51,11 @@ AspbStatus asdBlasDotImpl(asdBlasHandle handle, DotImplParam implParam, int64_t 
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
     checkSize = sdot == 1 ? *storageDims : *storageDims * ELEMENTS_EACH_COMPLEX64;
-    if (checkSize != implParam.n) {
+    // rank 精确收敛（issue #799）：原仅比对第 0 维时，[n,k] 首维恰为 n 的 rank>=2 输入
+    // 可通过校验，kernel 按参数 n 只处理存储区前 n 个元素并返回成功（输出静默错误）；
+    // 对齐 iamax issue #587 口径显式要求 1 维（复数入口按现实现语义比对 2n 载荷域），
+    // 正常路径零改动
+    if (dotStorageDimsNum != 1 || checkSize != implParam.n) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasDotImpl get wrong x tensor num.";
@@ -76,7 +80,8 @@ AspbStatus asdBlasDotImpl(asdBlasHandle handle, DotImplParam implParam, int64_t 
         return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
     }
     checkSize = sdot == 1 ? *storageDims : *storageDims * ELEMENTS_EACH_COMPLEX64;
-    if (checkSize != implParam.n) {
+    // y 侧同口径（issue #799）：y 与 x 同为点积输入向量，rank>=2 的 [n,k] 同样静默通过
+    if (dotStorageDimsNum != 1 || checkSize != implParam.n) {
         delete[] storageDims;
         storageDims = nullptr;
         ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasDotImpl get wrong y tensor num.";
