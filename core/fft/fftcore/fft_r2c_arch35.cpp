@@ -180,7 +180,14 @@ AspbStatus FftR2CCoreArch35::BuildFftPlan()
 
     auto radixListFunc = [=]() -> AsdSip::FFTensor* {
         AsdSip::FFTensor* t = new AsdSip::FFTensor;
-        int32_t* host = new int32_t[planLen];
+        int32_t* host = nullptr;
+        try {
+            host = new int32_t[planLen];
+        } catch (std::bad_alloc& e) {
+            delete t;
+            ASDSIP_LOG(ERROR) << "radixList host malloc failed";
+            throw std::runtime_error("radixList host malloc failed.");
+        }
         for (size_t s = 0; s < planLen; s++) {
             host[s] = static_cast<int32_t>(plan[s].radix);
         }

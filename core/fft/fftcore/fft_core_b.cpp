@@ -255,6 +255,7 @@ AspbStatus FFTCoreB::InitIndex()
         indexMatrix.dataSize = sizeof(int32_t) * 128 * 128;
 
         if (radixVecRef[0] == 0 || radixVecRef[1] == 0) {
+            delete indexMatrixPtr;
             ASDSIP_LOG(ERROR) << "FFTCoreB fradixVecRef[0] == 0 || radixVecRef[1] == 0,InitIndex failed";
             throw std::runtime_error("FFTCoreB fradixVecRef[0] == 0 || radixVecRef[1] == 0,InitIndex failed");
         }
