@@ -166,6 +166,13 @@ AspbStatus rsDedispersion(const aclTensor* data, const aclTensor* freq, const ac
         return ret;
     }
 
+    // kernel 内时间索引 rel/end/start 按 int32 运算: nT 超过 2^30 时 rel = t0 + off 可达 2nT-2,
+    // 越过 INT32_MAX 产生有符号溢出(UB)。此处与 tiling 侧保持同一上界, 在入口(纯元数据)即拒绝,
+    // 不依赖设备访问。
+    constexpr int64_t MAX_NT_FOR_INT32_INDEX = 1LL << 30;
+    ASDSIP_CHECK(nT <= MAX_NT_FOR_INT32_INDEX, "rsDedispersion: nT must be <= 2^30 (int32 index range)",
+                 return ErrorType::ACL_ERROR_INVALID_PARAM);
+
     // timeReso 参与 kernel 的除法(偏移公式分母), 0/inf/NaN 会让偏移算出 inf/NaN 再截断成整型(未定义行为);
     // downTimeRate 文档约定 <=0 时按 1 处理, 这里真正归一化后再下发。
     ASDSIP_CHECK(std::isfinite(timeReso) && timeReso > 0.0f, "rsDedispersion: timeReso must be > 0 and finite",

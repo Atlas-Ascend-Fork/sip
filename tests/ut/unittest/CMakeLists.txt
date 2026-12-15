@@ -249,6 +249,10 @@ add_library(test_src_smatinv_batched OBJECT ${TEST_SRC_SMATINV_BATCHED})
 # aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/filter/convolve TEST_SRC_CONVOLVE)
 # add_library(test_src_convolve OBJECT ${TEST_SRC_CONVOLVE})
 
+# dedispersion 入参守卫负向用例（nT 超 int32 上界等），独立 OBJECT 库避免与其它用例互相影响
+add_library(test_src_dedispersion_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_negative.cpp)
+
 add_executable(ops_unittest
 # ${CMAKE_CURRENT_LIST_DIR}/custom_main.cpp
     $<TARGET_OBJECTS:test_src>
@@ -318,6 +322,7 @@ add_executable(ops_unittest
     # $<TARGET_OBJECTS:test_src_1d>
     # $<TARGET_OBJECTS:test_src_2d>
     $<TARGET_OBJECTS:test_src_interpolation>
+    $<TARGET_OBJECTS:test_src_dedispersion_neg>
     # $<TARGET_OBJECTS:test_src_cgemm_batched>
     # $<TARGET_OBJECTS:test_src_hcgemm_batched>
     # $<TARGET_OBJECTS:test_src_convolve>

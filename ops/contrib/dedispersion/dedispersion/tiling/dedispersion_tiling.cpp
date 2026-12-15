@@ -50,6 +50,12 @@ AsdSip::AspbStatus DedispersionTiling(const LaunchParam& launchParam, KernelInfo
                      static_cast<uint64_t>(nDm64) <= 0xFFFFFFFFull,
                  "DedispersionTiling: shape exceeds uint32 range", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
+    // kernel 内 rel/end/start 均按 int32 运算: nT 超过 2^30 时 rel = t0 + off 可达 2nT-2, 有符号溢出(UB),
+    // 表现为静默错算或整段漏加; 这里与 int32 索引安全界对齐, 显式拒绝超界输入。
+    constexpr int64_t MAX_NT_FOR_INT32_INDEX = 1LL << 30;
+    ASDSIP_CHECK(nT64 <= MAX_NT_FOR_INT32_INDEX, "DedispersionTiling: nT must be <= 2^30 (int32 index range)",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
     const uint32_t nF = static_cast<uint32_t>(nF64);
     const uint32_t nT = static_cast<uint32_t>(nT64);
     const uint32_t nDm = static_cast<uint32_t>(nDm64);
