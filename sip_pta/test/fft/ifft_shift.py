@@ -156,6 +156,44 @@ def test_ifft_shift():
         logger.error("  [FAIL] 3D matching explicit params regressed")
         all_passed = False
 
+    # 显式 row/col/batch 预校验 int64 乘加溢出负向用例（issue #817，与 fft_shift 同步对齐）：
+    # 极端输入应在 PTA 层即被 TORCH_CHECK 拒绝（无溢出比较形式），不得在回绕值上继续校验
+    flat_guard = randn_complex((8,), device)
+    try:
+        torch_sip.ifft_shift(flat_guard, 2**40, 2**40, 1, 0, 1.0)
+        logger.error(
+            "  [FAIL] row*col=2^80 overflow was accepted (distVal defaults to wrapped value)"
+        )
+        all_passed = False
+    except RuntimeError as exc:
+        if "row * col overflows int64" not in str(exc):
+            logger.error("  [FAIL] unexpected error: %s", exc)
+            all_passed = False
+        else:
+            logger.info("  [PASS] row * col overflow rejected: %s", exc)
+    try:
+        torch_sip.ifft_shift(flat_guard, 2**20, 2**20, 4, 2**62, 1.0)
+        logger.error(
+            "  [FAIL] (batch-1)*dist overflow was accepted (requiredInNum wrapped)"
+        )
+        all_passed = False
+    except RuntimeError as exc:
+        if "(batch - 1) * dist" not in str(exc) or "overflows int64" not in str(exc):
+            logger.error("  [FAIL] unexpected error: %s", exc)
+            all_passed = False
+        else:
+            logger.info("  [PASS] (batch - 1) * dist overflow rejected: %s", exc)
+    try:
+        torch_sip.ifft_shift(flat_guard, 2**20, 2**20, 2, 2**63 - 1 - 2**40 + 1, 1.0)
+        logger.error("  [FAIL] requiredInNum addition overflow was accepted (wrapped)")
+        all_passed = False
+    except RuntimeError as exc:
+        if "required input elements overflow int64" not in str(exc):
+            logger.error("  [FAIL] unexpected error: %s", exc)
+            all_passed = False
+        else:
+            logger.info("  [PASS] requiredInNum addition overflow rejected: %s", exc)
+
     logger.info("=" * 50)
     logger.info(
         "ifft_shift torch API: %s", "ALL PASSED" if all_passed else "SOME FAILED"

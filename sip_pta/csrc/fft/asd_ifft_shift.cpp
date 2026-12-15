@@ -17,6 +17,7 @@
 
 #include <acl/acl.h>
 #include <dlfcn.h>
+#include <limits>
 #include <string>
 #include <tuple>
 
@@ -48,9 +49,22 @@ at::Tensor asdIfftShift(const at::Tensor& input, int64_t row, int64_t col, int64
                 input.scalar_type());
     TORCH_CHECK(row > 0 && col > 0 && batch > 0, "asd_ifft_shift: row/col/batch must be positive, got row=", row,
                 " col=", col, " batch=", batch);
-    int64_t distVal = (dist > 0) ? dist : row * col;
-    TORCH_CHECK(distVal >= row * col, "asd_ifft_shift: dist (", distVal, ") must be >= row * col (", row * col, ")");
-    int64_t requiredInNum = (batch - 1) * distVal + row * col;
+    // 显式 row/col/batch 预校验溢出防护（issue #817，与 asd_fft_shift 同步对齐
+    // core/fft/fftshift.cpp issue #354 除法式口径）：distVal 默认值与 requiredInNum
+    // 乘加均改为无溢出比较形式，极端输入在 PTA 层即拒绝，避免有符号溢出 UB 导致
+    // 校验在回绕值上比较而失效
+    TORCH_CHECK(row <= std::numeric_limits<int64_t>::max() / col,
+                "asd_ifft_shift: row * col overflows int64, got row=", row, " col=", col);
+    int64_t sliceSize = row * col;
+    int64_t distVal = (dist > 0) ? dist : sliceSize;
+    TORCH_CHECK(distVal >= sliceSize, "asd_ifft_shift: dist (", distVal, ") must be >= row * col (", sliceSize, ")");
+    if (batch > 1) {
+        TORCH_CHECK(batch - 1 <= std::numeric_limits<int64_t>::max() / distVal, "asd_ifft_shift: (batch - 1) * dist (",
+                    distVal, ") overflows int64, got batch=", batch);
+        TORCH_CHECK((batch - 1) * distVal <= std::numeric_limits<int64_t>::max() - sliceSize,
+                    "asd_ifft_shift: required input elements overflow int64, got batch=", batch, " dist=", distVal);
+    }
+    int64_t requiredInNum = (batch - 1) * distVal + sliceSize;
     TORCH_CHECK(input.numel() >= requiredInNum, "asd_ifft_shift: input needs at least ", requiredInNum,
                 " elements, got ", input.numel());
     // 3D 输入须与显式 row/col/batch 一致（issue #373，与 asd_fft_shift 同步对齐）：
