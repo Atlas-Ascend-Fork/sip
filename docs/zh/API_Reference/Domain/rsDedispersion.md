@@ -179,6 +179,10 @@ AspbStatus rsDedispersion(
 - nF、nT、nDm 均需大于等于1；out 的形状需与 (nDm, nT) 一致。
 - data、freq、dm、out 的数据类型必须一致且为FLOAT32；当前版本不支持FLOAT16/BFLOAT16。
 - freq 需按通道索引单调不减，否则计算结果无物理意义；参考通道固定取 freq[nF-1]。
+- freq 各元素需为正有限值（含参考通道 freq[nF-1]）；宿主入口不校验 freq 取值，以下情形接口
+  均返回成功：freq 元素为 0 或 NaN（含数值下溢使平方积为 0）时该通道被静默跳过，参考通道
+  freq[nF-1] 为 0 或 NaN 时所有通道均被跳过、输出整体为全零；freq 元素为负值时不会被跳过，
+  会按错误偏移参与累加、静默输出错误结果。
 - dm 需为有限值（NaN/Inf 为非法输入）：dm 为 NaN/Inf 时对应 DM 行的全部频率通道偏移无定义，
   输出该行整行为 0 且接口返回成功，调用方需保证输入数值域合法。
 - 偏移量按截断（trunc）取整，越界部分裁剪；调用方应与其它实现（如 PRESTO/dedisperse）保持同一取整口径。

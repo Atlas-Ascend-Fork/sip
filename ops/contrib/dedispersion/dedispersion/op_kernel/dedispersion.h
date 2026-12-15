@@ -123,7 +123,12 @@ private:
             const float num = (fref_ - f) * (fref_ + f);
             const float den = f * f * fref_ * fref_;
             if (!(den > 0.0f)) {
-                continue; // f 或 f_ref 非正: 偏移无定义, 跳过该通道(host 侧已校验 freq 全部为正)
+                // den = f^2 * f_ref^2 恒非负, 仅当 f 或 f_ref 为 0/NaN(或乘积在 fp32
+                // 下溢为 0)时 den 非正, 此时偏移无定义, 跳过该通道继续累加; f_ref 为
+                // 0/NaN 时所有通道均被跳过, 输出整体为全零。f 或 f_ref 为负值时 den
+                // 仍为正, 不会被跳过, 会按错误偏移参与累加、静默输出错误结果;
+                // 宿主入口不校验 freq 取值, 正值性约束由 API 文档约束说明约定。
+                continue;
             }
             const float rawOff = kDm * num / den;
             // 偏移超出 ±nT 时该通道在本时间片内必然整段被裁剪, 直接跳过;
