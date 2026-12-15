@@ -124,7 +124,7 @@ AspbStatus rsDedispersion(
     <tr>
       <td>dm (aclTensor *)</td>
       <td>Input</td>
-      <td>Dispersion measure sequence, with a shape of (nDm). Supported data type: FLOAT32. Unit: pc·cm<sup>-3</sup>.</td>
+      <td>Dispersion measure sequence, with a shape of (nDm). Supported data type: FLOAT32. Unit: pc·cm<sup>-3</sup>. dm must be finite values; NaN/Inf are invalid inputs, for which the entire corresponding DM row of the output is 0.</td>
     </tr>
     <tr>
       <td>out (aclTensor *)</td>
@@ -162,6 +162,7 @@ AspbStatus rsDedispersion(
 - nF, nT, and nDm must be greater than or equal to 1; the shape of out must be consistent with (nDm, nT).
 - The data types of data, freq, dm, and out must be the same and set to FLOAT32; FLOAT16/BFLOAT16 are not supported in the current version.
 - freq must be monotonically non-decreasing by channel index; otherwise, the computation result is physically meaningless. The reference channel is fixed to freq[nF-1].
+- dm must be finite values (NaN/Inf are invalid inputs): when dm contains NaN/Inf, the frequency-channel offsets of the corresponding DM row are undefined; the entire row of the output is 0 and the API still returns success. Callers must ensure the input values are valid.
 - Offsets are rounded by truncation and out-of-range parts are clipped. Callers should keep the same rounding convention as other implementations (such as PRESTO/dedisperse).
 - A single invocation uses at most all vector cores of the chip (40 for Atlas A2 training products). blockDim is automatically selected by tiling and does not need to be specified in parameters.
 - This operator does not use a workspace.

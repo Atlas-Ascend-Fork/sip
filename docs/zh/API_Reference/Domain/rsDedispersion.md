@@ -141,7 +141,7 @@ AspbStatus rsDedispersion(
     <tr>
       <td>dm（aclTensor *）</td>
       <td>输入</td>
-      <td>色散量序列，形状为(nDm)，数据类型支持FLOAT32，单位为pc·cm<sup>-3</sup>。</td>
+      <td>色散量序列，形状为(nDm)，数据类型支持FLOAT32，单位为pc·cm<sup>-3</sup>。dm 需为有限值（NaN/Inf 为非法输入）：对应 DM 行的输出整行为 0 且接口返回成功。</td>
     </tr>
     <tr>
       <td>out（aclTensor *）</td>
