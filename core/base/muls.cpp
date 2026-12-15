@@ -57,13 +57,6 @@ AsdSip::AspbStatus Muls(const Mki::Tensor& inTensorA, float value, Mki::Tensor& 
         aclDestroyTensor(inAclTensor);
         aclDestroyScalar(other);
         aclDestroyTensor(outAclTensor);
-        // 补齐 executor 销毁（issue #814）：GetWorkspaceSize 失败时 executor 已创建但未进入
-        // 二阶段执行（ACLNN 未接管），调用方仍持有所有权，须显式释放（对齐 mat_mul 既有口径）；
-        // 二阶段执行后的销毁归属 ACLNN（!702 非复用执行器约定），不在此处理
-        if (executor != nullptr) {
-            aclDestroyAclOpExecutor(executor);
-            executor = nullptr;
-        }
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
