@@ -247,9 +247,19 @@ AspbStatus asdBlasMakeCgemvBatchedPlanImpl(asdBlasHandle handle, asdBlasOperatio
         ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Make CgemvBatched Plan failed: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+    // CreateTensor 内部含可抛出 bad_alloc/length_error 的 host 侧分配路径（mask tensor 构建）。
+    // 此时 plan 已绑定 handle（MakePlan 返回 true），异常须就地捕获转换为错误码并 MarkFailed，
+    // 避免异常穿透 AspbStatus C 接口边界导致宿主 std::terminate（issue #827）
+    try {
+        if (plan->CreateTensor() != ErrorType::ACL_SUCCESS) {
+            plan->MarkFailed();
+            ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas CgemvBatchedPlan mask tensor.";
+            return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+        }
+    } catch (const std::exception& e) {
         plan->MarkFailed();
-        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR) << "Fail to create blas CgemvBatchedPlan mask tensor.";
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INTERNAL_ERROR)
+            << "Fail to create blas CgemvBatchedPlan mask tensor: " << e.what();
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
     plan->MarkInitialized();
