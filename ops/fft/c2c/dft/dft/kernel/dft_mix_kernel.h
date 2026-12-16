@@ -19,9 +19,9 @@
 
 namespace Catlass::Gemm::Kernel {
 
-constexpr int32_t SYNC_MODE_AIC_AIV = 0;    // inter block synchronization
-constexpr int32_t SYNC_MODE_SUB_BLOCK = 1;  // inter subblock synchronization
-constexpr int32_t SYNC_MODE_GROUP = 2;      // intra block synchronization
+constexpr int32_t SYNC_MODE_AIC_AIV = 0;   // inter block synchronization
+constexpr int32_t SYNC_MODE_SUB_BLOCK = 1; // inter subblock synchronization
+constexpr int32_t SYNC_MODE_GROUP = 2;     // intra block synchronization
 
 constexpr int32_t AICFLAGID = 0;
 constexpr int32_t AIVFLAGID = 1;
@@ -35,12 +35,7 @@ constexpr int64_t CUBE_CORE_NUM = 20;
 constexpr int64_t VEC_CORE_NUM = 40;
 constexpr int64_t MAX_WORKSPACE_OFFSET = UB_SIZE * VEC_CORE_NUM / 3 * 2 / sizeof(float);
 
-template <
-    class  DType,
-    class  BlockMmad_,
-    class  BlockEpilogue_,
-    class  BlockScheduler_
->
+template <class DType, class BlockMmad_, class BlockEpilogue_, class BlockScheduler_>
 class DftMixKernel {
 public:
     using BlockMmad = BlockMmad_;
@@ -72,18 +67,24 @@ public:
 
         // Methods
         CATLASS_HOST_DEVICE
-        Params()
-        {}
+        Params() {}
 
         CATLASS_HOST_DEVICE
-        Params(GemmCoord const &problemShape_, GM_ADDR ptrA_, GM_ADDR ptrB_,
-               GM_ADDR ptrC_, GM_ADDR ptrWorkspace_, int32_t loopTime_,
-               int32_t batchNumPreLoop_, int32_t batchNumPreCore_, int32_t batchTailNum_,
+        Params(GemmCoord const& problemShape_, GM_ADDR ptrA_, GM_ADDR ptrB_, GM_ADDR ptrC_, GM_ADDR ptrWorkspace_,
+               int32_t loopTime_, int32_t batchNumPreLoop_, int32_t batchNumPreCore_, int32_t batchTailNum_,
                int32_t batchTailNumPreCore_, int32_t batchTailCoreNum_)
-            : problemShape(problemShape_), ptrA(ptrA_), ptrB(ptrB_),
-              ptrC(ptrC_), ptrWorkspace(ptrWorkspace_), loopTime(loopTime_),
-              batchNumPreLoop(batchNumPreLoop_), batchNumPreCore(batchNumPreCore_), batchTailNum(batchTailNum_),
-              batchTailNumPreCore(batchTailNumPreCore_), batchTailCoreNum(batchTailCoreNum_) {}
+            : problemShape(problemShape_),
+              ptrA(ptrA_),
+              ptrB(ptrB_),
+              ptrC(ptrC_),
+              ptrWorkspace(ptrWorkspace_),
+              loopTime(loopTime_),
+              batchNumPreLoop(batchNumPreLoop_),
+              batchNumPreCore(batchNumPreCore_),
+              batchTailNum(batchTailNum_),
+              batchTailNumPreCore(batchTailNumPreCore_),
+              batchTailCoreNum(batchTailCoreNum_)
+        {}
     };
 
     // Methods
@@ -91,20 +92,19 @@ public:
     DftMixKernel() {}
 
     template <int32_t CORE_TYPE = g_coreType>
-    CATLASS_DEVICE
-    void operator()(Params const &params, Arch::Resource<ArchTag> &resource);
+    CATLASS_DEVICE void operator()(Params const& params, Arch::Resource<ArchTag>& resource);
 
     // Executes one Matmul
     template <>
-    CATLASS_DEVICE
-    void operator()<AscendC::AIC>(Params const &params, Arch::Resource<ArchTag> &resource) {
+    CATLASS_DEVICE void operator()<AscendC::AIC>(Params const& params, Arch::Resource<ArchTag>& resource)
+    {
         // Represent the full gm
         AscendC::GlobalTensor<ElementA> gmA;
-        gmA.SetGlobalBuffer((__gm__ ElementA *)params.ptrWorkspace);
+        gmA.SetGlobalBuffer((__gm__ ElementA*)params.ptrWorkspace);
         AscendC::GlobalTensor<ElementB> gmB;
-        gmB.SetGlobalBuffer((__gm__ ElementB *)params.ptrB);
+        gmB.SetGlobalBuffer((__gm__ ElementB*)params.ptrB);
         AscendC::GlobalTensor<ElementC> gmC;
-        gmC.SetGlobalBuffer((__gm__ ElementC *)params.ptrWorkspace);
+        gmC.SetGlobalBuffer((__gm__ ElementC*)params.ptrWorkspace);
 
         int64_t pingPongFlag = 0;
         for (int i = 0; i < params.loopTime; i++) {
@@ -133,14 +133,13 @@ public:
                 int64_t gmOffsetC = layoutC.GetOffset(offsetC);
 
                 // Compute block-scoped matrix multiply-add
-                blockMmad(gmA[gmOffsetA + pingPongFlag * MAX_WORKSPACE_OFFSET], layoutA,
-                          gmB[gmOffsetB], layoutB,
+                blockMmad(gmA[gmOffsetA + pingPongFlag * MAX_WORKSPACE_OFFSET], layoutA, gmB[gmOffsetB], layoutB,
                           gmC[gmOffsetC + pingPongFlag * MAX_WORKSPACE_OFFSET + MAX_WORKSPACE_OFFSET * 2], layoutC,
                           actualBlockShape);
                 AscendC::PipeBarrier<PIPE_ALL>();
             }
 
-            pingPongFlag = 1- pingPongFlag;
+            pingPongFlag = 1 - pingPongFlag;
             AscendC::PipeBarrier<PIPE_ALL>();
             AscendC::CrossCoreSetFlag<SYNC_MODE_AIC_AIV, PIPE_FIX>(AIC_FINISH_FLAG_ID);
             AscendC::CrossCoreWaitFlag(AIC_FINISH_FLAG_ID);
@@ -149,13 +148,9 @@ public:
     }
 
     template <class IN_TYPE, class OUT_TYPE>
-    CATLASS_DEVICE
-    void innerCast(
-        uint32_t length,
-        AscendC::LocalTensor<IN_TYPE> &inUb,
-        AscendC::LocalTensor<OUT_TYPE> &outUb,
-        const AscendC::GlobalTensor<IN_TYPE> &gmIn,
-        const AscendC::GlobalTensor<OUT_TYPE> &gmOut)
+    CATLASS_DEVICE void innerCast(uint32_t length, AscendC::LocalTensor<IN_TYPE>& inUb,
+                                  AscendC::LocalTensor<OUT_TYPE>& outUb, const AscendC::GlobalTensor<IN_TYPE>& gmIn,
+                                  const AscendC::GlobalTensor<OUT_TYPE>& gmOut)
     {
         AscendC::SetFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID0);
         AscendC::WaitFlag<AscendC::HardEvent::MTE3_MTE2>(EVENT_ID0);
@@ -171,20 +166,20 @@ public:
     }
 
     template <>
-    CATLASS_DEVICE
-    void operator()<AscendC::AIV>(Params const &params, Arch::Resource<ArchTag> &resource) {
+    CATLASS_DEVICE void operator()<AscendC::AIV>(Params const& params, Arch::Resource<ArchTag>& resource)
+    {
         int64_t blockIdx = AscendC::GetBlockIdx();
         int64_t subBlockIdx = AscendC::GetSubBlockIdx();
         int64_t subBlockNum = AscendC::GetSubBlockNum();
         int64_t blockNum = AscendC::GetBlockNum();
         int64_t baseBlockIdx = blockIdx / subBlockNum;
-        
+
         AscendC::GlobalTensor<DType> gmA;
-        gmA.SetGlobalBuffer((__gm__ DType *)params.ptrA);
+        gmA.SetGlobalBuffer((__gm__ DType*)params.ptrA);
         AscendC::GlobalTensor<float> gmWorkspace;
-        gmWorkspace.SetGlobalBuffer((__gm__ float *)params.ptrWorkspace);
+        gmWorkspace.SetGlobalBuffer((__gm__ float*)params.ptrWorkspace);
         AscendC::GlobalTensor<DType> gmC;
-        gmC.SetGlobalBuffer((__gm__ DType *)params.ptrC);
+        gmC.SetGlobalBuffer((__gm__ DType*)params.ptrC);
 
         uint32_t maxlength = ArchTag::UB_SIZE / 3;
         AscendC::LocalTensor<DType> inUb = resource.ubBuf.template GetBufferByByte<DType>(maxlength * 2);
@@ -197,7 +192,7 @@ public:
         for (int i = 0; i < params.loopTime; i++) {
             uint32_t length = 0;
             int64_t innerOffset = 0;
-            int64_t offset = i * params.batchNumPreLoop * params.problemShape.n();
+            int64_t offset = static_cast<int64_t>(i) * params.batchNumPreLoop * params.problemShape.n();
             int64_t workspaceOffset = pingPongFlag * MAX_WORKSPACE_OFFSET;
             if (i == params.loopTime - 1) {
                 if (blockIdx < params.batchTailCoreNum) {
@@ -205,7 +200,8 @@ public:
                     innerOffset = blockIdx * length;
                 } else {
                     length = params.batchTailNumPreCore * params.problemShape.n();
-                    innerOffset = blockIdx * length + params.batchTailCoreNum * params.problemShape.n();
+                    innerOffset = blockIdx * length +
+                                  static_cast<int64_t>(params.batchTailCoreNum) * params.problemShape.n();
                 }
             } else {
                 length = params.batchNumPreCore * params.problemShape.n();
@@ -228,7 +224,8 @@ public:
                 continue;
             }
             AscendC::CrossCoreWaitFlag(AIC_FINISH_FLAG_ID);
-            innerCast(tmpLength, castUB, inUb, gmWorkspace[tmpWorkspaceOffset + MAX_WORKSPACE_OFFSET * 2], gmC[tmpOffset]);
+            innerCast(tmpLength, castUB, inUb, gmWorkspace[tmpWorkspaceOffset + MAX_WORKSPACE_OFFSET * 2],
+                      gmC[tmpOffset]);
             tmpLength = length;
             tmpOffset = offset;
             tmpWorkspaceOffset = workspaceOffset;
