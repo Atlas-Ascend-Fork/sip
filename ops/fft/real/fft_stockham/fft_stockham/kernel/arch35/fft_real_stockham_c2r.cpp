@@ -146,6 +146,11 @@ __aicore__ inline void FftC2RKernelMultiCore::Init(
 
     int64_t blockIdx = static_cast<int64_t>(GetBlockIdx());
     int64_t blockNum = static_cast<int64_t>(GetBlockNum());
+    if (blockNum <= 0 || blockIdx < 0 || blockIdx >= blockNum || batchSize <= 0 || fftN_ <= 0 ||
+        (!isOddN_ && fftN_ < 2)) {
+        localBatchSize_ = 0;
+        return;
+    }
     int64_t batchesPerCore = batchSize / blockNum;
     int64_t extraBatches = batchSize % blockNum;
     int64_t batchStart;
