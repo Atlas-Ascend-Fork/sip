@@ -40,10 +40,86 @@ std::complex<float> TestValue(int64_t idx, int64_t salt)
     return {re, im};
 }
 
+struct CgemvTestGuard {
+    explicit CgemvTestGuard(MkiRtStream s) : stream(s) {}
+    ~CgemvTestGuard()
+    {
+        if (handleCreated) {
+            (void)asdBlasDestroy(handle);
+        }
+        if (aclA != nullptr) {
+            (void)aclDestroyTensor(aclA);
+        }
+        if (aclX != nullptr) {
+            (void)aclDestroyTensor(aclX);
+        }
+        if (aclY != nullptr) {
+            (void)aclDestroyTensor(aclY);
+        }
+        if (aAddr != nullptr) {
+            (void)aclrtFree(aAddr);
+        }
+        if (xAddr != nullptr) {
+            (void)aclrtFree(xAddr);
+        }
+        if (yAddr != nullptr) {
+            (void)aclrtFree(yAddr);
+        }
+        TensorContext context;
+        OpTestEnd(0, context, stream);
+    }
+
+    MkiRtStream stream;
+    aclTensor* aclA = nullptr;
+    aclTensor* aclX = nullptr;
+    aclTensor* aclY = nullptr;
+    void* aAddr = nullptr;
+    void* xAddr = nullptr;
+    void* yAddr = nullptr;
+    asdBlasHandle handle;
+    bool handleCreated = false;
+};
+
+void CheckCgemvTransGolden(asdBlasOperation_t trans, int64_t dim, const std::vector<std::complex<float>>& aHost,
+                           const std::vector<std::complex<float>>& xHost, const std::vector<std::complex<float>>& yOut,
+                           std::complex<float> alpha)
+{
+    for (int64_t i = 0; i < dim; i++) {
+        std::complex<double> sum(0.0, 0.0);
+        for (int64_t j = 0; j < dim; j++) {
+            std::complex<double> av(aHost[i * dim + j].real(), aHost[i * dim + j].imag());
+            std::complex<double> xv(xHost[j].real(), xHost[j].imag());
+            sum += (trans == asdBlasOperation_t::ASDBLAS_OP_C) ? std::conj(av) * xv : av * xv;
+        }
+        std::complex<double> golden = std::complex<double>(alpha.real(), alpha.imag()) * sum;
+        std::complex<double> actual(yOut[i].real(), yOut[i].imag());
+        double rel = std::abs(actual - golden) / (std::abs(golden) + 1e-10);
+        EXPECT_LT(rel, kRelTol) << "dim=" << dim << " trans=" << static_cast<int>(trans) << " y[" << i << "]";
+    }
+}
+
+void CheckCgemvNoTransGolden(int64_t m, int64_t n, const std::vector<std::complex<float>>& aHost,
+                             const std::vector<std::complex<float>>& xHost,
+                             const std::vector<std::complex<float>>& yOut, std::complex<float> alpha)
+{
+    for (int64_t i = 0; i < m; i++) {
+        std::complex<double> sum(0.0, 0.0);
+        for (int64_t j = 0; j < n; j++) {
+            std::complex<double> av(aHost[j * m + i].real(), aHost[j * m + i].imag());
+            std::complex<double> xv(xHost[j].real(), xHost[j].imag());
+            sum += av * xv;
+        }
+        std::complex<double> golden = std::complex<double>(alpha.real(), alpha.imag()) * sum;
+        std::complex<double> actual(yOut[i].real(), yOut[i].imag());
+        double rel = std::abs(actual - golden) / (std::abs(golden) + 1e-10);
+        EXPECT_LT(rel, kRelTol) << "m=" << m << " OP_N y[" << i << "]";
+    }
+}
+
 // 方阵转置用例：A 为 dim*dim 列主序，golden y[v] = alpha * sum_j op(A)[j][v] * x[j]
 void RunCgemvTransCase(asdBlasOperation_t trans, int64_t dim)
 {
-    MkiRtStream stream = OpTestInit(0);
+    CgemvTestGuard guard(OpTestInit(0));
 
     std::vector<std::complex<float>> aHost(dim * dim);
     for (int64_t col = 0; col < dim; col++) {
@@ -57,60 +133,37 @@ void RunCgemvTransCase(asdBlasOperation_t trans, int64_t dim)
     }
     std::vector<std::complex<float>> yHost(dim, {0.0f, 0.0f});
 
-    aclTensor* aclA = nullptr;
-    aclTensor* aclX = nullptr;
-    aclTensor* aclY = nullptr;
-    void* aAddr = nullptr;
-    void* xAddr = nullptr;
-    void* yAddr = nullptr;
-    ASSERT_EQ(CreateAclTensor(aHost, std::vector<int64_t>{dim, dim}, &aAddr, aclDataType::ACL_COMPLEX64, &aclA), 0);
-    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{dim}, &xAddr, aclDataType::ACL_COMPLEX64, &aclX), 0);
-    ASSERT_EQ(CreateAclTensor(yHost, std::vector<int64_t>{dim}, &yAddr, aclDataType::ACL_COMPLEX64, &aclY), 0);
+    ASSERT_EQ(
+        CreateAclTensor(aHost, std::vector<int64_t>{dim, dim}, &guard.aAddr, aclDataType::ACL_COMPLEX64, &guard.aclA),
+        0);
+    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{dim}, &guard.xAddr, aclDataType::ACL_COMPLEX64, &guard.aclX),
+              0);
+    ASSERT_EQ(CreateAclTensor(yHost, std::vector<int64_t>{dim}, &guard.yAddr, aclDataType::ACL_COMPLEX64, &guard.aclY),
+              0);
 
-    asdBlasHandle handle;
-    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasMakeCgemvPlan(handle, trans, dim, dim, aclY, 1), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSetStream(handle, static_cast<aclrtStream>(stream)), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasCreate(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = true;
+    ASSERT_EQ(asdBlasMakeCgemvPlan(guard.handle, trans, dim, dim, guard.aclY, 1), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasSetStream(guard.handle, static_cast<aclrtStream>(guard.stream)), AsdSip::ErrorType::ACL_SUCCESS);
 
     std::complex<float> alpha(1.5f, -0.5f);
     std::complex<float> beta(0.0f, 0.0f);
-    ASSERT_EQ(asdBlasCgemv(handle, trans, dim, dim, alpha, aclA, dim, aclX, 1, beta, aclY, 1),
+    ASSERT_EQ(asdBlasCgemv(guard.handle, trans, dim, dim, alpha, guard.aclA, dim, guard.aclX, 1, beta, guard.aclY, 1),
               AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSynchronize(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    asdBlasDestroy(handle);
+    ASSERT_EQ(asdBlasSynchronize(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = false;
+    ASSERT_EQ(asdBlasDestroy(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
 
     std::vector<std::complex<float>> yOut(dim, {0.0f, 0.0f});
-    ASSERT_EQ(aclrtMemcpy(yOut.data(), dim * sizeof(std::complex<float>), yAddr, dim * sizeof(std::complex<float>),
-                          ACL_MEMCPY_DEVICE_TO_HOST),
-              ::ACL_SUCCESS);
+    size_t yBytes = static_cast<size_t>(dim) * sizeof(std::complex<float>);
+    ASSERT_EQ(aclrtMemcpy(yOut.data(), yBytes, guard.yAddr, yBytes, ACL_MEMCPY_DEVICE_TO_HOST), ::ACL_SUCCESS);
 
-    for (int64_t i = 0; i < dim; i++) {
-        std::complex<double> sum(0.0, 0.0);
-        for (int64_t j = 0; j < dim; j++) {
-            std::complex<double> av(aHost[i * dim + j].real(), aHost[i * dim + j].imag());
-            std::complex<double> xv(xHost[j].real(), xHost[j].imag());
-            sum += (trans == asdBlasOperation_t::ASDBLAS_OP_C) ? std::conj(av) * xv : av * xv;
-        }
-        std::complex<double> golden = std::complex<double>(alpha.real(), alpha.imag()) * sum;
-        std::complex<double> actual(yOut[i].real(), yOut[i].imag());
-        double rel = std::abs(actual - golden) / (std::abs(golden) + 1e-10);
-        EXPECT_LT(rel, kRelTol) << "dim=" << dim << " trans=" << static_cast<int>(trans) << " y[" << i << "]";
-    }
-
-    aclDestroyTensor(aclA);
-    aclDestroyTensor(aclX);
-    aclDestroyTensor(aclY);
-    aclrtFree(aAddr);
-    aclrtFree(xAddr);
-    aclrtFree(yAddr);
-
-    TensorContext context;
-    OpTestEnd(0, context, stream);
+    CheckCgemvTransGolden(trans, dim, aHost, xHost, yOut, alpha);
 }
 
 void RunCgemvNoTransCase(int64_t m, int64_t n)
 {
-    MkiRtStream stream = OpTestInit(0);
+    CgemvTestGuard guard(OpTestInit(0));
 
     std::vector<std::complex<float>> aHost(m * n);
     for (int64_t col = 0; col < n; col++) {
@@ -124,56 +177,33 @@ void RunCgemvNoTransCase(int64_t m, int64_t n)
     }
     std::vector<std::complex<float>> yHost(m, {0.0f, 0.0f});
 
-    aclTensor* aclA = nullptr;
-    aclTensor* aclX = nullptr;
-    aclTensor* aclY = nullptr;
-    void* aAddr = nullptr;
-    void* xAddr = nullptr;
-    void* yAddr = nullptr;
-    ASSERT_EQ(CreateAclTensor(aHost, std::vector<int64_t>{m, n}, &aAddr, aclDataType::ACL_COMPLEX64, &aclA), 0);
-    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n}, &xAddr, aclDataType::ACL_COMPLEX64, &aclX), 0);
-    ASSERT_EQ(CreateAclTensor(yHost, std::vector<int64_t>{m}, &yAddr, aclDataType::ACL_COMPLEX64, &aclY), 0);
+    ASSERT_EQ(CreateAclTensor(aHost, std::vector<int64_t>{m, n}, &guard.aAddr, aclDataType::ACL_COMPLEX64, &guard.aclA),
+              0);
+    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n}, &guard.xAddr, aclDataType::ACL_COMPLEX64, &guard.aclX),
+              0);
+    ASSERT_EQ(CreateAclTensor(yHost, std::vector<int64_t>{m}, &guard.yAddr, aclDataType::ACL_COMPLEX64, &guard.aclY),
+              0);
 
-    asdBlasHandle handle;
-    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasMakeCgemvPlan(handle, asdBlasOperation_t::ASDBLAS_OP_N, m, n, aclY, 1),
+    ASSERT_EQ(asdBlasCreate(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = true;
+    ASSERT_EQ(asdBlasMakeCgemvPlan(guard.handle, asdBlasOperation_t::ASDBLAS_OP_N, m, n, guard.aclY, 1),
               AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSetStream(handle, static_cast<aclrtStream>(stream)), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasSetStream(guard.handle, static_cast<aclrtStream>(guard.stream)), AsdSip::ErrorType::ACL_SUCCESS);
 
     std::complex<float> alpha(1.25f, 0.75f);
     std::complex<float> beta(0.0f, 0.0f);
-    ASSERT_EQ(asdBlasCgemv(handle, asdBlasOperation_t::ASDBLAS_OP_N, m, n, alpha, aclA, m, aclX, 1, beta, aclY, 1),
+    ASSERT_EQ(asdBlasCgemv(guard.handle, asdBlasOperation_t::ASDBLAS_OP_N, m, n, alpha, guard.aclA, m, guard.aclX, 1,
+                           beta, guard.aclY, 1),
               AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSynchronize(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    asdBlasDestroy(handle);
+    ASSERT_EQ(asdBlasSynchronize(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = false;
+    ASSERT_EQ(asdBlasDestroy(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
 
     std::vector<std::complex<float>> yOut(m, {0.0f, 0.0f});
-    ASSERT_EQ(aclrtMemcpy(yOut.data(), m * sizeof(std::complex<float>), yAddr, m * sizeof(std::complex<float>),
-                          ACL_MEMCPY_DEVICE_TO_HOST),
-              ::ACL_SUCCESS);
+    size_t yBytes = static_cast<size_t>(m) * sizeof(std::complex<float>);
+    ASSERT_EQ(aclrtMemcpy(yOut.data(), yBytes, guard.yAddr, yBytes, ACL_MEMCPY_DEVICE_TO_HOST), ::ACL_SUCCESS);
 
-    for (int64_t i = 0; i < m; i++) {
-        std::complex<double> sum(0.0, 0.0);
-        for (int64_t j = 0; j < n; j++) {
-            std::complex<double> av(aHost[j * m + i].real(), aHost[j * m + i].imag());
-            std::complex<double> xv(xHost[j].real(), xHost[j].imag());
-            sum += av * xv;
-        }
-        std::complex<double> golden = std::complex<double>(alpha.real(), alpha.imag()) * sum;
-        std::complex<double> actual(yOut[i].real(), yOut[i].imag());
-        double rel = std::abs(actual - golden) / (std::abs(golden) + 1e-10);
-        EXPECT_LT(rel, kRelTol) << "m=" << m << " OP_N y[" << i << "]";
-    }
-
-    aclDestroyTensor(aclA);
-    aclDestroyTensor(aclX);
-    aclDestroyTensor(aclY);
-    aclrtFree(aAddr);
-    aclrtFree(xAddr);
-    aclrtFree(yAddr);
-
-    TensorContext context;
-    OpTestEnd(0, context, stream);
+    CheckCgemvNoTransGolden(m, n, aHost, xHost, yOut, alpha);
 }
 
 } // namespace
