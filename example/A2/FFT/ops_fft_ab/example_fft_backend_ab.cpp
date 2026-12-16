@@ -53,60 +53,115 @@ static void AbLog(const char* fmt, ...)
         }                                                      \
     } while (0)
 
+// RunOnce 全程持有的 ACL 资源, 任一失败路径与正常收尾统一经 ReleaseAbRunResources 释放（issue #835）
+struct AbRunResources {
+    asdFftHandle handle = nullptr;
+    void* wsDev = nullptr;
+    aclrtStream stream = nullptr;
+    void* inDev = nullptr;
+    void* outDev = nullptr;
+    aclTensor* inT = nullptr;
+    aclTensor* outT = nullptr;
+};
+
+// 统一释放: 仅释放实际已创建/分配的资源, 释放顺序与原成功路径一致
+static void ReleaseAbRunResources(AbRunResources& res)
+{
+    if (res.inT != nullptr) {
+        aclDestroyTensor(res.inT);
+    }
+    if (res.outT != nullptr) {
+        aclDestroyTensor(res.outT);
+    }
+    if (res.inDev != nullptr) {
+        aclrtFree(res.inDev);
+    }
+    if (res.outDev != nullptr) {
+        aclrtFree(res.outDev);
+    }
+    if (res.wsDev != nullptr) {
+        aclrtFree(res.wsDev);
+    }
+    if (res.stream != nullptr) {
+        aclrtDestroyStream(res.stream);
+    }
+    asdFftDestroy(res.handle);
+}
+
+#define AB_CHECK_RES(res, cond, msg)                           \
+    do {                                                       \
+        if (!(cond)) {                                         \
+            AbLog("[AB][FAIL] %s (line %d)\n", msg, __LINE__); \
+            ReleaseAbRunResources(res);                        \
+            return false;                                      \
+        }                                                      \
+    } while (0)
+
+// RunOnce 的执行计时主体: warmup、计时循环与双端同步, 任一步失败返回 false（资源由调用方统一释放）
+static bool RunAbExecTimed(asdFftHandle handle, aclTensor* inT, aclTensor* outT, aclrtStream stream, int warmup,
+                           int loops, double& msPerExec)
+{
+    for (int i = 0; i < warmup; i++) {
+        asdFftExecC2C(handle, inT, outT);
+    }
+    if (aclrtSynchronizeStream(stream) != ::ACL_SUCCESS) {
+        AbLog("[AB][FAIL] %s (line %d)\n", "sync stream after warmup", __LINE__);
+        return false;
+    }
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < loops; i++) {
+        if (asdFftExecC2C(handle, inT, outT) != ErrorType::ACL_SUCCESS) {
+            AbLog("[AB][FAIL] %s (line %d)\n", "asdFftExecC2C", __LINE__);
+            return false;
+        }
+    }
+    if (aclrtSynchronizeStream(stream) != ::ACL_SUCCESS) {
+        AbLog("[AB][FAIL] %s (line %d)\n", "sync stream after timing", __LINE__);
+        return false;
+    }
+    msPerExec = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / loops;
+    return true;
+}
+
 static bool RunOnce(int n, int batch, const std::vector<c64>& input, std::vector<c64>& output, int warmup, int loops,
                     double& msPerExec)
 {
-    asdFftHandle handle;
-    AB_CHECK(asdFftCreate(handle) == ErrorType::ACL_SUCCESS, "asdFftCreate");
-    AB_CHECK(asdFftMakePlan1D(handle, n, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, batch) ==
-                 ErrorType::ACL_SUCCESS,
-             "asdFftMakePlan1D");
+    AbRunResources res;
+    AB_CHECK(asdFftCreate(res.handle) == ErrorType::ACL_SUCCESS, "asdFftCreate");
+    AB_CHECK_RES(res,
+                 asdFftMakePlan1D(res.handle, n, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD,
+                                  batch) == ErrorType::ACL_SUCCESS,
+                 "asdFftMakePlan1D");
     size_t wsSize = 0;
-    asdFftGetWorkspaceSize(handle, wsSize);
-    void* wsDev = nullptr;
+    asdFftGetWorkspaceSize(res.handle, wsSize);
     if (wsSize > 0) {
-        AB_CHECK(aclrtMalloc(&wsDev, (int64_t)wsSize, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS, "malloc workspace");
+        AB_CHECK_RES(res, aclrtMalloc(&res.wsDev, (int64_t)wsSize, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS,
+                     "malloc workspace");
     }
-    asdFftSetWorkspace(handle, (uint8_t*)wsDev);
-    aclrtStream stream = nullptr;
-    AB_CHECK(aclrtCreateStream(&stream) == ::ACL_SUCCESS, "create stream");
-    asdFftSetStream(handle, stream);
+    asdFftSetWorkspace(res.handle, (uint8_t*)res.wsDev);
+    AB_CHECK_RES(res, aclrtCreateStream(&res.stream) == ::ACL_SUCCESS, "create stream");
+    asdFftSetStream(res.handle, res.stream);
 
     size_t bytes = input.size() * sizeof(c64);
     const int64_t shape[2] = {batch, n};
     const int64_t strides[2] = {n, 1};
-    void* inDev = nullptr;
-    void* outDev = nullptr;
-    AB_CHECK(aclrtMalloc(&inDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS, "malloc input");
-    AB_CHECK(aclrtMalloc(&outDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS, "malloc output");
-    AB_CHECK(aclrtMemcpy(inDev, bytes, input.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE) == ::ACL_SUCCESS, "memcpy H2D");
-    aclTensor* inT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, inDev);
-    aclTensor* outT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, outDev);
+    AB_CHECK_RES(res, aclrtMalloc(&res.inDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS,
+                 "malloc input");
+    AB_CHECK_RES(res, aclrtMalloc(&res.outDev, (int64_t)bytes, ACL_MEM_MALLOC_HUGE_FIRST) == ::ACL_SUCCESS,
+                 "malloc output");
+    AB_CHECK_RES(res, aclrtMemcpy(res.inDev, bytes, input.data(), bytes, ACL_MEMCPY_HOST_TO_DEVICE) == ::ACL_SUCCESS,
+                 "memcpy H2D");
+    res.inT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, res.inDev);
+    res.outT = aclCreateTensor(shape, 2, ACL_COMPLEX64, strides, 0, ACL_FORMAT_ND, shape, 2, res.outDev);
 
-    for (int i = 0; i < warmup; i++) {
-        asdFftExecC2C(handle, inT, outT);
-    }
-    AB_CHECK(aclrtSynchronizeStream(stream) == ::ACL_SUCCESS, "sync stream after warmup");
-    auto t0 = std::chrono::steady_clock::now();
-    for (int i = 0; i < loops; i++) {
-        AB_CHECK(asdFftExecC2C(handle, inT, outT) == ErrorType::ACL_SUCCESS, "asdFftExecC2C");
-    }
-    AB_CHECK(aclrtSynchronizeStream(stream) == ::ACL_SUCCESS, "sync stream after timing");
-    msPerExec = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / loops;
+    AB_CHECK_RES(res, RunAbExecTimed(res.handle, res.inT, res.outT, res.stream, warmup, loops, msPerExec),
+                 "exec timed loop");
 
     output.resize(input.size());
-    AB_CHECK(aclrtMemcpy(output.data(), bytes, outDev, bytes, ACL_MEMCPY_DEVICE_TO_HOST) == ::ACL_SUCCESS,
-             "memcpy D2H");
+    AB_CHECK_RES(res, aclrtMemcpy(output.data(), bytes, res.outDev, bytes, ACL_MEMCPY_DEVICE_TO_HOST) == ::ACL_SUCCESS,
+                 "memcpy D2H");
 
-    aclDestroyTensor(inT);
-    aclDestroyTensor(outT);
-    aclrtFree(inDev);
-    aclrtFree(outDev);
-    if (wsDev != nullptr) {
-        aclrtFree(wsDev);
-    }
-    aclrtDestroyStream(stream);
-    asdFftDestroy(handle);
+    ReleaseAbRunResources(res);
     return true;
 }
 
