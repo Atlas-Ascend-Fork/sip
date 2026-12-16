@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 #include <filesystem>
+#include <algorithm>
 #include <cmath>
 #include <complex>
 #include <fstream>
@@ -38,7 +39,8 @@ std::string GetC2ROutputDirectory()
     }
 }
 
-void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD)
+void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD,
+                   const std::vector<std::complex<float>>& spectrum = {})
 {
     // suite 级一次性目录准备（替代原每用例 3 次 system，UT 提效）
     static std::string destPath = PrepareDataDirOnce(GetC2ROutputDirectory(), "fft/1d/c2r", "c2r_data");
@@ -63,6 +65,10 @@ void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
 
     Tensor inputTensor = context.inTensors[0];
     Tensor outputTensor = context.inTensors[1];
+    if (!spectrum.empty()) {
+        ASSERT_EQ(spectrum.size(), static_cast<size_t>(batch * inSignal));
+        std::copy(spectrum.begin(), spectrum.end(), static_cast<std::complex<float>*>(inputTensor.hostData));
+    }
 
     for (size_t i = 0; i < context.inTensors.size(); i++) {
         std::string filename = GetElementDtype(context.inTensors[i].desc.dtype) + "_input_" + std::to_string(i) +
@@ -203,6 +209,27 @@ TEST(TestFftC2R1d, TestC2RInverseRadix3Large) { RunFftC2RTest(1, 2187, asdFftDir
 TEST(TestFftC2R1d, TestC2RInverseRadix5Large) { RunFftC2RTest(1, 3125, asdFftDirection::ASCEND_FFT_INVERSE); }
 // TEST(TestFftC2R1d, TestC2RInverseRadix7Large)   { RunFftC2RTest(1, 2401, asdFftDirection::ASCEND_FFT_INVERSE); }
 TEST(TestFftC2R1d, TestC2RInverseRadix11And13) { RunFftC2RTest(2, 1573, asdFftDirection::ASCEND_FFT_INVERSE); }
+TEST(TestFftC2R1d, TestC2RArch35SelfConjugateBins)
+{
+    // Exercise the radix-11 fallback beyond the mixed kernel's length limit.
+    constexpr int64_t n = 11264;
+    constexpr int64_t bins = n / 2 + 1;
+    std::vector<std::complex<float>> spectrum(2 * bins);
+    spectrum[0] = {1.0f, 0.0f};
+    spectrum[bins - 1] = {0.0f, 1.0e20f};
+    spectrum[bins] = {1.0f, -1.0e20f};
+    spectrum.back() = {0.0f, -1.0e20f};
+    RunFftC2RTest(2, n, asdFftDirection::ASCEND_FFT_INVERSE, spectrum);
+}
+
+TEST(TestFftC2R1d, TestC2RArch35OddLastBin)
+{
+    constexpr int64_t n = 14641;
+    std::vector<std::complex<float>> spectrum(n / 2 + 1);
+    spectrum.back() = {0.0f, 1.0f};
+    RunFftC2RTest(1, n, asdFftDirection::ASCEND_FFT_INVERSE, spectrum);
+}
+
 TEST(TestFftC2R1d, TestC2RInverseMixedEndpoints) { RunFftC2RTest(2, 1056, asdFftDirection::ASCEND_FFT_INVERSE); }
 TEST(TestFftC2R1d, TestC2RInverseMixedLarge) { RunFftC2RTest(1, 2160, asdFftDirection::ASCEND_FFT_INVERSE); }
 // TEST(TestFftC2R1d, TestC2RInverseRadix2Max)     { RunFftC2RTest(1, 32768, asdFftDirection::ASCEND_FFT_INVERSE); }

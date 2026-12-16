@@ -79,7 +79,9 @@ __aicore__ void FftC2RHermitianExpand(__gm__ float* __restrict__ gm_input, __gm_
         if (k < D) {
             int64_t inFloatIdx = (b * D + k) * 2;
             gm_workspace[outFloatIdx] = gm_input[inFloatIdx];
-            gm_workspace[outFloatIdx + 1] = gm_input[inFloatIdx + 1];
+            // Only an even length has a self-conjugate final bin.
+            const bool selfConjugate = k == 0 || (fftN % 2 == 0 && k == D - 1);
+            gm_workspace[outFloatIdx + 1] = selfConjugate ? 0.0f : gm_input[inFloatIdx + 1];
         } else {
             int64_t i = fftN - k;
             if (i >= 1 && i < D) {
