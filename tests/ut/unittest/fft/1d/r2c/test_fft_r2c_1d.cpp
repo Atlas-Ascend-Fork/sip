@@ -9,6 +9,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <filesystem>
 #include <cmath>
 #include <complex>
@@ -38,7 +39,8 @@ std::string GetR2COutputDirectory()
     }
 }
 
-void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD)
+void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD,
+                   const std::vector<float>& signal = {})
 {
     // suite 级一次性目录准备（替代原每用例 3 次 system，UT 提效）
     static std::string destPath = PrepareDataDirOnce(GetR2COutputDirectory(), "fft/1d/r2c", "r2c_data");
@@ -63,6 +65,11 @@ void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
 
     Tensor inputTensor = context.inTensors[0];
     Tensor outputTensor = context.inTensors[1];
+
+    if (!signal.empty()) {
+        ASSERT_EQ(signal.size(), static_cast<size_t>(batch * inSignal));
+        std::copy(signal.begin(), signal.end(), static_cast<float*>(inputTensor.hostData));
+    }
 
     for (size_t i = 0; i < context.inTensors.size(); i++) {
         std::string filename = GetElementDtype(context.inTensors[i].desc.dtype) + "_input_" + std::to_string(i) +
@@ -174,6 +181,21 @@ TEST(TestFftR2C1d, TestR2CForwardMixed2357) { RunFftR2CTest(1, 210); }
 TEST(TestFftR2C1d, TestR2CForwardBatch2) { RunFftR2CTest(2, 16); }
 TEST(TestFftR2C1d, TestR2CForwardBatch4Radix3) { RunFftR2CTest(4, 27); }
 TEST(TestFftR2C1d, TestR2CForwardBatch8Mixed) { RunFftR2CTest(8, 210); }
+
+// The shorter length uses the mixed kernel on Ascend 950. The longer one
+// exceeds its 8192-point limit and has a radix-11 stage in the Arch35 fallback.
+TEST(TestFftR2C1d, TestR2CFiniteLargeImpulses)
+{
+    constexpr float amplitude = 0x1.8p127f;
+    for (int64_t length : {1408, 11264}) {
+        SCOPED_TRACE(length);
+        std::vector<float> signal(2 * length, 0.0f);
+        // Exercise both components of the packed transform in separate rows.
+        signal[0] = amplitude;
+        signal[length + 1] = -amplitude;
+        RunFftR2CTest(2, length, asdFftDirection::ASCEND_FFT_FORWARD, signal);
+    }
+}
 
 // Large signal tests (forward, > 1024, arch35 path, up to 32768)
 TEST(TestFftR2C1d, TestR2CForwardRadix2Large) { RunFftR2CTest(1, 2048); }

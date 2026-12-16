@@ -158,6 +158,17 @@ __aicore__ void FftR2CTransposeStage(__gm__ float* __restrict__ inputBuf, __gm__
     }
 }
 
+// The midpoint can be finite even when the unscaled sum overflows.
+// Keep addition first for small values so that subnormals are not halved separately.
+__simt_callee__ inline float R2CHalfSum(float a, float b)
+{
+    constexpr float halfMax = __FLT_MAX__ * 0.5f;
+    if (a > halfMax || a < -halfMax || b > halfMax || b < -halfMax) {
+        return a * 0.5f + b * 0.5f;
+    }
+    return (a + b) * 0.5f;
+}
+
 __simt_vf__ LAUNCH_BOUND(VF_MAX_THREAD_NUM)
 __aicore__ void FftR2CPostProcess(__gm__ float* __restrict__ gm_workspace, __gm__ float* __restrict__ gm_tw_post,
                                   __gm__ float* __restrict__ gm_output, int64_t batchSize, int64_t fftN,
@@ -201,11 +212,11 @@ __aicore__ void FftR2CPostProcess(__gm__ float* __restrict__ gm_workspace, __gm_
             float wkRe = gm_tw_post[k * 2];
             float wkIm = gm_tw_post[k * 2 + 1];
 
-            float X_e_Re = (zkRe + znkRe) / 2.0f;
-            float X_e_Im = (zkIm + znkIm) / 2.0f;
+            float X_e_Re = R2CHalfSum(zkRe, znkRe);
+            float X_e_Im = R2CHalfSum(zkIm, znkIm);
 
-            float X_o_Re = (zkIm - znkIm) / 2.0f;
-            float X_o_Im = (znkRe - zkRe) / 2.0f;
+            float X_o_Re = R2CHalfSum(zkIm, -znkIm);
+            float X_o_Im = R2CHalfSum(znkRe, -zkRe);
 
             float mulRe, mulIm;
             ComplexMul(wkRe, wkIm, X_o_Re, X_o_Im, mulRe, mulIm);
