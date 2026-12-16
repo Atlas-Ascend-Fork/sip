@@ -39,9 +39,33 @@ std::complex<float> TestValue(int64_t idx)
     return {re, im};
 }
 
+struct CscalTestGuard {
+    explicit CscalTestGuard(MkiRtStream s) : stream(s) {}
+    ~CscalTestGuard()
+    {
+        if (handleCreated) {
+            (void)asdBlasDestroy(handle);
+        }
+        if (aclX != nullptr) {
+            (void)aclDestroyTensor(aclX);
+        }
+        if (xAddr != nullptr) {
+            (void)aclrtFree(xAddr);
+        }
+        TensorContext context;
+        OpTestEnd(0, context, stream);
+    }
+
+    MkiRtStream stream;
+    aclTensor* aclX = nullptr;
+    void* xAddr = nullptr;
+    asdBlasHandle handle;
+    bool handleCreated = false;
+};
+
 void RunCscalCase(int64_t n)
 {
-    MkiRtStream stream = OpTestInit(0);
+    CscalTestGuard guard(OpTestInit(0));
 
     std::vector<std::complex<float>> xHost(n);
     for (int64_t i = 0; i < n; i++) {
@@ -49,23 +73,22 @@ void RunCscalCase(int64_t n)
     }
     const std::complex<float> alpha(1.5f, -0.5f);
 
-    aclTensor* aclX = nullptr;
-    void* xAddr = nullptr;
-    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n}, &xAddr, aclDataType::ACL_COMPLEX64, &aclX), 0);
+    ASSERT_EQ(CreateAclTensor(xHost, std::vector<int64_t>{n}, &guard.xAddr, aclDataType::ACL_COMPLEX64, &guard.aclX),
+              0);
 
-    asdBlasHandle handle;
-    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasMakeCalPlan(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSetStream(handle, static_cast<aclrtStream>(stream)), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasCreate(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = true;
+    ASSERT_EQ(asdBlasMakeCalPlan(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasSetStream(guard.handle, static_cast<aclrtStream>(guard.stream)), AsdSip::ErrorType::ACL_SUCCESS);
 
-    ASSERT_EQ(asdBlasCscal(handle, n, alpha, aclX, 1), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(asdBlasSynchronize(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    asdBlasDestroy(handle);
+    ASSERT_EQ(asdBlasCscal(guard.handle, n, alpha, guard.aclX, 1), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasSynchronize(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
+    guard.handleCreated = false;
+    ASSERT_EQ(asdBlasDestroy(guard.handle), AsdSip::ErrorType::ACL_SUCCESS);
 
     std::vector<std::complex<float>> xOut(n, {0.0f, 0.0f});
-    ASSERT_EQ(aclrtMemcpy(xOut.data(), n * sizeof(std::complex<float>), xAddr, n * sizeof(std::complex<float>),
-                          ACL_MEMCPY_DEVICE_TO_HOST),
-              ::ACL_SUCCESS);
+    size_t xBytes = static_cast<size_t>(n) * sizeof(std::complex<float>);
+    ASSERT_EQ(aclrtMemcpy(xOut.data(), xBytes, guard.xAddr, xBytes, ACL_MEMCPY_DEVICE_TO_HOST), ::ACL_SUCCESS);
 
     for (int64_t i = 0; i < n; i++) {
         std::complex<double> golden = std::complex<double>(alpha.real(), alpha.imag()) *
@@ -74,12 +97,6 @@ void RunCscalCase(int64_t n)
         double rel = std::abs(actual - golden) / (std::abs(golden) + 1e-10);
         EXPECT_LT(rel, kRelTol) << "n=" << n << " x[" << i << "]";
     }
-
-    aclDestroyTensor(aclX);
-    aclrtFree(xAddr);
-
-    TensorContext context;
-    OpTestEnd(0, context, stream);
 }
 
 } // namespace
