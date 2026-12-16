@@ -18,6 +18,63 @@ using namespace Mki;
 using namespace AsdSip;
 
 namespace AsdSip {
+namespace {
+struct ConcatAclGuard {
+    aclTensor* inA = nullptr;
+    aclTensor* inB = nullptr;
+    aclTensorList* tensorList = nullptr;
+    aclTensor* out = nullptr;
+    aclOpExecutor* executor = nullptr;
+
+    ~ConcatAclGuard()
+    {
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+        }
+        if (tensorList != nullptr) {
+            aclDestroyTensorList(tensorList);
+        } else {
+            if (inA != nullptr) {
+                aclDestroyTensor(inA);
+            }
+            if (inB != nullptr) {
+                aclDestroyTensor(inB);
+            }
+        }
+        if (out != nullptr) {
+            aclDestroyTensor(out);
+        }
+    }
+};
+
+AspbStatus BuildConcatAclResources(const Tensor& inTensorA, const Tensor& inTensorB, const Tensor& outTensor,
+                                   ConcatAclGuard& guard)
+{
+    toAclTensor(inTensorA, guard.inA);
+    if (guard.inA == nullptr) {
+        ASDSIP_LOG(ERROR) << "Fail to convert in mki A tensor to acltensor.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    toAclTensor(inTensorB, guard.inB);
+    if (guard.inB == nullptr) {
+        ASDSIP_LOG(ERROR) << "Fail to convert in mki B tensor to acltensor.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    std::vector<aclTensor*> tmp{guard.inA, guard.inB};
+    guard.tensorList = aclCreateTensorList(tmp.data(), tmp.size());
+    if (guard.tensorList == nullptr) {
+        ASDSIP_LOG(ERROR) << "Fail to create aclTensorList.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    toAclTensor(outTensor, guard.out);
+    if (guard.out == nullptr) {
+        ASDSIP_LOG(ERROR) << "Fail to convert out mki out tensor to acltensor.";
+        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    return ErrorType::ACL_SUCCESS;
+}
+} // namespace
+
 AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outTensor, int concatDim, void* stream,
                   uint8_t* deviceBuffer)
 {
@@ -40,56 +97,25 @@ AspbStatus Concat(const Tensor& inTensorA, const Tensor& inTensorB, Tensor& outT
     outTensor.desc = {inTensorA.desc.dtype, inTensorA.desc.format, dims, {}, 0};
 
     uint64_t workspaceSize = 0;
-    aclOpExecutor* executor = nullptr;
-    aclTensor* inAclTensorA = nullptr;
-    aclTensor* inAclTensorB = nullptr;
-    aclTensor* outAclTensor = nullptr;
-    toAclTensor(inTensorA, inAclTensorA);
-    if (inAclTensorA == nullptr) {
-        ASDSIP_LOG(ERROR) << "Fail to convert in mki A tensor to acltensor.";
-        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
-    }
-    toAclTensor(inTensorB, inAclTensorB);
-    if (inAclTensorB == nullptr) {
-        aclDestroyTensor(inAclTensorA);
-        ASDSIP_LOG(ERROR) << "Fail to convert in mki B tensor to acltensor.";
-        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
-    }
-    std::vector<aclTensor*> tmp{inAclTensorA, inAclTensorB};
-    aclTensorList* tensorList = aclCreateTensorList(tmp.data(), tmp.size());
-    if (tensorList == nullptr) {
-        aclDestroyTensor(inAclTensorA);
-        aclDestroyTensor(inAclTensorB);
-        ASDSIP_LOG(ERROR) << "Fail to create aclTensorList.";
-        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
-    }
-    toAclTensor(outTensor, outAclTensor);
-    if (outAclTensor == nullptr) {
-        aclDestroyTensorList(tensorList);
-        ASDSIP_LOG(ERROR) << "Fail to convert out mki out tensor to acltensor.";
-        return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    ConcatAclGuard guard;
+    AspbStatus status = BuildConcatAclResources(inTensorA, inTensorB, outTensor, guard);
+    if (status != ErrorType::ACL_SUCCESS) {
+        return status;
     }
 
-    auto ret = aclnnCatGetWorkspaceSize(tensorList, concatDim, outAclTensor, &workspaceSize, &executor);
+    auto ret = aclnnCatGetWorkspaceSize(guard.tensorList, concatDim, guard.out, &workspaceSize, &guard.executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnCatGetWorkspaceSize failed. ERROR: " << ret;
-        if (executor != nullptr) {
-            aclDestroyAclOpExecutor(executor);
-        }
-        aclDestroyTensorList(tensorList);
-        aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
+    aclOpExecutor* executor = guard.executor;
+    guard.executor = nullptr;
     ret = aclnnCat(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnCat failed. ERROR: " << ret;
-        aclDestroyTensorList(tensorList);
-        aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyTensorList(tensorList);
-    aclDestroyTensor(outAclTensor);
     ASDSIP_LOG(INFO) << "Execute Concat success.";
     return ErrorType::ACL_SUCCESS;
 }
