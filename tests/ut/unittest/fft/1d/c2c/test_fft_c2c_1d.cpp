@@ -744,16 +744,17 @@ TEST(TestFftPlanNegative, ExecC2CVerticalStrideNotSupported)
                             AsdSip::ErrorType::ACL_ERROR_API_NOT_SUPPORT);
 }
 
-// 单次 1D C2C batch==1 执行并回读输出：batch==1 时纵向退化为 stride==1 plan，
-// 与横向内部描述一致，用于纵向/横向两种布局的形状等价比对
-void RunC2CBatch1Exec(MkiRtStream stream, asdFft1dDimType dimType, const std::vector<int64_t>& shape,
-                      std::vector<std::complex<float>>& outHost)
+// Horizontal batches or the two equivalent vertical layouts for batch == 1.
+void RunC2CExecAndReadBack(MkiRtStream stream, asdFft1dDimType dimType, const std::vector<int64_t>& shape,
+                           const std::vector<std::complex<float>>& inHost, asdFftDirection direction,
+                           std::vector<std::complex<float>>& outHost)
 {
-    int64_t numel = 1;
-    for (auto d : shape) {
-        numel *= d;
-    }
-    std::vector<std::complex<float>> inHost(numel, std::complex<float>(1.0f, 0.5f));
+    ASSERT_EQ(shape.size(), 2U);
+    ASSERT_GT(shape[0], 0);
+    ASSERT_GT(shape[1], 0);
+    const int64_t numel = shape[0] * shape[1];
+    ASSERT_EQ(inHost.size(), static_cast<size_t>(numel));
+    const int64_t batch = dimType == asdFft1dDimType::ASCEND_FFT_HORIZONTAL ? shape[0] : 1;
     outHost.assign(numel, std::complex<float>(0.0f, 0.0f));
 
     void* inAddr = nullptr;
@@ -767,9 +768,8 @@ void RunC2CBatch1Exec(MkiRtStream stream, asdFft1dDimType dimType, const std::ve
     ASSERT_EQ(CreateAclTensor(outHost, shape, &outAddr, aclDataType::ACL_COMPLEX64, &aclOut), 0);
     asdFftHandle handle;
     ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
-    ASSERT_EQ(
-        asdFftMakePlan1D(handle, 256, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, 1, dimType),
-        AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdFftMakePlan1D(handle, numel / batch, asdFftType::ASCEND_FFT_C2C, direction, batch, dimType),
+              AsdSip::ErrorType::ACL_SUCCESS);
     ASSERT_EQ(asdFftGetWorkspaceSize(handle, workSize), AsdSip::ErrorType::ACL_SUCCESS);
     if (workSize > 0) {
         ASSERT_EQ(aclrtMalloc(&workspaceAddr, static_cast<int64_t>(workSize), ACL_MEM_MALLOC_HUGE_FIRST),
@@ -792,6 +792,45 @@ void RunC2CBatch1Exec(MkiRtStream stream, asdFft1dDimType dimType, const std::ve
     }
 }
 
+TEST(TestFftC2C1d, QuarterTurnPreservesOrthogonalComponent)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "Targets Ascend950 C2C twiddle tables.";
+    }
+    MkiRtStream stream = OpTestInit(0);
+    constexpr float amplitude = 0x1p60f;
+    for (int64_t n : {64, 8192, 11264, 16384}) {
+        for (int64_t batch : {1, 64}) {
+            if (batch > 1 && n != 16384) {
+                continue;
+            }
+            std::vector<std::complex<float>> input(batch * n);
+            for (int64_t row = 0; row < batch; ++row) {
+                input[row * n] = {1.0f, 1.0f};
+                input[row * n + n / 4] = {amplitude, 0.0f};
+            }
+            for (auto direction : {asdFftDirection::ASCEND_FFT_FORWARD, asdFftDirection::ASCEND_FFT_INVERSE}) {
+                SCOPED_TRACE(testing::Message()
+                             << "n=" << n << " batch=" << batch << " direction=" << static_cast<int>(direction));
+                std::vector<std::complex<float>> output;
+                RunC2CExecAndReadBack(stream, asdFft1dDimType::ASCEND_FFT_HORIZONTAL, {batch, n}, input, direction,
+                                      output);
+                if (testing::Test::HasFatalFailure()) {
+                    break;
+                }
+                const float expectedImag = direction == asdFftDirection::ASCEND_FFT_FORWARD ? 1.0f - amplitude :
+                                                                                              1.0f + amplitude;
+                for (int64_t row = 0; row < batch; ++row) {
+                    EXPECT_FLOAT_EQ(output[row * n + 1].real(), 1.0f) << "row=" << row;
+                    EXPECT_FLOAT_EQ(output[row * n + 1].imag(), expectedImag) << "row=" << row;
+                }
+            }
+        }
+    }
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
 // 纵向 batchSize==1 退化为 stride==1 plan：文档纵向形状 (fftSize, batchSize)=(256, 1)
 // 与横向退化形状 (1, 256) 数值等价，两种形状均应被接受且执行结果一致
 // （检视意见：batchSize==1 时无法从 plan 字段反推布局，(256, 1) 曾被误拒）
@@ -800,12 +839,14 @@ TEST(TestFftPlanNegative, ExecC2CVerticalBatch1SwappedShapeExecutes)
     int deviceId = 0;
     MkiRtStream stream = OpTestInit(deviceId);
 
+    const std::vector<std::complex<float>> input(256, {1.0f, 0.5f});
+    const auto direction = asdFftDirection::ASCEND_FFT_FORWARD;
     std::vector<std::complex<float>> outHorizontal;
-    RunC2CBatch1Exec(stream, asdFft1dDimType::ASCEND_FFT_HORIZONTAL, {1, 256}, outHorizontal);
+    RunC2CExecAndReadBack(stream, asdFft1dDimType::ASCEND_FFT_HORIZONTAL, {1, 256}, input, direction, outHorizontal);
     std::vector<std::complex<float>> outVerticalSwapped;
-    RunC2CBatch1Exec(stream, asdFft1dDimType::ASCEND_FFT_VERTICAL, {256, 1}, outVerticalSwapped);
+    RunC2CExecAndReadBack(stream, asdFft1dDimType::ASCEND_FFT_VERTICAL, {256, 1}, input, direction, outVerticalSwapped);
     std::vector<std::complex<float>> outVerticalPlain;
-    RunC2CBatch1Exec(stream, asdFft1dDimType::ASCEND_FFT_VERTICAL, {1, 256}, outVerticalPlain);
+    RunC2CExecAndReadBack(stream, asdFft1dDimType::ASCEND_FFT_VERTICAL, {1, 256}, input, direction, outVerticalPlain);
 
     ASSERT_EQ(outHorizontal.size(), outVerticalSwapped.size());
     for (size_t i = 0; i < outHorizontal.size(); i++) {

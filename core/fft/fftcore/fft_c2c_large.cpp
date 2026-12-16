@@ -49,7 +49,7 @@ std::vector<float> LocalTwiddles(int length, bool inverse, size_t count)
         for (int j = 0; j < size / 2; ++j) {
             const double angle = sign * kTwoPi * j / size;
             const size_t i = 2 * (size / 2 - 1 + j);
-            values[i] = std::cos(angle);
+            values[i] = fft::regbase_large::TwiddleCos(j, size, angle);
             values[i + 1] = std::sin(angle);
         }
     }
@@ -64,7 +64,7 @@ std::vector<float> CrossTwiddles(int rows, int columns, bool inverse)
         for (int c = 0; c < columns; ++c) {
             const double angle = sign * kTwoPi * r * c / (rows * columns);
             const size_t i = 2 * (r * columns + c);
-            values[i] = std::cos(angle);
+            values[i] = fft::regbase_large::TwiddleCos(r * c, rows * columns, angle);
             values[i + 1] = std::sin(angle);
         }
     return values;
@@ -77,7 +77,7 @@ std::vector<float> CubeCoefficients(bool gauss, bool inverse)
     for (int j = 0; j < 32; ++j)
         for (int k = 0; k < 32; ++k) {
             const double angle = sign * kTwoPi * j * k / 32;
-            const float c = std::cos(angle), s = std::sin(angle);
+            const float c = fft::regbase_large::TwiddleCos((j * k) % 32, 32, angle), s = std::sin(angle);
             if (gauss) {
                 values[j * 32 + k] = c;
                 values[1024 + j * 32 + k] = s;
@@ -93,7 +93,7 @@ std::vector<float> CubeCoefficients(bool gauss, bool inverse)
         for (int k = 0; k < 32; ++k) {
             const double angle = sign * kTwoPi * s * k / 128;
             const size_t i = (gauss ? 3072 : 4096) + 2 * (s * 32 + k);
-            values[i] = std::cos(angle);
+            values[i] = fft::regbase_large::TwiddleCos(s * k, 128, angle);
             values[i + 1] = std::sin(angle);
         }
     return values;

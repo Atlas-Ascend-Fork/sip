@@ -73,7 +73,7 @@ bool FftC2CRegBaseCore::PreAllocateInDevice()
             for (int64_t j = 0; j < half; ++j) {
                 const double angle = sign * twoPi * j / length;
                 const int64_t offset = 2 * (half - 1 + j);
-                values[offset] = static_cast<float>(std::cos(angle));
+                values[offset] = fft::regbase_large::TwiddleCos(j, length, angle);
                 values[offset + 1] = static_cast<float>(std::sin(angle));
             }
         }

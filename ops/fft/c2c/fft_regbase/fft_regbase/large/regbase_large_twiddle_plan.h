@@ -23,6 +23,13 @@ constexpr std::size_t kPhysicalTwiddleStageCount = 6;
 constexpr std::size_t kPhysicalTwiddleStageFloats = 2 * kVectorLanesFp32;
 constexpr std::size_t kPhysicalTwiddleFloats = kPhysicalTwiddleStageCount * kPhysicalTwiddleStageFloats;
 
+// A residual cosine at pi/2 can overwhelm a small component after a quarter turn.
+// The phase is reduced to [0, period) by the caller.
+inline float TwiddleCos(std::size_t phase, std::size_t period, double angle)
+{
+    return (4 * phase == period || 4 * phase == 3 * period) ? 0.0f : static_cast<float>(std::cos(angle));
+}
+
 inline std::size_t ReverseLowBits(std::size_t value, std::size_t bitCount)
 {
     std::size_t reversed = 0;
@@ -42,7 +49,7 @@ inline std::vector<float> BuildCompactFft128Twiddles(bool inverse)
         const std::size_t half = length >> 1U;
         for (std::size_t j = 0; j < half; ++j) {
             const double angle = sign * 2.0 * pi * static_cast<double>(j) / static_cast<double>(length);
-            compact[2 * (complexOffset + j)] = static_cast<float>(std::cos(angle));
+            compact[2 * (complexOffset + j)] = TwiddleCos(j, length, angle);
             compact[2 * (complexOffset + j) + 1] = static_cast<float>(std::sin(angle));
         }
         complexOffset += half;
@@ -89,7 +96,7 @@ inline std::vector<float> BuildPhysicalFft256Twiddles(bool inverse)
             const auto j = ReverseLowBits(lane, 6) + 64 * half;
             const double angle = (inverse ? 1.0 : -1.0) * 2 * pi * j / 256;
             const auto base = kPhysicalTwiddleFloats + 128 * half;
-            table[base + lane] = static_cast<float>(std::cos(angle));
+            table[base + lane] = TwiddleCos(j, 256, angle);
             table[base + 64 + lane] = static_cast<float>(std::sin(angle));
         }
     }
@@ -106,7 +113,7 @@ inline std::vector<float> BuildPhysicalFft512Twiddles(bool inverse)
             const auto j = ReverseLowBits(lane, 6) + 64 * chunk;
             const double angle = (inverse ? 1.0 : -1.0) * 2 * pi * j / 512;
             const auto base = 1024 + 128 * chunk;
-            table[base + lane] = static_cast<float>(std::cos(angle));
+            table[base + lane] = TwiddleCos(j, 512, angle);
             table[base + 64 + lane] = static_cast<float>(std::sin(angle));
         }
     }
