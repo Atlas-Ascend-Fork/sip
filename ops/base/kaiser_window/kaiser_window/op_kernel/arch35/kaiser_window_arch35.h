@@ -43,13 +43,16 @@ __simd_vf__ inline void ComputeArch35(__ubuf__ float* output, uint32_t offset, u
         Reg::Adds(index, index, first, mask);
         Reg::Cast<float, int32_t, INDEX_CAST_TRAIT>(x, index, mask);
         Reg::Muls(x, x, inverseN, mask);
-        Reg::Mul(x, x, x, mask);
-        Reg::Muls(x, x, -1.0F, mask);
+        // Retain t^2 even when 1 - t^2 rounds to one near the center.
+        Reg::Mul(exponent, x, x, mask);
+        Reg::Muls(x, exponent, -1.0F, mask);
         Reg::Adds(x, x, 1.0F, mask);
         Reg::Abs(x, x, mask);
         Reg::Sqrt(x, x, mask);
-        Reg::Adds(exponent, x, -1.0F, mask);
-        Reg::Muls(exponent, exponent, beta, mask);
+        // sqrt(1 - t^2) - 1 = -t^2 / (1 + sqrt(1 - t^2)).
+        Reg::Adds(temporary, x, 1.0F, mask);
+        Reg::Div(exponent, exponent, temporary, mask);
+        Reg::Muls(exponent, exponent, -beta, mask);
         Reg::Exp(exponent, exponent, mask);
         Reg::Muls(x, x, beta, mask);
         Reg::Mins(y, x, 3.75F, mask);

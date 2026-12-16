@@ -26,6 +26,7 @@
 #include "test_common.h"
 #include "mki/utils/status/status.h"
 #include "mki/utils/log/log.h"
+#include "mki/utils/platform/platform_info.h"
 #include "test_util/float_util.h"
 #include "test_util/util.cpp"
 #include "base_api.h"
@@ -383,6 +384,38 @@ void RunKaiserAndCheck(MkiRtStream stream, int64_t length, bool periodic, double
     std::vector<float> actual = ReadBack(out, outAddr, static_cast<size_t>(length));
     EXPECT_TRUE(CompareClose(actual, KaiserGolden(length, periodic, beta), atol, rtol));
     DestroyAclTensorWithAddr(out, outAddr);
+}
+
+TEST(TestKaiserWindowValues, LargeBetaResolvesCenterNeighbors)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "This regression exercises the Arch35 KaiserWindow kernel.";
+    }
+    MkiRtStream stream = OpTestInit(0);
+    constexpr int64_t width = 32768;
+    constexpr double beta = 134217728.0;
+    for (bool periodic : {false, true}) {
+        const int64_t length = periodic ? width : width + 1;
+        std::vector<float> host(static_cast<size_t>(length), 0.0f);
+        aclTensor* out = nullptr;
+        void* addr = nullptr;
+        ASSERT_EQ(CreateAclTensor(host, {length}, &addr, aclDataType::ACL_FLOAT, &out), 0);
+        ASSERT_EQ(
+            asdKaiserWindow(out, length, periodic, periodic ? beta : -beta, static_cast<aclrtStream>(stream), nullptr),
+            AsdSip::ErrorType::ACL_SUCCESS);
+        ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
+        const auto actual = ReadBack(out, addr, host.size());
+        DestroyAclTensorWithAddr(out, addr);
+        ASSERT_EQ(actual.size(), host.size());
+        // For beta = 2^27 and t = 2^-14, I0(beta*sqrt(1-t^2))/I0(beta)
+        // differs from exp(-1/4) by less than 1e-8.
+        constexpr size_t center = width / 2;
+        EXPECT_NEAR(actual[center], 1.0, 2e-5);
+        EXPECT_NEAR(actual[center - 1], std::exp(-0.25), 2e-5);
+        EXPECT_NEAR(actual[center + 1], std::exp(-0.25), 2e-5);
+    }
+    TensorContext context;
+    OpTestEnd(0, context, stream);
 }
 
 TEST(TestKaiserWindowValues, PeriodicBeta12)
