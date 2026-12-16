@@ -18,41 +18,48 @@ using namespace Mki;
 using namespace AsdSip;
 
 namespace AsdSip {
+namespace {
+struct AclTensorGuard {
+    aclTensor* tensor = nullptr;
+    AclTensorGuard() = default;
+    AclTensorGuard(const AclTensorGuard&) = delete;
+    AclTensorGuard& operator=(const AclTensorGuard&) = delete;
+    ~AclTensorGuard()
+    {
+        if (tensor != nullptr) {
+            aclDestroyTensor(tensor);
+            tensor = nullptr;
+        }
+    }
+};
+} // namespace
 
 AsdSip::AspbStatus Mul(const Mki::Tensor& inputA, const Mki::Tensor& inTensorB, Mki::Tensor& outTensor, void* stream,
                        uint8_t* deviceBuffer)
 {
     uint64_t workspaceSize = 0;
     aclOpExecutor* executor = nullptr;
-    aclTensor* mulAAclTensor = nullptr;
-    aclTensor* mulBAclTensor = nullptr;
-    aclTensor* outAclTensor = nullptr;
+    AclTensorGuard mulAAclTensor;
+    AclTensorGuard mulBAclTensor;
+    AclTensorGuard outAclTensor;
 
-    toAclTensor(inputA, mulAAclTensor);
-    if (mulAAclTensor == nullptr) {
+    if (!toAclTensor(inputA, mulAAclTensor.tensor).Ok() || mulAAclTensor.tensor == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert in mki A tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    toAclTensor(inTensorB, mulBAclTensor);
-    if (mulBAclTensor == nullptr) {
-        aclDestroyTensor(mulAAclTensor);
+    if (!toAclTensor(inTensorB, mulBAclTensor.tensor).Ok() || mulBAclTensor.tensor == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert in mki B tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
-    toAclTensor(outTensor, outAclTensor);
-    if (outAclTensor == nullptr) {
-        aclDestroyTensor(mulAAclTensor);
-        aclDestroyTensor(mulBAclTensor);
+    if (!toAclTensor(outTensor, outAclTensor.tensor).Ok() || outAclTensor.tensor == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert out mki out tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    auto ret = aclnnMulGetWorkspaceSize(mulAAclTensor, mulBAclTensor, outAclTensor, &workspaceSize, &executor);
+    auto ret = aclnnMulGetWorkspaceSize(mulAAclTensor.tensor, mulBAclTensor.tensor, outAclTensor.tensor, &workspaceSize,
+                                        &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMulGetWorkspaceSize failed. ERROR: " << ret;
-        aclDestroyTensor(mulAAclTensor);
-        aclDestroyTensor(mulBAclTensor);
-        aclDestroyTensor(outAclTensor);
         // 补齐 executor 销毁（issue #814）：GetWorkspaceSize 失败时 executor 已创建但未进入
         // 二阶段执行（ACLNN 未接管），调用方仍持有所有权，须显式释放（对齐 mat_mul 既有口径）；
         // 二阶段执行后的销毁归属 ACLNN（!702 非复用执行器约定），不在此处理
@@ -66,15 +73,9 @@ AsdSip::AspbStatus Mul(const Mki::Tensor& inputA, const Mki::Tensor& inTensorB, 
     ret = aclnnMul(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMul failed. ERROR: " << ret;
-        aclDestroyTensor(mulAAclTensor);
-        aclDestroyTensor(mulBAclTensor);
-        aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyTensor(mulAAclTensor);
-    aclDestroyTensor(mulBAclTensor);
-    aclDestroyTensor(outAclTensor);
     return ErrorType::ACL_SUCCESS;
 }
 } // namespace AsdSip
