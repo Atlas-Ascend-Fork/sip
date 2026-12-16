@@ -12,6 +12,8 @@
 #include <mki/base/operation_base.h>
 #include <mki/utils/platform/platform_info.h>
 #include <mki_loader/op_register.h>
+#include "params/fft_c2c_stage_schedule.h"
+#include "params/fft_c2c_whole_plan.h"
 #include "params/fft_mixed_common.h"
 #include "utils/assert.h"
 
@@ -40,7 +42,7 @@ protected:
         const auto& p = AnyCast<FftMixedCommon>(launch.GetParam());
         ASDSIP_CHECK(ValidMixedCommon(p), "Invalid FFT mixed common shape/pass",
                      return Status::FailStatus(ERROR_INFERSHAPE_ERROR));
-        outputs[0].desc = {TENSOR_DTYPE_FLOAT, TENSOR_FORMAT_ND, {MixedCommonFloats(p, true)}, {}, 0};
+        outputs[0].desc = {TENSOR_DTYPE_FLOAT, TENSOR_FORMAT_ND, {MixedCommonStorageFloats(p, true)}, {}, 0};
         return Status::OkStatus();
     }
 };
@@ -59,7 +61,7 @@ public:
             return false;
         for (int i = 0; i < 3; ++i) {
             const auto& t = i == 2 ? launch.GetOutTensor(0) : launch.GetInTensor(i);
-            const int64_t count = i == 1 ? MixedCommonCoeffFloats(p) : MixedCommonFloats(p, i == 2);
+            const int64_t count = i == 1 ? MixedCommonCoeffFloats(p) : MixedCommonStorageFloats(p, i == 2);
             if (count < 0)
                 return false;
             if (t.desc.dtype != TENSOR_DTYPE_FLOAT || !t.IsContiguous() || t.desc.offset != 0 ||
@@ -68,14 +70,18 @@ public:
         }
         return true;
     }
-    uint64_t GetTilingSize(const LaunchParam&) const override { return sizeof(MixedCommonTiling); }
+    uint64_t GetTilingSize(const LaunchParam& launch) const override
+    {
+        const auto& p = AnyCast<FftMixedCommon>(launch.GetParam());
+        return p.pass == MixedCommonPass::Complex ? sizeof(C2CFusedTiling) : sizeof(MixedCommonTiling);
+    }
     Status InitImpl(const LaunchParam& launch) override
     {
         ASDSIP_CHECK(CanSupport(launch), "Unsupported FFT mixed common pass",
                      return Status::FailStatus(ERROR_INVALID_VALUE));
         const auto& p = AnyCast<FftMixedCommon>(launch.GetParam());
-        const auto cube = SelectCubeTail(p);
-        const bool cubeTail = cube.tail != 0;
+        const auto initial = SelectCubeTail(p);
+        const bool cubeTail = initial.tail != 0;
         const int64_t cores = PlatformInfo::Instance().GetCoreNum(cubeTail ? CoreType::CORE_TYPE_CUBE :
                                                                              CoreType::CORE_TYPE_VECTOR);
         ASDSIP_CHECK(cores > 0 && kernelInfo_.GetTilingHostAddr(), "Missing AIV/tiling",
@@ -83,10 +89,36 @@ public:
         auto& tiling = *reinterpret_cast<MixedCommonTiling*>(kernelInfo_.GetTilingHostAddr());
         ASDSIP_CHECK(BuildMixedCommonTiling(p, tiling), "Invalid mixed common factor plan",
                      return Status::FailStatus(ERROR_INVALID_VALUE));
-        // Each AIV owns a complete alignment group. Two AIVs share one AIC.
+        const bool complex = p.pass == MixedCommonPass::Complex;
+        const int aiv = complex ? PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR) : 0;
+        const int aic = cubeTail ? int(cores) : 0;
+        const uint64_t l1Bytes = IndependentC2C(p) && initial.kBlocks > 1 ? PlatformInfo::Instance().GetL1Size() : 0;
+        const auto whole = BuildWholeC2CPlan(p, initial, aiv, aic, l1Bytes);
+        const auto& cube = whole.cube;
+        ConfigureWholeCube(tiling, whole);
+        const bool ordered = !p.alignedComplexRows && CanOrderC2CStores(p, cubeTail, aiv, aic);
+        if (ordered)
+            tiling.rowGroup = 1;
         const int group = (cubeTail ? 2 : 1) * tiling.rowGroup;
-        kernelInfo_.SetBlockDim(std::min(cores, (p.rows + group - 1) / group));
-        kernelInfo_.SetTilingId(cubeTail ? cube.TilingKey() : SelectMixedCommonTile(p).key);
+        const int64_t blocks = complex ? C2CRowBlockCount(p.rows, cubeTail, aiv, aic, tiling.rowGroup) :
+                                         std::min(cores, (p.rows + group - 1) / group);
+        ASDSIP_CHECK(blocks > 0, "Missing FFT core resources", return Status::FailStatus(ERROR_INVALID_VALUE));
+        if (p.pass == MixedCommonPass::Complex && !cube.direct) {
+            C2CRowSchedule row;
+            row.tiling = tiling;
+            row.cube = cube;
+            row.tile = SelectMixedCommonTile(p);
+            row.blocks = int(blocks);
+            auto& fused = *reinterpret_cast<C2CFusedTiling*>(kernelInfo_.GetTilingHostAddr());
+            ASDSIP_CHECK(BuildC2CFusedSchedule(row, fused), "Invalid C2C fused schedule",
+                         return Status::FailStatus(ERROR_INVALID_VALUE));
+            ASDSIP_CHECK(ConfigureCubeRows(fused.schedule, whole), "C2C tile exceeds local memory",
+                         return Status::FailStatus(ERROR_INVALID_VALUE));
+        }
+        kernelInfo_.SetBlockDim(blocks);
+        const int complexCubeOffset = (p.pass == MixedCommonPass::Complex && !cube.direct) ? 1000 : 0;
+        const int key = cubeTail ? cube.TilingKey() + complexCubeOffset : SelectMixedCommonTile(p).key;
+        kernelInfo_.SetTilingId(C2CWholeKernelKey(key, whole, ordered));
         kernelInfo_.SetLocalMemorySize(0);
         kernelInfo_.GetScratchSizes() = {0};
         return Status::OkStatus();

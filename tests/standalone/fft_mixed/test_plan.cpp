@@ -12,13 +12,26 @@
 #include <fstream>
 #include <stdexcept>
 #include <vector>
+#include <cmath>
+#include "fft_c2c_factor_plan.h"
 #include "fft_mixed_selection.h"
+#include "utils/include/utils/fft_common_func.h"
 #include "params/fft_c2c_decompose.h"
 using namespace AsdSip;
 void require(bool b)
 {
     if (!b)
         throw std::runtime_error("host contract failed");
+}
+
+static auto PlanSplit(int n) { return fft1d::PlanC2CDecomposition(n, orderedFactorize(n)); }
+
+static bool FitsInOneSplit(int n, int rows)
+{
+    if (fft1d::DirectC2C(n, rows))
+        return true;
+    const auto s = PlanSplit(n);
+    return s.Valid() && s.factor && fft1d::DirectC2C(s.factor, s.inner) && fft1d::DirectC2C(s.inner, s.factor);
 }
 
 static void CheckAllLongC2CLengths()
@@ -36,10 +49,18 @@ static void CheckAllLongC2CLengths()
                 smallest[m] = static_cast<uint16_t>(p);
         }
     }
-    int primes = 0, binary = 0;
+    int primes = 0, binary = 0, one = 0, two = 0;
+    std::vector<int64_t> factors;
     for (int n = first; n <= last; ++n) {
-        const int p = smallest[n] ? smallest[n] : n;
-        const auto shape = OpParam::PlanC2CDecomposition(n, p);
+        factors.clear();
+        int left = n;
+        while (smallest[left]) {
+            factors.push_back(smallest[left]);
+            left /= smallest[left];
+        }
+        factors.push_back(left);
+        const int p = static_cast<int>(factors.front());
+        const auto shape = fft1d::PlanC2CDecomposition(n, factors, 1, false, {64, 32});
         bool ok = shape.Valid() && shape.n == n;
         if (p == n) {
             ++primes;
@@ -49,8 +70,14 @@ static void CheckAllLongC2CLengths()
             if ((n & (n - 1)) == 0) {
                 ++binary;
                 ok = ok && shape.factor <= shape.inner && shape.inner <= 2 * shape.factor;
-            } else {
-                ok = ok && shape.factor == p;
+            }
+            if (left <= 19 && !fft1d::DirectC2C(n, 1)) {
+                if (fft1d::DirectC2C(shape.factor, shape.inner) && fft1d::DirectC2C(shape.inner, shape.factor)) {
+                    ++one;
+                } else {
+                    ++two;
+                    ok = ok && FitsInOneSplit(shape.factor, shape.inner) && FitsInOneSplit(shape.inner, shape.factor);
+                }
             }
         }
         if (!ok)
@@ -61,11 +88,13 @@ static void CheckAllLongC2CLengths()
     for (int length = 1 << 15; length <= (1 << 28); length *= 2) {
         if (fft::a5::Select(length, 1) != fft::a5::Route::Existing)
             continue;
-        const auto shape = OpParam::PlanC2CDecomposition(length, 2);
+        const auto shape = PlanSplit(length);
         require(shape.Valid() && fft::a5::Select(shape.inner, shape.factor) != fft::a5::Route::Existing &&
                 fft::a5::Select(shape.factor, shape.inner) != fft::a5::Route::Existing);
     }
     require(primes == 7602436 && binary == 14);
+    require(one == 38086 && two == 7861);
+    std::cout << "FORMER_ARCH35 one_split=" << one << " two_splits=" << two << '\n';
     std::cout << "LONG_C2C_HOST_PASS lengths=" << lengthCount << " primes=" << primes
               << " composites=" << (lengthCount - primes) << " powers_of_two=" << binary << '\n';
 }
@@ -112,6 +141,42 @@ static void CheckAllLongRealLengths()
 
 int main(int argc, char** argv)
 {
+    for (int n = 1; n <= 9000; ++n)
+        require(fft1d::DirectC2C(n, 1) && fft1d::DirectC2C(n, 256));
+    require(!fft1d::DirectC2C(9001, 1) && !fft1d::DirectC2C(9009, 1));
+    require(!fft1d::DirectC2C(9000, INT32_MAX / 18000 + 1));
+    for (int n : {9001, 9009, 9024, 259616, 524309, 12400927, 134217689}) {
+        auto p = PlanSplit(n);
+        for (int batch : {1, 3, 16, 33, 65, 117, 256, 8192, INT32_MAX}) {
+            p.rows = p.GroupRows(batch);
+            require(p.rows >= 1 && p.rows <= batch && p.Valid());
+            require(p.InputLength() == n * p.rows && p.OutputLength() == (p.factor ? n : p.inner) * p.rows);
+            require(p.rows == 1 || p.OutputLength() <= (1 << 20));
+            if (batch % p.rows) {
+                p.rows = batch % p.rows;
+                require(p.Valid());
+            }
+        }
+        p.rows = INT32_MAX / (2 * std::max(n, p.inner)) + 1;
+        require(!p.Valid());
+    }
+    require(PlanSplit(9024).factor == 2 && PlanSplit(9009).factor == 3);
+    require(PlanSplit(24576).factor == 128 && PlanSplit(28672).factor == 128);
+    require(fft1d::PlanC2CDecomposition(24576, orderedFactorize(24576), 4).factor == 3);
+    require(fft1d::PlanC2CDecomposition(28672, orderedFactorize(28672), 4).factor == 4);
+    const fft1d::C2CResources cores{64, 32};
+    require(fft1d::PlanC2CDecomposition(32452, orderedFactorize(32452), 1, false, cores).factor == 4);
+    require(fft1d::PlanC2CDecomposition(31232, orderedFactorize(31232), 1, false, cores).factor == 128);
+    require(fft1d::PlanC2CDecomposition(31232, orderedFactorize(31232), 2, false, cores).factor == 128);
+    require(fft1d::PlanC2CDecomposition(31232, orderedFactorize(31232), 16, false, cores).factor == 4);
+    require(PlanSplit(32 * 8113).factor == 32 && PlanSplit(32 * 8505).factor == 32);
+    require(PlanSplit(12400927).factor == 7 && PlanSplit(1331 * 1331).factor == 1331);
+    require(PlanSplit(9001).inner == 32768 && PlanSplit(18002).inner == 9001);
+    require(PlanSplit(134217689).inner == (1 << 28) && PlanSplit(1 << 28).factor == 16384);
+    if (argc == 2 && std::string(argv[1]) == "--long-c2c") {
+        CheckAllLongC2CLengths();
+        return 0;
+    }
     if (argc == 2 && std::string(argv[1]) == "--long-decomposition") {
         CheckAllLongC2CLengths();
         CheckAllLongRealLengths();
@@ -237,13 +302,19 @@ int main(int argc, char** argv)
             for (bool inverse : {false, true}) {
                 OpParam::FftMixedCommon axis{n, batch, Pass::Complex, inverse, false, true};
                 OpParam::MixedCommonTiling tiling{};
-                require(fft1d::CommonMixedEligible(n, batch, 0, inverse, true, true, true) == !power2);
-                require(OpParam::BuildMixedCommonTiling(axis, tiling) == !power2);
-                if (power2) {
+                const bool regBase = power2 && n >= 32;
+                require(fft1d::CommonMixedEligible(n, batch, 0, inverse, true, true, true) == !regBase);
+                require(OpParam::BuildMixedCommonTiling(axis, tiling) == !regBase);
+                if (regBase) {
                     // A power-of-two length also has a native fallback when optimized RegBase is bypassed.
                     const auto native = fft::a5::Select(n, batch);
                     require(native == fft::a5::Route::Regbase || native == fft::a5::Route::Dft);
                 } else {
+                    if (power2) {
+                        require(tiling.oddStages == 0 && tiling.tail == 0);
+                        require(tiling.rowGroup == (n == 1 ? 4 : n == 2 ? 2 : 1));
+                        require(tiling.complexRowStride == 2 * n);
+                    }
                     int product = 1 << tiling.radix2Stages;
                     for (int stage = 0; stage < tiling.oddStages; ++stage) {
                         require(tiling.prev[stage] == product);
@@ -289,7 +360,9 @@ int main(int argc, char** argv)
             require(n / cube.tail == 32 && cube.tail < 129);
         } else {
             const int rowFloats = (2 * n + 511) / 512 * 512;
-            require(12 * rowFloats + 48 * cube.lanes * cube.width <= 212 * 1024);
+            // One pack slot plus one result slot for a single output block, two for blocked output.
+            const int slots = cube.outBlocks == 1 ? 2 : 3;
+            require(3 * rowFloats + slots * 4 * cube.lanes * cube.width <= OpParam::MIXED_ARENA_FLOATS);
             require(64 * cube.lanes * cube.kBlocks * cube.width <= 128 * 1024);
         }
     }

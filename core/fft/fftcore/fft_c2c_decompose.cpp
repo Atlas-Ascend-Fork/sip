@@ -143,36 +143,48 @@ struct FftC2CDecomposeCore::Impl {
     bool forward;
     MakeChild makeChild;
     DevicePtr coefficients, spectrum;
-    std::unique_ptr<FftOperation> first, second;
-    Stage pack, middle, finish;
+    struct Group {
+        int rows = 0;
+        std::unique_ptr<FftOperation> first, second;
+        Stage pack, middle, finish;
+
+        size_t Scratch() const
+        {
+            return std::max(first->EstimateWorkspaceSize(), second ? second->EstimateWorkspaceSize() : size_t{0});
+        }
+        void Run(void* input, void* output, void* a, void* b, void* stream, workspace::Workspace& child, int factor)
+        {
+            pack.Run(input, a, stream);
+            first->Run(a, b, stream, child);
+            if (!second) {
+                finish.Run(b, output, stream);
+                return;
+            }
+            middle.Run(b, a, stream);
+            second->Run(a, b, stream, child);
+            (factor ? pack : finish).Run(b, output, stream);
+        }
+    };
+    Group full;
+    std::unique_ptr<Group> tail;
     size_t bufferBytes = 0, childBytes = 0;
 
-    Impl(int n, int batch, bool forward, int smallestPrime, MakeChild makeChild)
-        : shape(OpParam::PlanC2CDecomposition(n, smallestPrime)), batch(batch), forward(forward), makeChild(makeChild)
+    Impl(const FftC2CDecompose& shape, int batch, bool forward, MakeChild makeChild)
+        : shape(shape), batch(batch), forward(forward), makeChild(makeChild)
     {}
     void BuildComposite()
     {
         const int n = shape.n, factor = shape.factor, inner = shape.inner;
-        first = makeChild(inner, factor, forward);
         const int count = factor == 2 ? inner : n;
         std::vector<Complex> roots(count);
         const double scale = (forward ? -2.0 : 2.0) * PI / n;
         for (int k = 0; k < count; ++k)
             roots[k] = {static_cast<float>(std::cos(scale * k)), static_cast<float>(std::sin(scale * k))};
         coefficients = Upload(roots.data(), roots.size() * sizeof(Complex));
-        pack.Build(shape, coefficients.get());
-        if (factor == 2) {
-            finish.Build({DecomposePass::MergeTwo, n, factor, inner}, coefficients.get());
-        } else {
-            second = makeChild(factor, inner, forward);
-            middle.Build({DecomposePass::TwiddleTranspose, n, factor, inner}, coefficients.get());
-        }
     }
     void BuildBluestein()
     {
         const int n = shape.n, inner = shape.inner;
-        first = makeChild(inner, 1, true);
-        second = makeChild(inner, 1, false);
         std::vector<Complex> chirp(n);
         const double scale = (forward ? -PI : PI) / n;
         for (int k = 0; k < n; ++k) {
@@ -180,30 +192,43 @@ struct FftC2CDecomposeCore::Impl {
             chirp[k] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
         }
         coefficients = Upload(chirp.data(), chirp.size() * sizeof(Complex));
-        spectrum = KernelSpectrum(*first, chirp, inner);
-        pack.Build(shape, coefficients.get());
-        middle.Build({DecomposePass::MultiplySpectrum, n, 0, inner}, spectrum.get());
-        finish.Build({DecomposePass::ExtractChirp, n, 0, inner}, coefficients.get());
+        // KernelSpectrum transforms exactly one mirrored chirp. Never use a
+        // grouped plan on this single-row allocation.
+        auto setup = full.rows == 1 ? nullptr : makeChild(inner, 1, true);
+        spectrum = KernelSpectrum(setup ? *setup : *full.first, chirp, inner);
     }
-    void RunRow(void* input, void* output, void* a, void* b, void* stream, workspace::Workspace& child)
+    void BuildGroup(Group& group, int rows)
     {
-        pack.Run(input, a, stream);
-        first->Run(a, b, stream, child);
-        if (shape.factor == 2) {
-            finish.Run(b, output, stream);
-            return;
+        group.rows = rows;
+        auto p = shape;
+        p.rows = rows;
+        if (!p.Valid())
+            throw std::invalid_argument("C2C group exceeds device index range");
+        const int n = p.n, factor = p.factor, inner = p.inner;
+        if (factor) {
+            group.first = makeChild(inner, factor * rows, forward);
+            if (factor <= 4) {
+                group.finish.Build({DecomposePass::MergeSmall, n, factor, inner, rows}, coefficients.get());
+            } else {
+                group.second = makeChild(factor, inner * rows, forward);
+                group.middle.Build({DecomposePass::TwiddleTranspose, n, factor, inner, rows}, coefficients.get());
+            }
+        } else {
+            group.first = makeChild(inner, rows, true);
+            group.second = makeChild(inner, rows, false);
+            if (!spectrum)
+                BuildBluestein();
+            group.middle.Build({DecomposePass::MultiplySpectrum, n, 0, inner, rows}, spectrum.get());
+            group.finish.Build({DecomposePass::ExtractChirp, n, 0, inner, rows}, coefficients.get());
         }
-        middle.Run(b, a, stream);
-        second->Run(a, b, stream, child);
-        if (shape.factor == 0)
-            finish.Run(b, output, stream);
-        else
-            pack.Run(b, output, stream); // Both outer permutations are [inner,factor] -> [factor,inner].
+        group.pack.Build(p, coefficients.get());
+        childBytes = std::max(childBytes, group.Scratch());
     }
 };
 
-FftC2CDecomposeCore::FftC2CDecomposeCore(int n, int batch, bool forward, int smallestPrime, MakeChild makeChild)
-    : impl_(std::make_unique<Impl>(n, batch, forward, smallestPrime, makeChild))
+FftC2CDecomposeCore::FftC2CDecomposeCore(const OpParam::FftC2CDecompose& shape, int batch, bool forward,
+                                         MakeChild makeChild)
+    : impl_(std::make_unique<Impl>(shape, batch, forward, makeChild))
 {}
 FftC2CDecomposeCore::~FftC2CDecomposeCore() = default;
 
@@ -214,17 +239,19 @@ bool FftC2CDecomposeCore::init()
         return false;
     if (p.shape.factor)
         p.BuildComposite();
-    else
-        p.BuildBluestein();
-    p.bufferBytes = getAlignedSize(static_cast<size_t>(p.shape.OutputLength()) * sizeof(Complex));
-    p.childBytes = p.first->EstimateWorkspaceSize();
-    if (p.second)
-        p.childBytes = std::max(p.childBytes, p.second->EstimateWorkspaceSize());
+    const int rows = p.shape.GroupRows(p.batch);
+    p.BuildGroup(p.full, rows);
+    if (p.batch % rows) {
+        p.tail = std::make_unique<Impl::Group>();
+        p.BuildGroup(*p.tail, p.batch % rows);
+    }
+    p.bufferBytes = getAlignedSize(static_cast<size_t>(p.shape.OutputLength()) * rows * sizeof(Complex));
     const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
     if (trace && std::string(trace) == "1")
         std::cerr << "ASDSIP_DECOMPOSE_FFT N=" << p.shape.n << " batch=" << p.batch << " forward=" << p.forward
                   << " factor=" << p.shape.factor << " inner=" << p.shape.inner
-                  << " workspace=" << EstimateWorkspaceSize() << '\n';
+                  << " workspace=" << EstimateWorkspaceSize() << " group_rows=" << rows
+                  << " tail_rows=" << p.batch % rows << '\n';
     return true;
 }
 size_t FftC2CDecomposeCore::EstimateWorkspaceSize() { return 2 * impl_->bufferBytes + impl_->childBytes; }
@@ -244,10 +271,12 @@ void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace
     auto* b = a + p.bufferBytes;
     try {
         workspace::Workspace child(b + p.bufferBytes, p.childBytes);
-        // One external row at a time bounds scratch and keeps both child inputs aligned for odd N.
-        for (int row = 0; row < p.batch; ++row)
-            p.RunRow(static_cast<uint8_t*>(input) + row * rowBytes, static_cast<uint8_t*>(output) + row * rowBytes, a,
-                     b, stream, child);
+        for (int row = 0; row < p.batch;) {
+            auto& group = p.batch - row >= p.full.rows ? p.full : *p.tail;
+            group.Run(static_cast<uint8_t*>(input) + row * rowBytes, static_cast<uint8_t*>(output) + row * rowBytes, a,
+                      b, stream, child, p.shape.factor);
+            row += group.rows;
+        }
     } catch (...) {
         workspace.recycleLast();
         throw;

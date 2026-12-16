@@ -10,12 +10,15 @@
 
 #include "fftcore/fft_mixed_common_core.h"
 
+#include <mki/utils/platform/platform_info.h>
 #include <mki/utils/rt/rt.h>
 #include <cmath>
 #include <stdexcept>
 #include <vector>
 #include <iostream>
 #include <cstdlib>
+#include "params/fft_c2c_split_plan.h"
+#include "params/fft_c2c_whole_plan.h"
 #include "ops.h"
 using namespace AsdSip;
 using namespace Mki;
@@ -29,6 +32,52 @@ Tensor Signal(int64_t count, void* data = nullptr)
     t.data = data;
     return t;
 }
+class RowLayoutLaunch {
+public:
+    ~RowLayoutLaunch()
+    {
+        if (tiling_)
+            MkiRtMemFreeDevice(tiling_);
+    }
+    bool Init(FftC2CRowLayout param)
+    {
+        if (!param.Valid())
+            return false;
+        launch_.SetParam(param);
+        launch_.AddInTensor(Signal(param.InputFloats()));
+        launch_.AddOutTensor(Signal(param.OutputFloats()));
+        auto* op = Ops::Instance().GetOperationByName("FftC2CRowLayoutOperation");
+        if (!op || !op->InferShape(launch_).Ok())
+            return false;
+        kernel_.reset(op->GetBestKernel(launch_));
+        if (!kernel_ || !kernel_->CanSupport(launch_))
+            return false;
+        kernel_->SetLaunchWithTiling(false);
+        const auto bytes = kernel_->GetTilingSize(launch_);
+        hostTiling_.resize(bytes, 0);
+        kernel_->SetTilingHostAddr(hostTiling_.data(), bytes);
+        if (!kernel_->Init(launch_).Ok() || MkiRtMemMallocDevice(&tiling_, bytes, MKIRT_MEM_DEFAULT) != MKIRT_SUCCESS ||
+            MkiRtMemCopy(tiling_, bytes, hostTiling_.data(), bytes, MKIRT_MEMCOPY_HOST_TO_DEVICE) != MKIRT_SUCCESS)
+            return false;
+        run_.SetTilingDeviceAddr(static_cast<uint8_t*>(tiling_));
+        return true;
+    }
+    void Run(void* input, void* output, void* stream)
+    {
+        launch_.GetInTensor(0).data = input;
+        launch_.GetOutTensor(0).data = output;
+        run_.SetStream(stream);
+        if (!kernel_->Run(launch_, run_).Ok())
+            throw std::runtime_error("C2C row layout launch failed");
+    }
+
+private:
+    LaunchParam launch_;
+    RunInfo run_;
+    std::unique_ptr<Kernel> kernel_;
+    void* tiling_ = nullptr;
+    std::vector<uint8_t> hostTiling_;
+};
 } // namespace
 struct FftMixedCommonCore::Impl {
     FftMixedCommon param;
@@ -38,6 +87,9 @@ struct FftMixedCommonCore::Impl {
     void* tw = nullptr;
     void* tiling = nullptr;
     std::vector<uint8_t> hostTiling;
+    bool paddedRows = false;
+    row_split::Plan split;
+    RowLayoutLaunch pack, unpack;
     ~Impl()
     {
         if (tw)
@@ -53,8 +105,21 @@ bool FftMixedCommonCore::init()
     auto& p = *impl_;
     if (!ValidMixedCommon(p.param))
         return false;
+    p.param.alignedComplexRows = p.param.pass == MixedCommonPass::Complex;
+    p.paddedRows = p.param.alignedComplexRows && p.param.n % 4 != 0;
     const char* pipeline = std::getenv("ASDSIP_FFT_REAL_CUBE_PIPELINE");
     p.param.allowRealCubePipeline = !pipeline || std::string(pipeline) != "0";
+    auto cube = SelectCubeTail(p.param);
+    const bool complexRows = p.param.pass == MixedCommonPass::Complex && !p.param.complex2dAxis;
+    const int aiv = complexRows ? PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR) : 0;
+    const int aic = complexRows && cube.tail ? PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE) : 0;
+    const bool ordered = CanOrderC2CStores(p.param, cube.tail != 0, aiv, aic);
+    if (p.paddedRows && complexRows && p.param.cubeTailAllowed) {
+        // N=1,2 use compact groups of four or two rows, including the final partial group.
+        const int group = C2CCompactRowGroup(p.param.n);
+        p.paddedRows = p.param.n > 2 && !C2CCompactRowsBalanced(p.param.rows, group, cube.tail != 0, aiv, aic);
+        p.param.alignedComplexRows = p.paddedRows;
+    }
     std::vector<float> tw;
     tw.resize(MixedCommonCoeffFloats(p.param));
     const double sign = p.param.inverse ? 1.0 : -1.0;
@@ -63,13 +128,32 @@ bool FftMixedCommonCore::init()
         tw[2 * k] = float(std::cos(angle));
         tw[2 * k + 1] = float(std::sin(angle));
     }
-    const auto cube = SelectCubeTail(p.param);
+#ifdef ASDSIP_C2C_ROW_SPLIT
+    if (p.param.pass == MixedCommonPass::Complex && !p.param.inverse && !p.param.complex2dAxis && cube.tail &&
+        !cube.direct) {
+        row_split::Prepare(p.split, p.param, cube, aiv, aic, tw);
+    }
+#endif
+    C2CWholePlan whole{cube};
+    const uint64_t l1Bytes = !p.split.shards && IndependentC2C(p.param) && cube.kBlocks > 1 ?
+                                 PlatformInfo::Instance().GetL1Size() :
+                                 0;
+    if (!p.split.shards && IndependentC2C(p.param)) {
+        // A single row has no neighbour. Otherwise the ordered kernel owns the boundary.
+        if (p.paddedRows && (ordered || p.param.rows == 1)) {
+            p.param.alignedComplexRows = false;
+            p.paddedRows = false;
+        }
+        whole = BuildWholeC2CPlan(p.param, cube, aiv, aic, l1Bytes);
+        cube = whole.cube;
+    }
     if (cube.tail) {
         const int q = cube.tail, half = q / 2, width = cube.width;
         float* cosine = tw.data() + CubeWeightOffset(p.param.n);
         float* sine = cosine + cube.outBlocks * cube.kBlocks * width * width;
+        const int columns = whole.vectorDc ? half : half + 1;
         for (int i = 1; i <= half; ++i) {
-            for (int col = 0; col <= half; ++col) {
+            for (int col = 0; col < columns; ++col) {
                 const int block = col / width * cube.kBlocks + (i - 1) / width;
                 const int offset = (block * width + (i - 1) % width) * width + col % width;
                 if (col == half) {
@@ -86,10 +170,29 @@ bool FftMixedCommonCore::init()
         MkiRtMemCopy(p.tw, tw.size() * sizeof(float), tw.data(), tw.size() * sizeof(float),
                      MKIRT_MEMCOPY_HOST_TO_DEVICE) != MKIRT_SUCCESS)
         return false;
+    if (p.split.shards) {
+        const auto& s = p.split;
+        if (MkiRtMemMallocDevice(&p.tiling, sizeof(s), MKIRT_MEM_DEFAULT) != MKIRT_SUCCESS ||
+            MkiRtMemCopy(p.tiling, sizeof(s), &s, sizeof(s), MKIRT_MEMCOPY_HOST_TO_DEVICE) != MKIRT_SUCCESS)
+            return false;
+        const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
+        if (trace && std::string(trace) == "1")
+            std::cerr << "ASDSIP_MIXED_FFT N=" << s.n << " batch=" << s.batch
+                      << " pass=0 inverse=0 cube_tail=1 tail=" << s.q << " split_aiv_per_row=" << s.shards
+                      << " prefix_blocks=" << s.batch * s.shards << " cube_blocks=" << s.cubeBlocks
+                      << " tail_policy=" << (s.tailAivs ? 1 : 0) << " reference_rounds=" << s.referenceRounds
+                      << " tail_active_aiv=" << (s.tailAivs ? s.tailAivs : std::min(2 * s.cubeBlocks, s.cube.rows))
+                      << " tail_aiv=" << 2 * s.cubeBlocks
+                      << " tail_lanes=" << (s.tailAivs ? s.tailLanes : row_split::REFERENCE_LANES) << " span=" << s.span
+                      << " compact_blocks=" << s.outputBlocks << " store_phases=" << s.storePhases
+                      << " split_workspace_bytes=" << (s.outputBlocks ? 2 : 1) * s.workspaceFloats * sizeof(float)
+                      << std::endl;
+        return true;
+    }
     p.launch.SetParam(p.param);
-    p.launch.AddInTensor(Signal(MixedCommonFloats(p.param, false)));
+    p.launch.AddInTensor(Signal(MixedCommonStorageFloats(p.param, false)));
     p.launch.AddInTensor(Signal(int64_t(tw.size()), p.tw));
-    p.launch.AddOutTensor(Signal(MixedCommonFloats(p.param, true)));
+    p.launch.AddOutTensor(Signal(MixedCommonStorageFloats(p.param, true)));
     const std::string name = "FftMixedCommonOperation";
     auto* op = Ops::Instance().GetOperationByName(name);
     if (!op || !op->InferShape(p.launch).Ok())
@@ -105,6 +208,11 @@ bool FftMixedCommonCore::init()
         MkiRtMemCopy(p.tiling, bytes, p.hostTiling.data(), bytes, MKIRT_MEMCOPY_HOST_TO_DEVICE) != MKIRT_SUCCESS)
         return false;
     p.run.SetTilingDeviceAddr(static_cast<uint8_t*>(p.tiling));
+    if (p.paddedRows) {
+        const int n = int(p.param.n), rows = int(p.param.rows), stride = int(C2CAlignedRowFloats(n));
+        if (!p.pack.Init({n, rows, 2 * n, stride}) || !p.unpack.Init({n, rows, stride, 2 * n}))
+            return false;
+    }
     const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
     if (trace && std::string(trace) == "1")
         std::cerr << "ASDSIP_MIXED_FFT N=" << p.param.n << " batch=" << p.param.rows << " pass=" << int(p.param.pass)
@@ -112,7 +220,12 @@ bool FftMixedCommonCore::init()
                   << " lanes=" << cube.lanes << " width=" << cube.width << " rows_per_aiv_tile=" << cube.rowsPerAivTile
                   << " real_pipeline=" << UseRealCubePipeline(p.param, cube) << " real_resident="
                   << (p.param.pass != MixedCommonPass::Complex && cube.kBlocks == 1 && cube.outBlocks == 1)
-                  << " two_frequency=" << (p.param.n >= 1824) << '\n';
+                  << " two_frequency=" << (p.param.n >= 1824) << " aligned_complex_rows=" << p.param.alignedComplexRows
+                  << " vector_dc=" << whole.vectorDc << " fused_rows=" << whole.rows << " l1_bytes=" << l1Bytes
+                  << " l1_weights=" << whole.cacheWeights << " pipeline_groups=" << whole.pipeline
+                  << " reuse_pack=" << whole.reusePack << " reuse_l0a=" << whole.cacheWeights
+                  << " batch_k=" << whole.cacheWeights << " ordered_store=" << ordered
+                  << " layout_conversion=" << p.paddedRows << '\n';
     return true;
 }
 void FftMixedCommonCore::Run(Tensor& x, Tensor& y, void* stream, workspace::Workspace& w)
@@ -121,6 +234,10 @@ void FftMixedCommonCore::Run(Tensor& x, Tensor& y, void* stream, workspace::Work
 }
 size_t FftMixedCommonCore::EstimateWorkspaceSize()
 {
+    if (impl_->split.shards)
+        return getAlignedSize((impl_->split.outputBlocks ? 2 : 1) * impl_->split.workspaceFloats * sizeof(float));
+    if (impl_->paddedRows)
+        return 2 * getAlignedSize(MixedCommonStorageFloats(impl_->param, true) * sizeof(float));
     return getAlignedSize(MixedCommonFloats(impl_->param, true) * sizeof(float));
 }
 void FftMixedCommonCore::Run(void* x, void* y, void* stream, workspace::Workspace& workspace)
@@ -131,6 +248,40 @@ void FftMixedCommonCore::Run(void* x, void* y, void* stream, workspace::Workspac
     const auto in = reinterpret_cast<uintptr_t>(x), out = reinterpret_cast<uintptr_t>(y);
     if (!in || !out || in % 32 || out % 32 || (in != out && (in < out ? out - in < inBytes : in - out < outBytes)))
         throw std::invalid_argument("Mixed FFT requires aligned disjoint buffers or exact aliasing");
+#ifdef ASDSIP_C2C_ROW_SPLIT
+    if (p.split.shards) {
+        auto* buffer = static_cast<float*>(workspace.allocate(EstimateWorkspaceSize()));
+        if (p.split.tailAivs)
+            row_split::launch_row_split_dynamic(&p.split, stream, static_cast<float*>(x), static_cast<float*>(p.tw),
+                                                buffer, static_cast<float*>(y),
+                                                static_cast<row_split::Plan*>(p.tiling));
+        else
+            row_split::launch_row_split(&p.split, stream, static_cast<float*>(x), static_cast<float*>(p.tw), buffer,
+                                        static_cast<float*>(y), static_cast<row_split::Plan*>(p.tiling));
+        workspace.recycleLast();
+        return;
+    }
+#endif
+    if (p.paddedRows) {
+        const size_t rowBufferBytes = getAlignedSize(MixedCommonStorageFloats(p.param, true) * sizeof(float));
+        auto* storage = static_cast<uint8_t*>(workspace.allocate(2 * rowBufferBytes));
+        try {
+            // Stream ordering also makes exact input/output aliasing safe:
+            // consume the entire compact input before writing the final output.
+            p.pack.Run(x, storage, stream);
+            p.launch.GetInTensor(0).data = storage;
+            p.launch.GetOutTensor(0).data = storage + rowBufferBytes;
+            p.run.SetStream(stream);
+            if (!p.kernel->Run(p.launch, p.run).Ok())
+                throw std::runtime_error("Mixed FFT launch failed");
+            p.unpack.Run(storage + rowBufferBytes, y, stream);
+        } catch (...) {
+            workspace.recycleLast();
+            throw;
+        }
+        workspace.recycleLast();
+        return;
+    }
     const bool alias = x == y;
     void* target = alias ? workspace.allocate(EstimateWorkspaceSize()) : y;
     try {

@@ -13,11 +13,13 @@ add_kernel(fft_mixed_common ascend950 vector kernel/mixed.asc FftMixedCommonKern
     DEPENDS ${CMAKE_CURRENT_LIST_DIR}/kernel/row_fft.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/batched_vf.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/tile_simd.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix3.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix4.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix57.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_symmetric.h
-        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_mixed_common.h)
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_radix_dispatch.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix7_first.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/small_radix_flat.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_fused_schedule.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_mixed_common.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_row_layout.h)
 add_kernel(fft_cube_tail ascend950 mix kernel/cube_tail.asc FftCubeTailKernel
     CACHE_POLICY compiler-default
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/ops/include
@@ -25,8 +27,10 @@ add_kernel(fft_cube_tail ascend950 mix kernel/cube_tail.asc FftCubeTailKernel
         ${CMAKE_CURRENT_LIST_DIR}/kernel/row_fft.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/batched_vf.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/tile_simd.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix3.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix4.h
-        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix57.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_symmetric.h
-        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_mixed_common.h)
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_radix_dispatch.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/radix7_first.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/small_radix_flat.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_fused_schedule.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_mixed_common.h
+        ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_row_layout.h)

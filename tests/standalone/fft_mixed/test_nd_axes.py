@@ -10,6 +10,7 @@
 import argparse
 import csv
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -20,16 +21,22 @@ import numpy as np
 
 def cases(group):
     # Public real lengths, operation, sign, batch, and axes expected to reuse a standalone plan.
-    if group == "dts-complex":
+    if group == "c2c":
+        yield (32, 64), "c2c", "forward", 2, ()
+        yield (3, 9009), "c2c", "forward", 2, (1,)
+        yield (9009, 3), "c2c", "inverse", 2, (0,)
+        yield (2, 3, 9009), "c2c", "forward", 1, (0, 1, 2)
+        yield (3, 9001), "c2c", "inverse", 1, (1,)
+    elif group == "dts-complex":
         yield (639, 639, 639), "c2c", "forward", 1, (0, 1, 2)
-        yield (511, 511, 256), "c2c", "inverse", 1, (0, 1)
+        yield (511, 511, 256), "c2c", "inverse", 1, (0, 1, 2)
     elif group == "dts-real":
         yield (
             (255, 1023, 1020),
             "c2r",
             "forward",
             1,
-            (1,),
+            (0, 1),
         )  # hfftn input ends in 511 bins
         yield (1023, 1023, 127), "r2c", "inverse", 1, (0, 1)
         yield (499, 499, 499), "r2c", "forward", 1, (0, 1)
@@ -43,16 +50,18 @@ def cases(group):
         )  # input half spectrum is 16383 x 16383
     else:
         yield (32, 64), "c2c", "forward", 2, ()
-        yield (5, 7, 16), "r2c", "forward", 2, ()
+        yield (5, 7, 16), "r2c", "forward", 2, (0, 1)
         yield (1, 499), "c2c", "inverse", 2, (1,)
         yield (257, 499), "c2c", "forward", 2, (0, 1)
-        yield (257, 11, 263), "c2c", "inverse", 2, (0, 2)
-        yield (63, 63, 511), "c2c", "forward", 1, (2,)
-        yield (3, 7, 1025), "r2c", "forward", 3, (2,)
+        yield (257, 11, 263), "c2c", "inverse", 2, (0, 1, 2)
+        yield (63, 63, 511), "c2c", "forward", 1, (0, 1, 2)
+        yield (3, 7, 1025), "r2c", "forward", 3, (0, 1, 2)
         for shape in ((3, 9001), (2, 3, 18002)):
             for op in ("r2c", "c2r"):
                 for sign in ("forward", "inverse"):
-                    yield shape, op, sign, 2, (len(shape) - 1,)
+                    # The 2D length-3 axis already has a dedicated Mixed plan.
+                    axes = (1,) if len(shape) == 2 else (0, 1, 2)
+                    yield shape, op, sign, 2, axes
 
 
 def tensor_shapes(shape, op, batch):
@@ -158,6 +167,8 @@ def run(bench, device, folder, shape, op, sign, batch, expected, log):
     log.write(f"{shape} {op} {sign} B{batch}\n{proc.stdout}\n")
     log.flush()
     proc.check_returncode()
+    if op == "c2c" and ("SIMT-C2C" in proc.stdout or "DFT-C2C" in proc.stdout):
+        raise ValueError("unexpected legacy C2C route")
     grid = shape if op == "c2c" else (*shape[:-1], shape[-1] // 2 + 1)
     axis_rows = [
         (axis, shape[axis], batch * math.prod(grid[:axis] + grid[axis + 1 :]))
@@ -189,10 +200,12 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument(
         "--group",
-        choices=("axes", "dts-complex", "dts-real", "dts-irfft2"),
+        choices=("axes", "c2c", "dts-complex", "dts-real", "dts-irfft2"),
         default="axes",
     )
     args = parser.parse_args()
+    os.environ["SIP_FFT_BACKEND"] = "internal"
+    os.environ["ASDSIP_FFT_PLAN_TRACE"] = "1"
     args.output.mkdir(parents=True, exist_ok=True)
     failed = False
     with (

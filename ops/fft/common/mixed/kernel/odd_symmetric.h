@@ -14,11 +14,12 @@ namespace fft_mixed {
 // One 256-thread VF owns the row. For each butterfly, use its two input
 // slots p and radix-p to store the sum and difference of the rotated inputs.
 // This is valid for complex inputs and for odd composite groups as well.
-template <bool TwoFrequencies, bool Planar = false>
+template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0>
 __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float* src, __ubuf__ float* dst,
-                                                                 __ubuf__ float* roots, int size, int rootN, int radix,
-                                                                 int prev)
+                                                                 __ubuf__ float* roots, int size, int rootN,
+                                                                 int dynamicRadix, int prev)
 {
+    const int radix = FixedRadix > 0 ? FixedRadix : dynamicRadix;
     const int half = radix / 2;
     const int part = size / radix;
     const int outerStep = rootN / (prev * radix);
@@ -42,15 +43,23 @@ __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float*
                 continue;
             }
         }
-        const int twist = (butterfly % prev) * outerStep;
         const int a = 2 * (butterfly + p * part);
         const int b = 2 * (butterfly + mirror * part);
-        const int wa = 2 * p * twist;
-        const int wb = 2 * mirror * twist;
-        const float ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
-        const float ai = src[a] * roots[wa + 1] + src[a + 1] * roots[wa];
-        const float br = src[b] * roots[wb] - src[b + 1] * roots[wb + 1];
-        const float bi = src[b] * roots[wb + 1] + src[b + 1] * roots[wb];
+        float ar, ai, br, bi;
+        if (SkipFirstTwiddle && prev == 1) {
+            ar = src[a];
+            ai = src[a + 1];
+            br = src[b];
+            bi = src[b + 1];
+        } else {
+            const int twist = (butterfly % prev) * outerStep;
+            const int wa = 2 * p * twist;
+            const int wb = 2 * mirror * twist;
+            ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
+            ai = src[a] * roots[wa + 1] + src[a + 1] * roots[wa];
+            br = src[b] * roots[wb] - src[b + 1] * roots[wb + 1];
+            bi = src[b] * roots[wb + 1] + src[b + 1] * roots[wb];
+        }
         const int sum = elementStride * (butterfly + p * part);
         const int diff = elementStride * (butterfly + mirror * part);
         values[sum] = ar + br;

@@ -14,7 +14,7 @@ using Tiling = AsdSip::OpParam::MixedCommonTiling;
 using namespace AscendC;
 // Each AIV owns one half of the rows of both cosine and sine products.
 constexpr FixpipeConfig dnUb = {CO2Layout::COLUMN_MAJOR, true};
-template <int J, int T, bool SaveOrigin = false>
+template <int J, int T, bool SaveOrigin = false, bool PreTwisted = false>
 __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ float* roots, __ubuf__ float* packed,
                                                     int group, int block, int prefix, int Q, int rows, int rowStride,
                                                     int rootStep, __ubuf__ float* origin)
@@ -39,12 +39,20 @@ __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ 
             const int row = rows == 1 ? 0 : lane / prefix, u = lane - row * prefix;
             auto* src = y + row * rowStride;
             int l = 2 * (p * prefix + u), m = 2 * ((Q - p) * prefix + u);
-            // Packed even real rows use every second root; full-length FFTs use every root.
-            int w = 2 * rootStep * p * u, v = 2 * rootStep * (Q - p) * u;
-            float lr = src[l] * roots[w] - src[l + 1] * roots[w + 1];
-            float li = src[l] * roots[w + 1] + src[l + 1] * roots[w];
-            float mr = src[m] * roots[v] - src[m + 1] * roots[v + 1];
-            float mi = src[m] * roots[v + 1] + src[m + 1] * roots[v];
+            float lr, li, mr, mi;
+            if constexpr (PreTwisted) {
+                lr = src[l];
+                li = src[l + 1];
+                mr = src[m];
+                mi = src[m + 1];
+            } else {
+                // Packed even real rows use every second root; full-length FFTs use every root.
+                int w = 2 * rootStep * p * u, v = 2 * rootStep * (Q - p) * u;
+                lr = src[l] * roots[w] - src[l + 1] * roots[w + 1];
+                li = src[l] * roots[w + 1] + src[l + 1] * roots[w];
+                mr = src[m] * roots[v] - src[m + 1] * roots[v + 1];
+                mi = src[m] * roots[v + 1] + src[m + 1] * roots[v];
+            }
             sr = lr + mr;
             si = li + mi;
             dr = lr - mr;
@@ -57,6 +65,25 @@ __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ 
         packed[imag] = si;
         packed[fragment + real] = dr;
         packed[fragment + imag] = di;
+    }
+}
+// Reuse the already twisted pair sums. For these plans each K block is full and every
+// returned Cube column is a nonzero frequency. Accumulate DC separately across K blocks.
+template <int J, int T>
+__simt_vf__ __launch_bounds__(256) inline void ReduceDc(__ubuf__ float* packed, __ubuf__ float* y, __ubuf__ float* dst,
+                                                        int group, int block, int prefix)
+{
+    const int c = threadIdx.x;
+    const int lane = group * J + c % J;
+    if (c < 2 * J && lane < prefix) {
+        const int idx = 2 * lane + c / J;
+        const int from = (c / 16) * 16 * T + (c % 16) * 8;
+        float acc = block ? dst[idx] : y[idx];
+        for (int i = 0; i < T; i += 8) {
+            auto* x = packed + from + (i / 8) * 128;
+            acc += ((x[0] + x[1]) + (x[2] + x[3])) + ((x[4] + x[5]) + (x[6] + x[7]));
+        }
+        dst[idx] = acc;
     }
 }
 template <int J, int T, bool CompactOrigin = false>
@@ -92,69 +119,114 @@ __aicore__ inline int InputOffset(int slot, int k, int stage, int sub, int KB, i
     return ((((slot * KB + k) * 2 + stage) * 2 + sub) * fragment) * sizeof(float);
 }
 template <int T>
-__aicore__ inline void LoadWeightTile(LocalTensor<float> b0, LocalTensor<float> b1, GlobalTensor<float> weights)
+__aicore__ inline void MoveWeightToL0B(LocalTensor<float> b0, LocalTensor<float> b1)
 {
-    DataCopy(b1, weights, Nd2NzParams(T / 16, 16, T, 16 * T, T, 16, 1, 16 * T));
-    PipeBarrier<PIPE_ALL>();
     for (int i = 0; i < T / 16; ++i)
         LoadDataWithTranspose(b0[i * 128], b1[i * 256],
                               LoadData2dTransposeParams(0, T / 16, T / 16, T / 8 - 1, T / 16 - 1, inc));
 }
+template <int T>
+__aicore__ inline void LoadWeightTile(LocalTensor<float> b0, LocalTensor<float> b1, GlobalTensor<float> weights)
+{
+    DataCopy(b1, weights, Nd2NzParams(T / 16, 16, T, 16 * T, T, 16, 1, 16 * T));
+    PipeBarrier<PIPE_ALL>();
+    MoveWeightToL0B<T>(b0, b1);
+}
 template <int J, int T>
-__aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t)
+__aicore__ inline void LoadInput(LocalTensor<float> a0, int slot, int k, int stage, int kb)
+{
+    constexpr int M = 4 * J;
+    LocalTensor<float> a1(TPosition::A1, InputOffset(slot, k, stage, 0, kb, 2 * J * T), M * T);
+    for (int i = 0; i < M / 16; ++i)
+        LoadData(a0[i * 128], a1[i * 16 * T], LoadData2dParams(0, T / 8, 1, 0, M / 16 - 1, false, inc));
+}
+template <int J, int T, bool StageRows = false, bool Preplanned = false, bool C2CResidentWeights = false,
+          bool GroupPipeline = false, bool CacheWeights = false>
+__aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
+                            const __gm__ AsdSip::OpParam::C2CFusedSchedule* schedule = nullptr)
 {
     constexpr int MH = 2 * J, M = 2 * MH, fragment = MH * T;
     const int N = t->n, Q = t->tail;
     const bool packedReal = t->pass != 0 && N % 2 == 0;
-    const int fftSize = packedReal ? N / 2 : N, prefix = fftSize / Q;
-    const int tileRows = t->pass == 0 ? 1 : t->rowsPerAivTile, groups = (tileRows * prefix + J - 1) / J;
+    const int fftSize = packedReal ? N / 2 : N, prefix = Preplanned ? schedule->prefix : fftSize / Q;
+    const int tileRows = Preplanned   ? schedule->tileRows :
+                         StageRows    ? t->rowsPerAivTile :
+                         t->pass == 0 ? 1 :
+                                        t->rowsPerAivTile;
+    const int groups = Preplanned ? schedule->groups : (tileRows * prefix + J - 1) / J;
     const int KB = t->kBlocks, NB = t->outBlocks, batch = t->rows, rowGroup = t->rowGroup;
-    const int rootFloats = (2 * N + 511) / 512 * 512;
-    const int rowFloats = packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
-    const int resultBase = rootFloats + 2 * tileRows * rowFloats + 2 * fragment;
+    const int rootFloats = Preplanned ? schedule->rootFloats : (2 * N + 511) / 512 * 512;
+    const int rowFloats = Preplanned ? schedule->stride : packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
+    const int resultBase = Preplanned ? schedule->resultBase : rootFloats + 2 * tileRows * rowFloats + 2 * fragment;
     GlobalTensor<float> weights;
     weights.SetGlobalBuffer(wg);
-    LocalTensor<float> b1(TPosition::B1, 128 * 1024, T * T);
+    const int weightStart = CacheWeights ? InputOffset(2, 0, 0, 0, KB, fragment) : 128 * 1024;
+    const int weightTiles = CacheWeights ? 2 * NB * KB : 1;
+    LocalTensor<float> b1(TPosition::B1, weightStart, weightTiles * T * T);
     constexpr int weightStride = 4096; // One L0B slot, as in the direct C2C kernel.
     static_assert(T * T <= weightStride);
     LocalTensor<float> b0(TPosition::B2, 0, 2 * weightStride);
-    LocalTensor<float> a0(TPosition::A2, 0, M * T);
+    constexpr int inputFloats = M * T;
+    LocalTensor<float> a0(TPosition::A2, 0, CacheWeights ? 64 * 1024 / sizeof(float) : inputFloats);
     LocalTensor<float> c(TPosition::CO1, 0, M * T);
     SetLoadDataPaddingValue<float>(0);
     SetAtomicNone();
-    const bool residentWeights = t->pass != 0 && KB == 1 && NB == 1;
-    const bool pipeline = residentWeights && groups == 1 && t->realCubePipeline;
-    if (residentWeights) {
+    const bool residentWeights = (t->pass != 0 || C2CResidentWeights) && KB == 1 && NB == 1;
+    const bool groupPipeline = GroupPipeline && t->pass == 0 && KB == 1 && NB == 1;
+    // Weight residency does not enable the real-only cross-row protocol for C2C.
+    const bool pipeline = t->pass != 0 && residentWeights && groups == 1 && t->realCubePipeline;
+    if constexpr (CacheWeights) {
+        // Tiles are already consecutive in [stage, output block, K block] order.
+        DataCopy(b1, weights, Nd2NzParams(weightTiles * (T / 16), 16, T, 16 * T, T, 16, 1, 16 * T));
+        PipeBarrier<PIPE_ALL>();
+    } else if (residentWeights) {
         for (int stage = 0; stage < 2; ++stage) {
             LoadWeightTile<T>(b0[stage * weightStride], b1, weights[stage * T * T]);
             PipeBarrier<PIPE_ALL>();
         }
     }
     int ordinal = 0;
-    for (int pair = 2 * GetBlockIdx() * rowGroup; pair < batch; pair += 2 * GetBlockNum() * rowGroup) {
+    const int firstPair = Preplanned ? schedule->blocks[GetBlockIdx()].start : 2 * GetBlockIdx() * rowGroup;
+    const int pairStep = Preplanned ? schedule->pairStep : 2 * GetBlockNum() * rowGroup;
+    for (int pair = firstPair; pair < batch; pair += pairStep) {
         for (int inner = 0; inner < rowGroup && pair + inner < batch; inner += tileRows, ++ordinal) {
             for (int g = 0; g < groups; ++g) {
                 const int inputSlot = pipeline ? ordinal % 2 : g % 2;
                 CrossCoreWaitFlag<2, PIPE_MTE1>(2 + inputSlot);
                 for (int n = 0; n < NB; ++n) {
-                    const int outputSlot = pipeline ? inputSlot : n % 2;
+                    const int outputSlot = pipeline || groupPipeline ? inputSlot : n % 2;
+                    if (groupPipeline && g >= 2)
+                        CrossCoreWaitFlag<2, PIPE_FIX>(10 + outputSlot);
                     if (n >= 2)
                         CrossCoreWaitFlag<2, PIPE_FIX>(10 + n % 2);
                     for (int stage = 0; stage < 2; ++stage) {
-                        for (int k = 0; k < KB; ++k) {
-                            if (!residentWeights) {
-                                const int offset = ((stage * NB + n) * KB + k) * T * T;
-                                LoadWeightTile<T>(b0, b1, weights[offset]);
+                        if constexpr (CacheWeights) {
+                            // L0A is indexed by (stage, k) and is valid for all output blocks.
+                            // L0B holds just this output block and stage, one tile per k.
+                            const int aStart = stage * KB * inputFloats;
+                            const int bStart = (stage * NB + n) * KB * T * T;
+                            for (int k = 0; k < KB; ++k) {
+                                MoveWeightToL0B<T>(b0[k * T * T], b1[bStart + k * T * T]);
+                                if (n == 0)
+                                    LoadInput<J, T>(a0[aStart + k * inputFloats], inputSlot, k, stage, KB);
                             }
-                            LocalTensor<float> a1(TPosition::A1, InputOffset(inputSlot, k, stage, 0, KB, fragment),
-                                                  M * T);
-                            for (int i = 0; i < M / 16; i++)
-                                LoadData(a0[i * 128], a1[i * 16 * T],
-                                         LoadData2dParams(0, T / 8, 1, 0, M / 16 - 1, false, inc));
                             PipeBarrier<PIPE_ALL>();
-                            Mmad(c, a0, b0[residentWeights ? stage * weightStride : 0],
-                                 MmadParams(M, T, T, 0, false, k == 0));
+                            for (int k = 0; k < KB; ++k)
+                                Mmad(c, a0[aStart + k * inputFloats], b0[k * T * T],
+                                     MmadParams(M, T, T, 0, false, k == 0));
                             PipeBarrier<PIPE_ALL>();
+                        } else {
+                            for (int k = 0; k < KB; ++k) {
+                                if (!residentWeights) {
+                                    const int offset = ((stage * NB + n) * KB + k) * T * T;
+                                    LoadWeightTile<T>(b0, b1, weights[offset]);
+                                }
+                                LoadInput<J, T>(a0, inputSlot, k, stage, KB);
+                                PipeBarrier<PIPE_ALL>();
+                                Mmad(c, a0, b0[residentWeights ? stage * weightStride : 0],
+                                     MmadParams(M, T, T, 0, false, k == 0));
+                                PipeBarrier<PIPE_ALL>();
+                            }
                         }
                         LocalTensor<float> recv(TPosition::VECOUT,
                                                 (resultBase + (2 * outputSlot + stage) * fragment) * sizeof(float),
@@ -177,11 +249,15 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t)
                     }
                     CrossCoreSetFlag<2, PIPE_FIX>(8 + outputSlot);
                 }
-                if (!pipeline) {
+                if (!pipeline && !groupPipeline) {
                     for (int n = NB - 2; n < NB; ++n)
                         if (n >= 0)
                             CrossCoreWaitFlag<2, PIPE_FIX>(10 + n % 2);
                 }
+            }
+            if (groupPipeline) {
+                for (int g = groups > 2 ? groups - 2 : 0; g < groups; ++g)
+                    CrossCoreWaitFlag<2, PIPE_FIX>(10 + g % 2);
             }
         }
     }
@@ -212,7 +288,9 @@ __aicore__ inline void WriteTile(__gm__ float* output, __ubuf__ float* data, __u
     }
     if (row < t->rows) {
         const int validRows = t->rows - row < tileRows ? t->rows - row : tileRows;
-        asc_copy_ub2gm_align(output + outFloats * row, data, validRows, outFloats * 4, 0, outFloats * 4, rowFloats * 4);
+        const int outStride = t->pass == 0 ? t->complexRowStride : outFloats;
+        asc_copy_ub2gm_align(output + int64_t(outStride) * row, data, validRows, outFloats * 4, 0, outStride * 4,
+                             rowFloats * 4);
     }
     PipeBarrier<PIPE_ALL>();
 }
@@ -230,40 +308,69 @@ __aicore__ inline void FinishWholeTile(__gm__ float* output, __ubuf__ float* ret
     PipeBarrier<PIPE_ALL>();
     WriteTile(output, x, y, roots, t, row, tileRows, rowFloats, outFloats);
 }
-template <int J, int T>
-__aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* yg, const __gm__ Tiling* t)
+// The plan assigns a phase to every producer. Inactive partners participate
+// in the same barriers but never write to the final output.
+__aicore__ inline void StoreSplitColumns(__gm__ float* out, __ubuf__ float* data, int64_t offset, int q, int valid,
+                                         int pitch, int lanes, int phases, int owner)
+{
+    for (int phase = 0; phase < phases; ++phase) {
+        if (valid && phase == owner)
+            asc_copy_ub2gm_align(out + 2 * offset, data, q, valid * 8, 0, pitch * 8, lanes * 8);
+        if (phase + 1 < phases)
+            SyncAll<true>();
+    }
+    PipeBarrier<PIPE_ALL>();
+}
+template <int J, int T, bool StageRows = false, bool Preplanned = false, bool PreTwisted = false, bool Ordered = false,
+          bool VectorDc = false, bool GroupPipeline = false>
+__aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* yg, const __gm__ Tiling* t,
+                              const __gm__ AsdSip::OpParam::C2CFusedSchedule* schedule = nullptr, int splitPitch = 0,
+                              int splitPhases = 1, int splitOwner = 0)
 {
     constexpr int MH = 2 * J, fragment = MH * T;
     const int N = t->n, Q = t->tail, pass = t->pass;
     const bool packedReal = pass != 0 && N % 2 == 0, oddReal = pass != 0 && N % 2;
-    const int fftSize = packedReal ? N / 2 : N, prefix = fftSize / Q;
-    const int tileRows = pass == 0 ? 1 : t->rowsPerAivTile, groups = (tileRows * prefix + J - 1) / J;
+    const int fftSize = packedReal ? N / 2 : N, prefix = Preplanned ? schedule->prefix : fftSize / Q;
+    const int tileRows = Preplanned ? schedule->tileRows :
+                         StageRows  ? t->rowsPerAivTile :
+                         pass == 0  ? 1 :
+                                      t->rowsPerAivTile;
+    const int groups = Preplanned ? schedule->groups : (tileRows * prefix + J - 1) / J;
     const int KB = t->kBlocks, NB = t->outBlocks, batch = t->rows, rowGroup = t->rowGroup;
-    const int rootFloats = (2 * N + 511) / 512 * 512;
-    const int rowFloats = packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
-    const int resultBase = rootFloats + 2 * tileRows * rowFloats + 2 * fragment;
+    const int rootFloats = Preplanned ? schedule->rootFloats : (2 * N + 511) / 512 * 512;
+    const int rowFloats = Preplanned ? schedule->stride : packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
+    const int resultBase = Preplanned ? schedule->resultBase : rootFloats + 2 * tileRows * rowFloats + 2 * fragment;
     const int spectrumFloats = 2 * (N / 2 + 1);
     const int inFloats = pass == 1 ? N : pass == 2 ? spectrumFloats : 2 * N;
     const int outFloats = pass == 1 ? spectrumFloats : pass == 2 ? N : 2 * N;
+    const int inStride = pass == 0 ? t->complexRowStride : inFloats;
     const bool pipeline = pass != 0 && KB == 1 && NB == 1 && groups == 1 && t->realCubePipeline;
     __ubuf__ float arena[212 * 1024 / sizeof(float)];
     auto* roots = arena;
     auto* x = roots + rootFloats;
     auto* y = x + tileRows * rowFloats;
-    auto* packed = y + tileRows * rowFloats;
+    const int packBase = rootFloats + 2 * tileRows * rowFloats;
+    auto* packed = arena + packBase;
+    // An equal base selects two shared pack/return slots. A separate pack
+    // buffer is reused for every group and therefore has zero stride.
+    const int packStep = GroupPipeline && !VectorDc && resultBase == packBase ? 2 * fragment : 0;
     int sub = GetSubBlockIdx();
-    asc_copy_gm2ub_align(roots, rg, 1, N * 8, 0, 0, false, 0, 0, 0);
-    PipeBarrier<PIPE_ALL>();
+    if constexpr (!PreTwisted) {
+        asc_copy_gm2ub_align(roots, rg, 1, N * 8, 0, 0, false, 0, 0, 0);
+        PipeBarrier<PIPE_ALL>();
+    }
     int ordinal = 0, previousRow = 0;
-    for (int pair = 2 * (GetBlockIdx() / 2) * rowGroup; pair < batch; pair += 2 * GetBlockNum() * rowGroup) {
+    const int firstPair = Preplanned ? schedule->blocks[GetBlockIdx() / 2].start : 2 * (GetBlockIdx() / 2) * rowGroup;
+    const int pairStep = Preplanned ? schedule->pairStep : 2 * GetBlockNum() * rowGroup;
+    for (int pair = firstPair; pair < batch; pair += pairStep) {
         for (int inner = 0; inner < rowGroup && pair + inner < batch; inner += tileRows) {
-            // Assign complete 32-byte GM blocks to a single AIV. A missing
-            // partner still packs and acknowledges every tile in the final pair.
+            // C2C aligned rows are independently owned; real passes retain their
+            // alignment groups. A dummy partner still acknowledges every tile.
             int row = pair + sub * rowGroup + inner;
             for (int r = 0; r < tileRows; ++r) {
                 const int sourceRow = row + r < batch ? row + r : pair + inner;
-                asc_copy_gm2ub_align(x + r * rowFloats, xg + inFloats * sourceRow, 1, inFloats * 4, 0, 0, false, 0, 0,
-                                     0);
+                asc_copy_gm2ub_align(x + r * rowFloats, xg + int64_t(inStride) * sourceRow, 1, inFloats * 4, 0, 0,
+                                     false, 0, 0, 0);
             }
             PipeBarrier<PIPE_ALL>();
             auto* source = x;
@@ -278,8 +385,10 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
                 scratch = x;
             }
             // The real boundary belongs outside the complete prefix + Cube FFT.
-            auto* transformed = fft_mixed::ComputeTileButterfly<false, true>(source, scratch, roots, t, tileRows,
-                                                                             rowFloats);
+            auto* transformed = source;
+            if constexpr (!PreTwisted)
+                transformed = fft_mixed::ComputeTileButterfly<fft_mixed::OddStagePath::WholeRow>(
+                    source, scratch, roots, t, tileRows, rowFloats);
             auto* result = transformed == x ? y : x;
             PipeBarrier<PIPE_ALL>();
             if (pipeline) {
@@ -303,39 +412,66 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
             // Send the next prefix group to L1 before consuming the previous group.
             for (int i = 0; i <= groups; ++i) {
                 if (i < groups) {
+                    // Restore(i-2) has drained this slot. SendPacked finishes both
+                    // copies before flag 2+slot lets Fixpipe write the same address.
+                    auto* packet = packed + (i % 2) * packStep;
                     for (int k = 0; k < KB; ++k) {
-                        asc_vf_call<Pack<J, T>>(dim3(256), transformed, roots, packed, i, k, prefix, Q, tileRows,
-                                                rowFloats, packedReal ? 2 : 1, packed);
+                        asc_vf_call<Pack<J, T, false, PreTwisted>>(dim3(256), transformed, roots, packet, i, k, prefix,
+                                                                   Q, tileRows, rowFloats, packedReal ? 2 : 1, packet);
                         PipeBarrier<PIPE_ALL>();
-                        SendPacked(packed, fragment, i % 2, k, sub, KB);
+                        SendPacked(packet, fragment, i % 2, k, sub, KB);
+                        if constexpr (VectorDc) {
+                            asc_vf_call<ReduceDc<J, T>>(dim3(256), packet, transformed, result, i, k, prefix);
+                            PipeBarrier<PIPE_ALL>();
+                        }
                     }
                     CrossCoreSetFlag<2, PIPE_MTE3>(2 + i % 2);
                 }
                 if (i > 0)
                     for (int n = 0; n < NB; ++n) {
-                        CrossCoreWaitFlag<2, PIPE_V>(8 + n % 2);
-                        auto* e = arena + resultBase + 2 * (n % 2) * fragment;
+                        const int slot = GroupPipeline ? (i - 1) % 2 : n % 2;
+                        CrossCoreWaitFlag<2, PIPE_V>(8 + slot);
+                        auto* e = arena + resultBase + 2 * slot * fragment;
                         asc_vf_call<Restore<J, T>>(dim3(256), e, e + fragment, transformed, result, i - 1, n, prefix, Q,
                                                    tileRows, rowFloats);
                         PipeBarrier<PIPE_ALL>();
-                        CrossCoreSetFlag<2, PIPE_V>(10 + n % 2);
+                        CrossCoreSetFlag<2, PIPE_V>(10 + slot);
                     }
             }
-            WriteTile(yg, result, transformed, roots, t, row, tileRows, rowFloats, outFloats);
+            if constexpr (PreTwisted) {
+                if (splitPitch) {
+                    // One logical tile holds Q rows of J complex values.
+                    // Write the valid columns directly into [batch, Q, P].
+                    const int perRow = (splitPitch + J - 1) / J;
+                    const int group = row % perRow, first = group * J;
+                    const int valid = splitPitch - first < J ? splitPitch - first : J;
+                    const int64_t dst = int64_t(row / perRow) * Q * splitPitch + first;
+                    StoreSplitColumns(yg, result, dst, Q, row < batch ? valid : 0, splitPitch, J, splitPhases,
+                                      splitOwner);
+                    continue;
+                }
+            }
+            if constexpr (Ordered)
+                fft_mixed::StoreOrderedRow(yg, result, row, N, batch);
+            else
+                WriteTile(yg, result, transformed, roots, t, row, tileRows, rowFloats, outFloats);
         }
     }
     if (ordinal)
         FinishWholeTile<J, T>(yg, arena + resultBase, x, y, roots, t, (ordinal - 1) % 2, previousRow, prefix, tileRows,
                               rowFloats, outFloats);
 }
-template <int J, int T>
-__aicore__ inline void Run(__gm__ float* x, __gm__ float* roots, __gm__ float* y, const __gm__ Tiling* t)
+template <int J, int T, bool StageRows = false, bool Preplanned = false, bool C2CResidentWeights = false,
+          bool Ordered = false, bool VectorDc = false, bool GroupPipeline = false, bool CacheWeights = false>
+__aicore__ inline void Run(__gm__ float* x, __gm__ float* roots, __gm__ float* y, const __gm__ Tiling* t,
+                           const __gm__ AsdSip::OpParam::C2CFusedSchedule* schedule = nullptr)
 {
     if ASCEND_IS_AIC {
-        Cube<J, T>(roots + (2 * t->n + 7) / 8 * 8, t);
+        Cube<J, T, StageRows, Preplanned, C2CResidentWeights, GroupPipeline, CacheWeights>(
+            roots + (2 * t->n + 7) / 8 * 8, t, schedule);
     }
     if ASCEND_IS_AIV {
-        Vector<J, T>(x, roots, y, t);
+        Vector<J, T, StageRows, Preplanned, false, Ordered, VectorDc, GroupPipeline>(x, roots, y, t, schedule);
     }
 }
 } // namespace fft_cube_tiles

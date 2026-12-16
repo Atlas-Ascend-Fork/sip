@@ -17,7 +17,7 @@ namespace AsdSip::OpParam {
 enum class DecomposePass : int32_t {
     Transpose,
     TwiddleTranspose,
-    MergeTwo,
+    MergeSmall,
     PadChirp,
     MultiplySpectrum,
     ExtractChirp,
@@ -27,11 +27,12 @@ enum class DecomposePass : int32_t {
     UnpackReal
 };
 
-// Each launch handles one complex64 row. Composite passes use N = factor * inner.
+// Complex passes operate on a contiguous group of rows. Coefficients are shared.
 // Bluestein passes use inner as their power-of-two convolution length.
 struct FftC2CDecompose {
     DecomposePass pass;
     int32_t n, factor, inner;
+    int32_t rows = 1;
 
     bool RealInput() const { return pass == DecomposePass::PackReal; }
     bool RealOutput() const { return pass == DecomposePass::UnpackReal; }
@@ -39,13 +40,15 @@ struct FftC2CDecompose {
     bool Valid() const
     {
         // Device indices address interleaved float pairs as 2*j and 2*j+1.
-        if (n < 2 || inner < 2 || n > INT32_MAX / 2 || inner > INT32_MAX / 2)
+        if (n < 2 || inner < 2 || rows < 1 || int64_t(n) * rows > INT32_MAX / 2 ||
+            int64_t(inner) * rows > INT32_MAX / 2)
             return false;
         switch (pass) {
             case DecomposePass::Transpose:
             case DecomposePass::TwiddleTranspose:
-            case DecomposePass::MergeTwo:
-                return factor >= 2 && int64_t(factor) * inner == n && (pass != DecomposePass::MergeTwo || factor == 2);
+            case DecomposePass::MergeSmall:
+                return factor >= 2 && int64_t(factor) * inner == n &&
+                       (pass != DecomposePass::MergeSmall || factor <= 4);
             case DecomposePass::PadChirp:
             case DecomposePass::MultiplySpectrum:
             case DecomposePass::ExtractChirp:
@@ -54,9 +57,22 @@ struct FftC2CDecompose {
             case DecomposePass::EmitHalfSpectrum:
             case DecomposePass::ExpandHalfSpectrum:
             case DecomposePass::UnpackReal:
-                return factor == 0 && n <= (1 << 27) && inner == (n % 2 ? n : n / 2);
+                return rows == 1 && factor == 0 && n <= (1 << 27) && inner == (n % 2 ? n : n / 2);
         }
         return false;
+    }
+    // Bound the two complex64 staging arrays to 16 MiB combined, or one
+    // complete row for a larger transform. Round up per group to balance tails.
+    int GroupRows(int batch) const
+    {
+        constexpr int maxPoints = 1 << 20;
+        const int points = factor ? n : inner;
+        if (points <= 0 || batch <= 0)
+            return 0;
+        if (points >= maxPoints)
+            return 1;
+        const int groups = 1 + (batch - 1) / (maxPoints / points);
+        return 1 + (batch - 1) / groups;
     }
     int InputLength() const
     {
@@ -64,7 +80,7 @@ struct FftC2CDecompose {
             return n / 2 + 1;
         if (pass == DecomposePass::EmitHalfSpectrum || RealOutput())
             return inner;
-        return pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::ExtractChirp ? inner : n;
+        return rows * (pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::ExtractChirp ? inner : n);
     }
     int OutputLength() const
     {
@@ -72,7 +88,7 @@ struct FftC2CDecompose {
             return n / 2 + 1;
         if (RealInput() || pass == DecomposePass::ExpandHalfSpectrum)
             return inner;
-        return pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::PadChirp ? inner : n;
+        return rows * (pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::PadChirp ? inner : n);
     }
     int CoefficientLength() const
     {
@@ -84,12 +100,13 @@ struct FftC2CDecompose {
     }
     bool operator==(const FftC2CDecompose& p) const
     {
-        return pass == p.pass && n == p.n && factor == p.factor && inner == p.inner;
+        return pass == p.pass && n == p.n && factor == p.factor && inner == p.inner && rows == p.rows;
     }
     std::string ToString() const
     {
         return "C2C decomposition N=" + std::to_string(n) + " factor=" + std::to_string(factor) +
-               " inner=" + std::to_string(inner) + " pass=" + std::to_string(static_cast<int>(pass));
+               " inner=" + std::to_string(inner) + " rows=" + std::to_string(rows) +
+               " pass=" + std::to_string(static_cast<int>(pass));
     }
 };
 
@@ -102,27 +119,5 @@ inline RealDecomposition PlanRealDecomposition(int n, bool realInput)
     const int inner = n % 2 ? n : n / 2;
     return {{realInput ? DecomposePass::PackReal : DecomposePass::ExpandHalfSpectrum, n, 0, inner},
             {realInput ? DecomposePass::EmitHalfSpectrum : DecomposePass::UnpackReal, n, 0, inner}};
-}
-
-// smallestPrime is the first element of the ordered prime factorization of n.
-inline FftC2CDecompose PlanC2CDecomposition(int n, int smallestPrime)
-{
-    if (n < 2 || n > INT32_MAX / 2 || smallestPrime < 2 || smallestPrime > n || n % smallestPrime != 0)
-        return {};
-    if (smallestPrime == n) {
-        if (n > INT32_MAX / 4)
-            return {};
-        int length = 1;
-        while (length < 2LL * n - 1)
-            length *= 2;
-        return {DecomposePass::PadChirp, n, 0, length};
-    }
-    int factor = smallestPrime;
-    if ((n & (n - 1)) == 0) {
-        // Double the binary factor while its new square still fits in n.
-        while (factor <= (n / 4) / factor)
-            factor *= 2;
-    }
-    return {DecomposePass::Transpose, n, factor, n / factor};
 }
 } // namespace AsdSip::OpParam

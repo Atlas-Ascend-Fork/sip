@@ -317,3 +317,7 @@ FftMixedCommonOperation:
 FftC2CDecomposeOperation:
     FftC2CDecomposeKernel:
         ascend950: true
+
+FftC2CRowLayoutOperation:
+    FftC2CRowLayoutKernel:
+        ascend950: true

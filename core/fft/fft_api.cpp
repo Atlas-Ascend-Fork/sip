@@ -54,6 +54,7 @@
 #include "utils/sip_lock.h"
 #include "utils/assert.h"
 #include "fft1d_optimized_selection.h"
+#include "fft_c2c_factor_plan.h"
 #include "fft_mixed_selection.h"
 #include "fftcore/fft_mixed_common_core.h"
 #include "fftcore/fft_c2c_decompose_core.h"
@@ -661,7 +662,7 @@ void addFFTTransposeStep(FFTPlan& plan, int axis0, int axis1, const SVector<int6
     }
 }
 
-static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward, int smallestPrime);
+static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward);
 static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdFftType type, bool forward,
                                                           bool preferLongDecomposition = false);
 static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward);
@@ -735,8 +736,10 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
         config = fft1d::OptimizedSquareConfig(fftSize, plan.fftSizes[1 - dim], plan.batchSize, batchSize, kind,
                                               kindOf(plan.fftType), !plan.isForward(), ascend950, fftStride == 1);
     }
+    // Keep 32- and 64-point C2C on RegBase even above the multirow batch threshold.
     const bool multirow1d = ascend950 && !UseOpsFftKernelBackend() && plan.fftSizes.size() == 1 && fftStride == 1 &&
-                            batchSize >= 1 && (kind != fft1d::Kind::C2C || batchSize <= 8192) && fftSize >= 32 &&
+                            batchSize >= 1 && fftSize >= K_N_FFT_32 &&
+                            (kind != fft1d::Kind::C2C || fftSize < K_N_FFT_128 || batchSize <= K_N_FFT_8192) &&
                             fftSize <= (kind == fft1d::Kind::C2C ? 4096 : 8192) && (fftSize & (fftSize - 1)) == 0 &&
                             (kind == fft1d::Kind::C2C || (kind == fft1d::Kind::R2C && plan.isForward()) ||
                              (kind == fft1d::Kind::C2R && !plan.isForward()));
@@ -761,18 +764,15 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
         // Exceptions still propagate to the public API's existing error handling.
         ASDSIP_LOG(WARN) << "Optimized FFT axis unavailable; using original route. N=" << fftSize;
     }
-    std::vector<int64_t> factors = orderedFactorize(fftSize);
-    std::vector<int64_t> uniques = deDuplicates(factors);
     if (ascend950 && fftStride == 1 && !UseOpsFftKernelBackend()) {
         const int rows = static_cast<int>(batchSize);
         const bool forward = plan.isForward();
         const bool c2r = fftType == ASCEND_FFT_C2R;
         const bool realAxis = c2r || fftType == ASCEND_FFT_R2C;
         const bool missingReal = realAxis && fft::a5::NeedsRealDecomposition(fftSize, rows, c2r);
-        const bool missingComplex = fftType == ASCEND_FFT_C2C && fftSize > K_N_FFT_256 &&
-                                    !Support(uniques, RADIX_ARCH35_C2C_MIX) &&
-                                    fft::a5::Select(fftSize, rows) == fft::a5::Route::Existing;
-        if (plan.fftSizes.size() > 1 && (missingReal || missingComplex)) {
+        // Keep optimized multi-axis plans above. All remaining contiguous complex
+        // axes use exactly the same planner as an independent 1D transform.
+        if (plan.fftSizes.size() > 1 && (missingReal || fftType == ASCEND_FFT_C2C)) {
             // Transposes have made this axis contiguous. Use the same row count, type and sign as the parent pass.
             plan.steps.push_back(PlanStep{MakeContiguous1DAxis(fftSize, rows, fftType, forward)});
             const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
@@ -788,14 +788,19 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
             plan.steps.push_back(PlanStep{std::move(op)});
             return;
         }
-        if (fftType == ASCEND_FFT_C2C &&
-            (missingComplex || (preferLongDecomposition && !OpParam::ComplexMixedAxisFits(axisParam)))) {
-            plan.steps.push_back(
-                PlanStep{MakeDecomposedC2C(fftSize, rows, forward, static_cast<int>(factors.front()))});
-            return;
+        if (fftType == ASCEND_FFT_C2C) {
+            const auto route = fft::a5::Select(fftSize, rows);
+            if (route == fft::a5::Route::Dft)
+                throw std::runtime_error("Cannot initialize optimized short A5 C2C");
+            if (route == fft::a5::Route::Existing ||
+                (preferLongDecomposition && !OpParam::ComplexMixedAxisFits(axisParam))) {
+                plan.steps.push_back(PlanStep{MakeDecomposedC2C(fftSize, rows, forward)});
+                return;
+            }
         }
     }
 
+    const auto uniques = deDuplicates(orderedFactorize(fftSize));
     unsigned nLeft = 1;
     plan.steps.push_back(PlanStep{});
     PlanStep& step = plan.steps.back();
@@ -823,14 +828,16 @@ static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdF
 
 static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward)
 {
-    // Keep splitting unsupported long children, including internal Bluestein convolutions.
-    const bool decompose = fft::a5::Select(n, batch) == fft::a5::Route::Existing;
-    return MakeContiguous1DAxis(n, batch, ASCEND_FFT_C2C, forward, decompose);
+    return MakeContiguous1DAxis(n, batch, ASCEND_FFT_C2C, forward);
 }
 
-static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward, int smallestPrime)
+static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward)
 {
-    auto op = std::make_unique<FftC2CDecomposeCore>(n, batch, forward, smallestPrime, MakeChildC2C);
+    auto& platform = Mki::PlatformInfo::Instance();
+    const fft1d::C2CResources cores{static_cast<int>(platform.GetCoreNum(CoreType::CORE_TYPE_VECTOR)),
+                                    static_cast<int>(platform.GetCoreNum(CoreType::CORE_TYPE_CUBE))};
+    const auto shape = fft1d::PlanC2CDecomposition(n, orderedFactorize(n), batch, !forward, cores);
+    auto op = std::make_unique<FftC2CDecomposeCore>(shape, batch, forward, MakeChildC2C);
     if (!op->init())
         throw std::runtime_error("Cannot initialize A5 long C2C decomposition");
     return op;
@@ -913,32 +920,14 @@ void init2DSteps(FFTPlan& plan)
             addFFTTransposeStep(plan, K_LAST_DIM, K_PENULTIMATE_DIM, dimsStepTwo);
             break;
         case asdFftType::ASCEND_FFT_C2C:
-            if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
-                // Check both contiguous passes using their actual row counts, including rectangular batches.
-                const auto axisSupported = [batchSize](int64_t n, int64_t other) {
-                    if (n < 1 || n > 8192 || other < 1 || other > 8192)
-                        return false;
-                    return OpParam::ValidMixedCommon(
-                        {n, int64_t(batchSize) * other, OpParam::MixedCommonPass::Complex, false, true});
-                };
-                const bool commonAxes = !UseOpsFftKernelBackend() && axisSupported(fftSizeX, fftSizeY) &&
-                                        axisSupported(fftSizeY, fftSizeX);
-                if (commonAxes || (radixX == K_RADIX_2 && radixY == K_RADIX_2)) {
-                    // Continue into the ordinary transpose/1D composition below.
-                } else if (fftSizeX > 1 && fftSizeY > 1 &&
-                           Support(deDuplicates(orderedFactorize(fftSizeX)), RADIX_ARCH35_C2C_MIX) &&
-                           Support(deDuplicates(orderedFactorize(fftSizeY)), RADIX_ARCH35_C2C_MIX)) {
-                    // 任一维长度为 1 时 orderedFactorize 得到空因子集、Support 对空集恒真，
-                    // 会让空 radix 表进入混合基核（stage 循环零迭代、输出缓冲不写入仍返回
-                    // 成功），准入侧显式拒绝（issue #352）
-                    addFFT2DStep(plan, radixX, radixY);
-                    break;
-                } else if (UseOpsFftKernelBackend()) {
-                    ASDSIP_LOG(ERROR) << "ASCEND_950 2D C2C arch35 unsupported factorization: fftSizeX=" << fftSizeX
-                                      << ", fftSizeY=" << fftSizeY;
-                    throw std::runtime_error("ASCEND_950 2D C2C arch35 unsupported factorization.");
-                }
-                // The native backend can also compose two independent contiguous 1D axes below.
+            // Only the explicitly selected external ops-fft backend uses the
+            // old fused entry. Native A5 always composes optimized contiguous axes.
+            if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950 &&
+                UseOpsFftKernelBackend() && (radixX != K_RADIX_2 || radixY != K_RADIX_2)) {
+                if (fftSizeX <= 1 || fftSizeY <= 1)
+                    throw std::runtime_error("Unsupported external 2D C2C singleton axis");
+                addFFT2DStep(plan, radixX, radixY);
+                break;
             }
             if (Fft2dSupportFusing(fftSizeX, fftSizeY, radixX, radixY, plan.fftType)) {
                 addFFT2DStep(plan, radixX, radixY);

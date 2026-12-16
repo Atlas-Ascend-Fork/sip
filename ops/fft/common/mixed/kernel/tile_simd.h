@@ -32,6 +32,31 @@ __simd_callee__ inline void TileIndices(AscendC::Reg::RegTensor<uint32_t>& coord
     Reg::Compares<uint32_t, CMPMODE::LT>(mask, coordinate, limit, rowMask);
 }
 
+// When the row width is a multiple of the stage period, every wave has the same j.
+__simd_callee__ inline void PrefixTwiddleLanes(AscendC::Reg::RegTensor<uint32_t>& j, uint32_t period,
+                                               AscendC::Reg::MaskReg& mask)
+{
+    using namespace AscendC;
+    Reg::RegTensor<uint32_t> bits;
+    Reg::Arange<int32_t>(reinterpret_cast<Reg::RegTensor<int32_t>&>(j), 0);
+    Reg::Duplicate(bits, period - 1U, mask);
+    Reg::And(j, j, bits, mask);
+}
+
+__simd_callee__ inline void LoadPrefixTwiddle(__ubuf__ float* roots, AscendC::Reg::RegTensor<uint32_t>& j,
+                                              uint32_t stepFloats, AscendC::Reg::MaskReg& mask,
+                                              AscendC::Reg::RegTensor<float>& real,
+                                              AscendC::Reg::RegTensor<float>& imag)
+{
+    using namespace AscendC;
+    Reg::RegTensor<uint32_t> index;
+    Reg::Muls(index, j, stepFloats, mask);
+    Reg::Gather(real, roots, index, mask);
+    Reg::Adds(index, index, 1U, mask);
+    Reg::Gather(imag, roots, index, mask);
+}
+
+template <bool IdentityTwiddle>
 __simd_callee__ inline void TileRadix2Body(__ubuf__ float* src, __ubuf__ float* dst, __ubuf__ float* roots,
                                            uint32_t size, uint32_t rootN, uint32_t half, uint32_t rows,
                                            uint32_t rowStride)
@@ -60,17 +85,22 @@ __simd_callee__ inline void TileRadix2Body(__ubuf__ float* src, __ubuf__ float* 
             Reg::Adds(index, index, uint32_t{1}, mask);
             Reg::Add(memoryIndex, index, rowOffset, mask);
             Reg::Gather(vi, src, memoryIndex, mask);
-            // roots contains all N roots, not the compact radix-2 twiddle layout.
-            Reg::Muls(index, j, 2U * (rootN / (2U * half)), mask);
-            Reg::Gather(wr, roots, index, mask);
-            Reg::Adds(index, index, uint32_t{1}, mask);
-            Reg::Gather(wi, roots, index, mask);
-            Reg::Mul(tr, vr, wr, mask);
-            Reg::Mul(temporary, vi, wi, mask);
-            Reg::Sub(tr, tr, temporary, mask);
-            Reg::Mul(ti, vr, wi, mask);
-            Reg::Mul(temporary, vi, wr, mask);
-            Reg::Add(ti, ti, temporary, mask);
+            if constexpr (IdentityTwiddle) {
+                Reg::Adds(tr, vr, 0.0f, mask);
+                Reg::Adds(ti, vi, 0.0f, mask);
+            } else {
+                // roots contains all N roots, not the compact radix-2 twiddle layout.
+                Reg::Muls(index, j, 2U * (rootN / (2U * half)), mask);
+                Reg::Gather(wr, roots, index, mask);
+                Reg::Adds(index, index, uint32_t{1}, mask);
+                Reg::Gather(wi, roots, index, mask);
+                Reg::Mul(tr, vr, wr, mask);
+                Reg::Mul(temporary, vi, wi, mask);
+                Reg::Sub(tr, tr, temporary, mask);
+                Reg::Mul(ti, vr, wi, mask);
+                Reg::Mul(temporary, vi, wr, mask);
+                Reg::Add(ti, ti, temporary, mask);
+            }
             Reg::Sub(vr, ur, tr, mask);
             Reg::Sub(vi, ui, ti, mask);
             Reg::Add(ur, ur, tr, mask);
@@ -92,6 +122,7 @@ __simd_callee__ inline void TileRadix2Body(__ubuf__ float* src, __ubuf__ float* 
         }
     }
 }
+template <bool CheckPrev, bool Reuse = false>
 __simd_callee__ inline void TileRadix4(__ubuf__ float* src, __ubuf__ float* dst, __ubuf__ float* roots, uint32_t size,
                                        uint32_t rootN, uint32_t prev, bool inverse, uint32_t rows, uint32_t rowStride)
 {
@@ -99,12 +130,22 @@ __simd_callee__ inline void TileRadix4(__ubuf__ float* src, __ubuf__ float* dst,
     const uint32_t cols = rows >= 4 ? 16U : rows >= 2 ? 32U : 64U;
     const uint32_t part = size / 4U, step = rootN / (4U * prev);
     const float sign = inverse ? 1.0f : -1.0f;
+    Reg::RegTensor<float> w1r, w1i, w2r, w2i, w3r, w3i;
+    if constexpr (Reuse) {
+        uint32_t all = 64;
+        Reg::MaskReg full = Reg::UpdateMask<float>(all);
+        Reg::RegTensor<uint32_t> j;
+        PrefixTwiddleLanes(j, prev, full);
+        LoadPrefixTwiddle(roots, j, 2U * step, full, w1r, w1i);
+        LoadPrefixTwiddle(roots, j, 4U * step, full, w2r, w2i);
+        LoadPrefixTwiddle(roots, j, 6U * step, full, w3r, w3i);
+    }
     for (uint32_t rowBase = 0; rowBase < rows; rowBase += 64U / cols) {
         for (uint32_t first = 0; first < part; first += cols) {
             Reg::MaskReg mask;
             Reg::RegTensor<uint32_t> q, j, bits, index, output;
             Reg::RegTensor<float> ar, ai, br, bi, cr, ci, dr, di;
-            Reg::RegTensor<float> wr, wi, real, temp, ur, ui, vr, vi;
+            Reg::RegTensor<float> real, temp, ur, ui, vr, vi;
             Reg::RegTensor<uint32_t> rowOffset, memoryIndex;
             TileIndices(q, rowOffset, mask, first, part, rowBase, rows, rowStride, cols);
             Reg::Duplicate(bits, prev - 1U, mask);
@@ -123,16 +164,14 @@ __simd_callee__ inline void TileRadix4(__ubuf__ float* src, __ubuf__ float* dst,
             Reg::Adds(index, index, uint32_t{1}, mask);
             Reg::Add(memoryIndex, index, rowOffset, mask);
             Reg::Gather(bi, src, memoryIndex, mask);
-            if (prev != 1U) {
-                Reg::Muls(index, j, 2U * step, mask);
-                Reg::Gather(wr, roots, index, mask);
-                Reg::Adds(index, index, uint32_t{1}, mask);
-                Reg::Gather(wi, roots, index, mask);
-                Reg::Mul(real, br, wr, mask);
-                Reg::Mul(temp, bi, wi, mask);
+            if (!CheckPrev || prev != 1U) {
+                if constexpr (!Reuse)
+                    LoadPrefixTwiddle(roots, j, 2U * step, mask, w1r, w1i);
+                Reg::Mul(real, br, w1r, mask);
+                Reg::Mul(temp, bi, w1i, mask);
                 Reg::Sub(real, real, temp, mask);
-                Reg::Mul(temp, br, wi, mask);
-                Reg::Mul(bi, bi, wr, mask);
+                Reg::Mul(temp, br, w1i, mask);
+                Reg::Mul(bi, bi, w1r, mask);
                 Reg::Add(bi, bi, temp, mask);
                 Reg::Adds(br, real, 0.0f, mask);
             }
@@ -143,16 +182,14 @@ __simd_callee__ inline void TileRadix4(__ubuf__ float* src, __ubuf__ float* dst,
             Reg::Adds(index, index, uint32_t{1}, mask);
             Reg::Add(memoryIndex, index, rowOffset, mask);
             Reg::Gather(ci, src, memoryIndex, mask);
-            if (prev != 1U) {
-                Reg::Muls(index, j, 4U * step, mask);
-                Reg::Gather(wr, roots, index, mask);
-                Reg::Adds(index, index, uint32_t{1}, mask);
-                Reg::Gather(wi, roots, index, mask);
-                Reg::Mul(real, cr, wr, mask);
-                Reg::Mul(temp, ci, wi, mask);
+            if (!CheckPrev || prev != 1U) {
+                if constexpr (!Reuse)
+                    LoadPrefixTwiddle(roots, j, 4U * step, mask, w2r, w2i);
+                Reg::Mul(real, cr, w2r, mask);
+                Reg::Mul(temp, ci, w2i, mask);
                 Reg::Sub(real, real, temp, mask);
-                Reg::Mul(temp, cr, wi, mask);
-                Reg::Mul(ci, ci, wr, mask);
+                Reg::Mul(temp, cr, w2i, mask);
+                Reg::Mul(ci, ci, w2r, mask);
                 Reg::Add(ci, ci, temp, mask);
                 Reg::Adds(cr, real, 0.0f, mask);
             }
@@ -163,16 +200,14 @@ __simd_callee__ inline void TileRadix4(__ubuf__ float* src, __ubuf__ float* dst,
             Reg::Adds(index, index, uint32_t{1}, mask);
             Reg::Add(memoryIndex, index, rowOffset, mask);
             Reg::Gather(di, src, memoryIndex, mask);
-            if (prev != 1U) {
-                Reg::Muls(index, j, 6U * step, mask);
-                Reg::Gather(wr, roots, index, mask);
-                Reg::Adds(index, index, uint32_t{1}, mask);
-                Reg::Gather(wi, roots, index, mask);
-                Reg::Mul(real, dr, wr, mask);
-                Reg::Mul(temp, di, wi, mask);
+            if (!CheckPrev || prev != 1U) {
+                if constexpr (!Reuse)
+                    LoadPrefixTwiddle(roots, j, 6U * step, mask, w3r, w3i);
+                Reg::Mul(real, dr, w3r, mask);
+                Reg::Mul(temp, di, w3i, mask);
                 Reg::Sub(real, real, temp, mask);
-                Reg::Mul(temp, dr, wi, mask);
-                Reg::Mul(di, di, wr, mask);
+                Reg::Mul(temp, dr, w3i, mask);
+                Reg::Mul(di, di, w3r, mask);
                 Reg::Add(di, di, temp, mask);
                 Reg::Adds(dr, real, 0.0f, mask);
             }
@@ -529,6 +564,7 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TileRadix5(__ubuf__ float* src, __
         }
     }
 }
+template <bool PackBlocks = false>
 __no_simd_vf_fusion__ __simd_vf__ inline void TileRadix7(__ubuf__ float* src, __ubuf__ float* dst,
                                                          __ubuf__ float* roots, uint32_t size, uint32_t rootN,
                                                          uint32_t prev, bool inverse, uint32_t rows, uint32_t rowStride)
@@ -536,16 +572,37 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TileRadix7(__ubuf__ float* src, __
     using namespace AscendC;
     const uint32_t cols = rows >= 4 ? 16U : rows >= 2 ? 32U : 64U;
     const uint32_t part = size / 7U, step = rootN / (7U * prev);
+    const uint32_t blocks = PackBlocks ? 1U : part / prev;
+    const uint32_t span = PackBlocks ? part : prev;
+    const uint32_t reciprocal = PackBlocks ? (65536U + prev - 1U) / prev : 0U;
     const float sign = inverse ? 1.0f : -1.0f;
     for (uint32_t rowBase = 0; rowBase < rows; rowBase += 64U / cols) {
-        for (uint32_t block = 0; block < size / (7U * prev); ++block) {
-            for (uint32_t first = 0; first < prev; first += cols) {
+        for (uint32_t block = 0; block < blocks; ++block) {
+            for (uint32_t first = 0; first < span; first += cols) {
                 Reg::MaskReg mask;
                 Reg::RegTensor<uint32_t> j, index;
                 Reg::RegTensor<float> zr, zi, ar, ai, br, bi, wr, wi, tmp, real;
                 Reg::RegTensor<float> er, ei, orr, oi;
                 Reg::RegTensor<uint32_t> rowOffset, memoryIndex;
-                TileIndices(j, rowOffset, mask, first, prev, rowBase, rows, rowStride, cols);
+                Reg::RegTensor<uint32_t> outputAdjustment;
+                TileIndices(j, rowOffset, mask, first, span, rowBase, rows, rowStride, cols);
+                if constexpr (PackBlocks) {
+                    Reg::RegTensor<uint32_t> q, local, groupBase;
+                    Reg::Adds(q, j, 0U, mask);
+                    // local = first % prev + laneWithinRow < 128. The rounded-up Q16
+                    // reciprocal gives exact integer division here because local * prev < 65536.
+                    Reg::Adds(local, q, first % prev - first, mask);
+                    Reg::Muls(index, local, reciprocal, mask);
+                    Reg::ShiftRights<uint32_t, int16_t>(index, index, 16, mask);
+                    Reg::Muls(index, index, prev, mask);
+                    Reg::Sub(j, local, index, mask);
+                    Reg::Sub(groupBase, q, j, mask);
+                    // The shared formula adds 2*j. Input group stride is 2*prev
+                    // floats, output group stride is 14*prev floats.
+                    Reg::Muls(index, groupBase, 2U, mask);
+                    Reg::Add(rowOffset, rowOffset, index, mask);
+                    Reg::Muls(outputAdjustment, groupBase, 12U, mask);
+                }
                 Reg::Muls(index, j, uint32_t{2}, mask);
                 Reg::Adds(index, index, 2U * block * prev, mask);
                 Reg::Add(memoryIndex, index, rowOffset, mask);
@@ -683,6 +740,8 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TileRadix7(__ubuf__ float* src, __
                 Reg::Add(s3i, ai, bi, mask);
                 Reg::Sub(d3r, ar, br, mask);
                 Reg::Sub(d3i, ai, bi, mask);
+                if constexpr (PackBlocks)
+                    Reg::Add(rowOffset, rowOffset, outputAdjustment, mask);
                 Reg::Adds(er, zr, 0.0f, mask);
                 Reg::Adds(ei, zi, 0.0f, mask);
                 Reg::Add(er, er, s1r, mask);
@@ -828,18 +887,42 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TileRadix7(__ubuf__ float* src, __
         }
     }
 }
-__no_simd_vf_fusion__ __simd_vf__ inline void TilePrefix(__ubuf__ float* src, __ubuf__ float* dst,
-                                                         __ubuf__ float* roots, uint32_t size, uint32_t rootN,
-                                                         int stages, bool inverse, uint32_t rows, uint32_t rowStride)
+__no_simd_vf_fusion__ __simd_vf__ inline void TileRadix2First(__ubuf__ float* src, __ubuf__ float* dst, uint32_t size,
+                                                              uint32_t rows, uint32_t rowStride)
+{
+    TileRadix2Body<true>(src, dst, nullptr, size, size, 1U, rows, rowStride);
+    AscendC::Reg::LocalMemBar<AscendC::Reg::MemType::VEC_STORE, AscendC::Reg::MemType::VEC_LOAD>();
+}
+
+template <bool SplitFirst>
+__no_simd_vf_fusion__ __simd_vf__ inline void TilePrefixGeneral(__ubuf__ float* src, __ubuf__ float* dst,
+                                                                __ubuf__ float* roots, uint32_t size, uint32_t rootN,
+                                                                int stages, bool inverse, uint32_t rows,
+                                                                uint32_t rowStride)
 {
     uint32_t half = 1;
-    for (int stage = 0; stage < stages; ++stage) {
+    int stage = 0;
+    if constexpr (SplitFirst) {
+        // This entry has at least two radix-2 factors. The first V4 has unit twiddles.
+        TileRadix4<true>(src, dst, roots, size, rootN, 1U, inverse, rows, rowStride);
+        AscendC::Reg::LocalMemBar<AscendC::Reg::MemType::VEC_STORE, AscendC::Reg::MemType::VEC_LOAD>();
+        auto* tmp = src;
+        src = dst;
+        dst = tmp;
+        half = 4;
+        stage = 2;
+    }
+    const uint32_t cols = rows >= 4 ? 16U : rows >= 2 ? 32U : 64U;
+    for (; stage < stages; ++stage) {
         if (stage + 1 < stages) {
-            TileRadix4(src, dst, roots, size, rootN, half, inverse, rows, rowStride);
+            if (SplitFirst && half <= cols && size / 4U > cols)
+                TileRadix4<false, true>(src, dst, roots, size, rootN, half, inverse, rows, rowStride);
+            else
+                TileRadix4<!SplitFirst>(src, dst, roots, size, rootN, half, inverse, rows, rowStride);
             ++stage;
             half *= 2;
         } else {
-            TileRadix2Body(src, dst, roots, size, rootN, half, rows, rowStride);
+            TileRadix2Body<false>(src, dst, roots, size, rootN, half, rows, rowStride);
         }
         AscendC::Reg::LocalMemBar<AscendC::Reg::MemType::VEC_STORE, AscendC::Reg::MemType::VEC_LOAD>();
         auto* tmp = src;
@@ -847,5 +930,18 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TilePrefix(__ubuf__ float* src, __
         dst = tmp;
         half *= 2;
     }
+}
+
+__aicore__ inline void TilePrefix(__ubuf__ float* src, __ubuf__ float* dst, __ubuf__ float* roots, uint32_t size,
+                                  uint32_t rootN, int stages, bool inverse, uint32_t rows, uint32_t rowStride,
+                                  bool complex)
+{
+    // Pair radix-2 stages into radix-4 first. Only a lone C2C stage has all unit twiddles.
+    if (complex && stages == 1)
+        TileRadix2First(src, dst, size, rows, rowStride);
+    else if (complex && stages >= 2)
+        TilePrefixGeneral<true>(src, dst, roots, size, rootN, stages, inverse, rows, rowStride);
+    else
+        TilePrefixGeneral<false>(src, dst, roots, size, rootN, stages, inverse, rows, rowStride);
 }
 } // namespace fft_mixed

@@ -10,11 +10,12 @@
 
 #pragma once
 namespace fft_mixed {
-template <bool TwoFrequencies, bool Planar = false>
+template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0>
 __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* allSrc, __ubuf__ float* allDst,
-                                                               __ubuf__ float* roots, int size, int rootN, int radix,
-                                                               int prev, int rows, int rowStride)
+                                                               __ubuf__ float* roots, int size, int rootN,
+                                                               int dynamicRadix, int prev, int rows, int rowStride)
 {
+    const int radix = FixedRadix > 0 ? FixedRadix : dynamicRadix;
     const int half = radix / 2;
     const int part = size / radix;
     const int outerStep = rootN / (prev * radix);
@@ -42,15 +43,23 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* a
                 continue;
             }
         }
-        const int twist = (butterfly % prev) * outerStep;
         const int a = 2 * (butterfly + p * part);
         const int b = 2 * (butterfly + mirror * part);
-        const int wa = 2 * p * twist;
-        const int wb = 2 * mirror * twist;
-        const float ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
-        const float ai = src[a] * roots[wa + 1] + src[a + 1] * roots[wa];
-        const float br = src[b] * roots[wb] - src[b + 1] * roots[wb + 1];
-        const float bi = src[b] * roots[wb + 1] + src[b + 1] * roots[wb];
+        float ar, ai, br, bi;
+        if (SkipFirstTwiddle && prev == 1) {
+            ar = src[a];
+            ai = src[a + 1];
+            br = src[b];
+            bi = src[b + 1];
+        } else {
+            const int twist = (butterfly % prev) * outerStep;
+            const int wa = 2 * p * twist;
+            const int wb = 2 * mirror * twist;
+            ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
+            ai = src[a] * roots[wa + 1] + src[a + 1] * roots[wa];
+            br = src[b] * roots[wb] - src[b + 1] * roots[wb + 1];
+            bi = src[b] * roots[wb + 1] + src[b + 1] * roots[wb];
+        }
         const int sum = elementStride * (butterfly + p * part);
         const int diff = elementStride * (butterfly + mirror * part);
         values[sum] = ar + br;

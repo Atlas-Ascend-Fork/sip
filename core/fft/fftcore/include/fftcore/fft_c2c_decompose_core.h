@@ -11,12 +11,13 @@
 #pragma once
 
 #include "fftoperation/fft_operation.h"
+#include "params/fft_c2c_decompose.h"
 
 namespace AsdSip {
 class FftC2CDecomposeCore : public FftOperation {
 public:
     using MakeChild = std::unique_ptr<FftOperation> (*)(int, int, bool);
-    FftC2CDecomposeCore(int n, int batch, bool forward, int smallestPrime, MakeChild makeChild);
+    FftC2CDecomposeCore(const OpParam::FftC2CDecompose& shape, int batch, bool forward, MakeChild makeChild);
     ~FftC2CDecomposeCore() override;
     bool init() override;
     size_t EstimateWorkspaceSize() override;

@@ -27,7 +27,11 @@ CASES = (
     (9001, 3, "bluestein", 0, 32768),
     (18002, 1, "split", 2, 9001),
     (524309, 1, "bluestein", 0, 2097152),
-    (9009, 1, "SIMT-C2C", 0, 0),
+    (9009, 3, "split", 3, 3003),
+    (259616, 1, "split", 32, 8113),
+    (272160, 1, "split", 32, 8505),
+    (2097152, 1, "split", 1024, 2048),
+    (12400927, 1, "split", 7, 1771561),
     (16384, 1, "RegBase", 0, 0),
 )
 
@@ -106,9 +110,7 @@ def plan_grid(device, out):
 def check_execution(bench, device, case, tmp, log, writer):
     n, batch, route, factor, inner = case
     if os.environ.get("ASDSIP_FFT_C2C_DECOMPOSE") == "1":
-        if n == 9009:
-            route, factor, inner = "split", 3, 3003
-        elif n == 16384:
+        if n == 16384:
             route, factor, inner = "split", 128, 128
     rng = np.random.default_rng(n)
     x = (rng.standard_normal((batch, n)) + 1j * rng.standard_normal((batch, n))).astype(
@@ -159,6 +161,15 @@ def check_execution(bench, device, case, tmp, log, writer):
             and re.search(pattern, run.stdout) is not None
             and "input_unchanged=1" in run.stdout
         )
+        ok = ok and "SIMT-C2C" not in run.stdout and "DFT-C2C" not in run.stdout
+        if n == 259616:
+            ok = (
+                ok
+                and f"ASDSIP_MIXED_FFT N=8113 batch=32 pass=0 inverse={inv} cube_tail=1 tail=61"
+                in run.stdout
+            )
+        if n == 12400927:
+            ok = ok and "ASDSIP_DECOMPOSE_FFT N=1771561 batch=7" in run.stdout
         if n == 18002:
             ok = (
                 ok
@@ -174,7 +185,7 @@ def check_execution(bench, device, case, tmp, log, writer):
         if n == 9024:
             ok = (
                 ok
-                and f"ASDSIP_MIXED_FFT N=4512 batch=2 pass=0 inverse={inv} cube_tail=1 tail=47"
+                and f"ASDSIP_MIXED_FFT N=4512 batch=6 pass=0 inverse={inv} cube_tail=1 tail=47"
                 in run.stdout
             )
         error = None
@@ -227,6 +238,7 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     os.environ["SIP_FFT_BACKEND"] = "internal"
+    os.environ["ASDSIP_FFT_PLAN_TRACE"] = "1"
     failures = 0
     with (
         tempfile.TemporaryDirectory() as tmp,
