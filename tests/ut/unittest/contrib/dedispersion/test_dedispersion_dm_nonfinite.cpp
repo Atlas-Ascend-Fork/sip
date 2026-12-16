@@ -142,7 +142,8 @@ TEST(TestDedispersionDmNonFinite, NanAndInfDmRowsAreZeroedWhileZeroDmRowAccumula
 
     ASSERT_EQ(rsDedispersion(fx.aclData, fx.aclFreq, fx.aclDm, fx.aclOut, 0.1f, 1.0f, stream, nullptr),
               AsdSip::ErrorType::ACL_SUCCESS);
-    MkiRtStreamSynchronize(stream);
+    // 同步返回值纳入断言：同步失败时用例判失败，避免读到不完整/陈旧输出导致假绿或假红（issue #836）
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
 
     std::vector<float> outHost(kNDm * kNT, 0.0f);
     ASSERT_EQ(aclrtMemcpy(outHost.data(), outHost.size() * sizeof(float), fx.outAddr, outHost.size() * sizeof(float),
