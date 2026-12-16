@@ -11,13 +11,13 @@
 
 set -e
 
-BUILD_DIR=$(dirname $(readlink -f $0))
-CANN_DIR=$(readlink -f $BUILD_DIR/../CANN)
+BUILD_DIR="$(dirname "$(readlink -f "$0")")"
+CANN_DIR="$(readlink -f "${BUILD_DIR}/../CANN")"
 
 # install cann
 function fn_install_cann_and_kernel()
 {
-    cd $CANN_DIR
+    cd "$CANN_DIR"
     chmod +x *.run
     cann_install_path="/home/slave1/Ascend/ascend-toolkit"
     if [ ! -d "$cann_install_path" ];then
@@ -153,7 +153,6 @@ EOF
     cp $CODE_ROOT/scripts/install.sh $CODE_ROOT/output/
     cp $CODE_ROOT/scripts/set_env.sh $CODE_ROOT/output/
 
-
     chmod 750 -R $CODE_ROOT/output
     chmod 750 -R $CODE_ROOT/opensource/makeself
 
@@ -184,7 +183,6 @@ EOF
     cp $RELEASE_DIR/$ARCH/Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run $OUTPUT_DIR/$ARCH
     echo "Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run is successfully generated in $OUTPUT_DIR/$ARCH"
 }
-
 
 function fn_build()
 {
@@ -321,8 +319,8 @@ function fn_main()
 
 set -e
 
-SCRIPT_DIR=$(cd $(dirname $0); pwd)
-cd $SCRIPT_DIR
+SCRIPT_DIR=$(cd "$(dirname "$0")"; pwd)
+cd "$SCRIPT_DIR"
 cd ..
 export CODE_ROOT=$(pwd)
 MKI_ROOT=$CODE_ROOT/../Mind-KernelInfra

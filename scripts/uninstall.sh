@@ -14,7 +14,7 @@ VERSION=VERSION_PLACEHOLDER
 LOG_PATH=LOG_PATH_PLACEHOLDER
 LOG_NAME=LOG_NAME_PLACEHOLDER
 MAX_LOG_SIZE=$((1024*1024*50))
-CUR_DIR=$(dirname $(readlink -f $0))
+CUR_DIR="$(dirname "$(readlink -f "$0")")"
 PACKAGE_NAME=Ascend-cann-asdsip
 
 function exit_solver() {
@@ -109,7 +109,7 @@ function delete_installed_files() {
 
 function delete_latest() {
     cd "$1/.."
-    if [ -d "latest" -a $(readlink -f $1/../latest) == $1 ];then
+    if [ -d "latest" -a "$(readlink -f "$1/../latest")" == "$1" ];then
         rm -f latest
     fi
 
@@ -152,7 +152,6 @@ function uninstall_process() {
     fi
     print "INFO" "Ascend-cann-asdsip uninstall $(basename "$1") success!"
 }
-
 
 install_path=$(cd "${CUR_DIR}/../../${VERSION}";pwd)
 uninstall_process "${install_path}"
