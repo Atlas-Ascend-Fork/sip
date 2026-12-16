@@ -34,7 +34,7 @@ static constexpr uint32_t WORKSPACE_SIZE = (ALPHA * COMPUTE_PER_NUM * 2) * (COMP
                                            (ALPHA * COMPUTE_PER_NUM + 8) * 2; // workspace计算
 constexpr int32_t DEFAULT_CUBE_NUM = 20;
 
-void InterpolationTCubeTiling(uint8_t* tilingData)
+bool InterpolationTCubeTiling(uint8_t* tilingData)
 {
     matmul_tiling::MatmulApiTiling tilingApi;
     optiling::TCubeTiling tCubeTiling;
@@ -55,9 +55,26 @@ void InterpolationTCubeTiling(uint8_t* tilingData)
     int ret = tilingApi.GetTiling(tCubeTiling);
     if (ret == -1) {
         ASDSIP_LOG(ERROR) << "gen tiling failed";
+        return false;
     }
     uint32_t tilingSize = tCubeTiling.GetDataSize();
     tCubeTiling.SaveToBuffer(tilingData + sizeof(InterpolationTilingData), tilingSize);
+    return true;
+}
+
+static void LogInterpolationTiling(const InterpolationTilingData& tilingData)
+{
+    ASDSIP_LOG(INFO) << "tabInterpNum : " << tilingData.tabInterpNum;
+    ASDSIP_LOG(INFO) << "  tabQuantNum : " << tilingData.tabQuantNum;
+    ASDSIP_LOG(INFO) << "  batch : " << tilingData.batch;
+    ASDSIP_LOG(INFO) << "  signalLength : " << tilingData.signalLength;
+    ASDSIP_LOG(INFO) << "  interpLength : " << tilingData.interpLength;
+    ASDSIP_LOG(INFO) << "  numPerBlock : " << tilingData.numPerBlock;
+    ASDSIP_LOG(INFO) << "  linesPerCore : " << tilingData.linesPerCore;
+    ASDSIP_LOG(INFO) << "  tailLines : " << tilingData.tailLines;
+    ASDSIP_LOG(INFO) << "  blocksPerLine : " << tilingData.blocksPerLine;
+    ASDSIP_LOG(INFO) << "  usedCubeCoreNum : " << tilingData.usedCubeCoreNum;
+    ASDSIP_LOG(INFO) << "  workspaceSize : " << tilingData.workspaceSize;
 }
 
 AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
@@ -70,7 +87,7 @@ AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInf
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int32_t cubeCoreNum = static_cast<int32_t>(Mki::PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE));
-    if (cubeCoreNum == 0) {
+    if (cubeCoreNum <= 0) {
         cubeCoreNum = 1;
     }
     cubeCoreNum = cubeCoreNum > DEFAULT_CUBE_NUM ? DEFAULT_CUBE_NUM : cubeCoreNum;
@@ -88,21 +105,17 @@ AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInf
                  "InterpolationTiling get interpLength <= 0 or not a multiple of 16.",
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
-    int32_t linesPerCore = 0;
-    int32_t tailLines = 0;
+    ASDSIP_CHECK(param.batch > 0 && param.signalLength > 0, "InterpolationTiling get batch <= 0 or signalLength <= 0.",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    int32_t linesPerCore = param.batch / cubeCoreNum;
+    int32_t tailLines = param.batch % cubeCoreNum;
     int32_t blocksPerLine = (param.interpLength + COMPUTE_PER_NUM - 1) / COMPUTE_PER_NUM;
     int32_t usedCubeCoreNum = cubeCoreNum;
 
-    if (param.batch >= cubeCoreNum) {
-        linesPerCore = param.batch / cubeCoreNum;
-        tailLines = param.batch % cubeCoreNum;
-    } else {
-        linesPerCore = 0;
-        tailLines = param.batch;
-    }
-
-    if (linesPerCore == 0 && static_cast<int64_t>(blocksPerLine) * tailLines < cubeCoreNum) {
-        usedCubeCoreNum = static_cast<int32_t>(static_cast<int64_t>(blocksPerLine) * tailLines);
+    int64_t totalTailBlocks = static_cast<int64_t>(blocksPerLine) * tailLines;
+    if (linesPerCore == 0 && totalTailBlocks < cubeCoreNum) {
+        usedCubeCoreNum = static_cast<int32_t>(totalTailBlocks);
     }
 
     // 值初始化整结构（issue #460，对齐已合入值初始化 CleanCode 口径）：reserved 保留
@@ -121,18 +134,9 @@ AsdSip::AspbStatus InterpolationTiling(const LaunchParam& launchParam, KernelInf
     tilingDataPtr->usedCubeCoreNum = usedCubeCoreNum;
     tilingDataPtr->workspaceSize = WORKSPACE_SIZE;
 
-    ASDSIP_LOG(INFO) << "tabInterpNum : " << tilingDataPtr->tabInterpNum;
-    ASDSIP_LOG(INFO) << "  tabQuantNum : " << tilingDataPtr->tabQuantNum;
-    ASDSIP_LOG(INFO) << "  batch : " << tilingDataPtr->batch;
-    ASDSIP_LOG(INFO) << "  signalLength : " << tilingDataPtr->signalLength;
-    ASDSIP_LOG(INFO) << "  interpLength : " << tilingDataPtr->interpLength;
-    ASDSIP_LOG(INFO) << "  numPerBlock : " << tilingDataPtr->numPerBlock;
-    ASDSIP_LOG(INFO) << "  linesPerCore : " << tilingDataPtr->linesPerCore;
-    ASDSIP_LOG(INFO) << "  tailLines : " << tilingDataPtr->tailLines;
-    ASDSIP_LOG(INFO) << "  blocksPerLine : " << tilingDataPtr->blocksPerLine;
-    ASDSIP_LOG(INFO) << "  usedCubeCoreNum : " << tilingDataPtr->usedCubeCoreNum;
-    ASDSIP_LOG(INFO) << "  workspaceSize : " << tilingDataPtr->workspaceSize;
-    InterpolationTCubeTiling(tilingData);
+    LogInterpolationTiling(*tilingDataPtr);
+    ASDSIP_CHECK(InterpolationTCubeTiling(tilingData), "InterpolationTCubeTiling failed",
+                 return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
 
     uint64_t workspaceSize = static_cast<uint64_t>(WORKSPACE_SIZE) * static_cast<uint64_t>(usedCubeCoreNum) *
                              sizeof(float) * 2;
