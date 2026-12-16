@@ -268,10 +268,12 @@ def get_tbe_tactic_json(tbe_config_ini):
                         tactic_name, "socSupport", fallback=None
                     )
                 except configparser.NoOptionError:
+                    result = False
                     logging.error("configparser option is not found: %s", tactic_name)
                     continue
                 except ValueError:
-                    logging.error("string-to-int failed!")
+                    result = False
+                    logging.error("invalid inputCount or outputCount: %s", tactic_name)
                     continue
                 except configparser.InterpolationError:
                     result = False
