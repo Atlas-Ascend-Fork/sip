@@ -14,6 +14,7 @@
 #include "test_common.h"
 #include "mki/utils/status/status.h"
 #include "mki/utils/log/log.h"
+#include "mki/utils/platform/platform_info.h"
 #include "test_util/float_util.h"
 #include "test_util/util.cpp"
 #include "ops.h"
@@ -233,4 +234,37 @@ TEST(TestOpAsdMul, TestAsdMulComplex32Case0)
     int res = system(cmp_data_cmd.c_str());
     std::cout << "compare result = " << res << std::endl;
     ASSERT_EQ(res, 0);
+}
+
+TEST(TestOpAsdMul, Complex64Cancellation)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "This regression exercises the Ascend 950 SIMT kernel.";
+    }
+    MkiRtStream stream = OpTestInit(0);
+    constexpr int64_t n = 4;
+    std::vector<std::complex<float>> x = {{4097, 4096}, {4096, 4097}, {4097, 4096}, {4096, 4097}};
+    std::vector<std::complex<float>> y = {{4097, 4098}, {4098, 4097}, {-4098, 4097}, {-4097, 4098}};
+    std::vector<std::complex<float>> z(n);
+    aclTensor* tensors[3] = {};
+    void* buffers[3] = {};
+    ASSERT_EQ(CreateAclTensor(x, {n}, &buffers[0], ACL_COMPLEX64, &tensors[0]), 0);
+    ASSERT_EQ(CreateAclTensor(y, {n}, &buffers[1], ACL_COMPLEX64, &tensors[1]), 0);
+    ASSERT_EQ(CreateAclTensor(z, {n}, &buffers[2], ACL_COMPLEX64, &tensors[2]), 0);
+    ASSERT_EQ(asdMul(n, tensors[0], tensors[1], tensors[2], static_cast<aclrtStream>(stream)),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
+    const size_t bytes = n * sizeof(z[0]);
+    ASSERT_EQ(aclrtMemcpy(z.data(), bytes, buffers[2], bytes, ACL_MEMCPY_DEVICE_TO_HOST), ::ACL_SUCCESS);
+    for (size_t i = 0; i < 3; ++i) {
+        aclDestroyTensor(tensors[i]);
+        aclrtFree(buffers[i]);
+    }
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+    // 4097^2 - 4096 * 4098 = 1. Check both product orders and both components.
+    EXPECT_FLOAT_EQ(z[0].real(), 1.0f);
+    EXPECT_FLOAT_EQ(z[1].real(), -1.0f);
+    EXPECT_FLOAT_EQ(z[2].imag(), 1.0f);
+    EXPECT_FLOAT_EQ(z[3].imag(), -1.0f);
 }
