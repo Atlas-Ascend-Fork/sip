@@ -18,6 +18,27 @@ using namespace Mki;
 using namespace AsdSip;
 
 namespace AsdSip {
+namespace {
+void SafeDestroyAclTensor(aclTensor*& tensor)
+{
+    if (tensor != nullptr) {
+        (void)aclDestroyTensor(tensor);
+        tensor = nullptr;
+    }
+}
+
+class AclTensorGuard {
+public:
+    explicit AclTensorGuard(aclTensor*& tensor) : tensor_(tensor) {}
+    ~AclTensorGuard() { SafeDestroyAclTensor(tensor_); }
+
+    AclTensorGuard(const AclTensorGuard&) = delete;
+    AclTensorGuard& operator=(const AclTensorGuard&) = delete;
+
+private:
+    aclTensor*& tensor_;
+};
+} // namespace
 
 AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t> size, SVector<int64_t> stride,
                      void* stream, int64_t offset, uint8_t* deviceBuffer)
@@ -37,6 +58,8 @@ AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t>
     aclOpExecutor* executor = nullptr;
     aclTensor* inAclTensor = nullptr;
     aclTensor* outAclTensor = nullptr;
+    AclTensorGuard inGuard(inAclTensor);
+    AclTensorGuard outGuard(outAclTensor);
     toAclTensor(tmpTensor, inAclTensor, strideVec);
     if (inAclTensor == nullptr) {
         ASDSIP_LOG(ERROR) << "Fail to convert in mki tensor to acltensor.";
@@ -44,7 +67,6 @@ AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t>
     }
     toAclTensor(outTensor, outAclTensor);
     if (outAclTensor == nullptr) {
-        aclDestroyTensor(inAclTensor);
         ASDSIP_LOG(ERROR) << "Fail to convert out mki tensor to acltensor.";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
@@ -52,8 +74,6 @@ AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t>
     auto ret = aclnnInplaceCopyGetWorkspaceSize(outAclTensor, inAclTensor, &workspaceSize, &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnInplaceCopyGetWorkspaceSize failed. ERROR: " << ret;
-        aclDestroyTensor(inAclTensor);
-        aclDestroyTensor(outAclTensor);
         // 补齐 executor 销毁（issue #814）：GetWorkspaceSize 失败时 executor 已创建但未进入
         // 二阶段执行（ACLNN 未接管），调用方仍持有所有权，须显式释放（对齐 mat_mul 既有口径）；
         // 二阶段执行后的销毁归属 ACLNN（!702 非复用执行器约定），不在此处理
@@ -67,15 +87,11 @@ AspbStatus AsStrided(const Tensor& inTensor, Tensor& outTensor, SVector<int64_t>
     ret = aclnnInplaceCopy(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnInplaceCopy failed. ERROR: " << ret;
-        aclDestroyTensor(inAclTensor);
-        aclDestroyTensor(outAclTensor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
     // ACLNN releases non-repeatable executors in the second phase.
     // Destroying this executor again caused a double free in the AsStrided path (PR #200).
-    aclDestroyTensor(inAclTensor);
-    aclDestroyTensor(outAclTensor);
     return ErrorType::ACL_SUCCESS;
 }
 } // namespace AsdSip
