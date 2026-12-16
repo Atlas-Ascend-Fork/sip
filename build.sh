@@ -34,8 +34,8 @@ function fn_init_use_cxx11_abi()
 function fn_build_mki()
 {
     cd $MKI_ROOT
-    [[ -d "$MKI_ROOT"/build ]] && rm -rf $MKI_ROOT/build
-    [[ -d "$MKI_ROOT"/output ]] && rm -rf $MKI_ROOT/output
+    [[ -d "$MKI_ROOT"/build ]] && rm -rf "$MKI_ROOT/build"
+    [[ -d "$MKI_ROOT"/output ]] && rm -rf "$MKI_ROOT/output"
 
     echo  "current commid id of ascend-boost-comm: $(git rev-parse HEAD)"
 
@@ -83,7 +83,7 @@ function fn_build_ops_fft_from_src()
 
     # 旧 build 缓存跨 CANN 版本复用会混用编译器与头文件, 每次全量重配;
     # 子构建 cmake 配置/编译器路径对齐当前 ASCEND_HOME_PATH
-    rm -rf ${src_dir}/build
+    rm -rf "${src_dir}/build"
     local ascend_cmake_prefix=""
     local cmake_dir
     for cmake_dir in ${ASCEND_HOME_PATH}/lib64/cmake ${ASCEND_HOME_PATH}/${HOSTTYPE}-linux/lib64/cmake; do
@@ -104,7 +104,7 @@ function fn_build_ops_fft_from_src()
         return 1
     fi
 
-    rm -rf ${pkg}/lib/${soc}   # 清理历史残留 so/悬空软链, 防混入收编制品与 filelist.csv
+    rm -rf "${pkg}/lib/${soc}"   # 清理历史残留 so/悬空软链, 防混入收编制品与 filelist.csv
     mkdir -p ${pkg}/lib/${soc} ${pkg}/include
     cp -af ${src_dir}/build/libcann_ops_fft.so* ${pkg}/lib/${soc}/ || return 1
     cp -f ${src_dir}/include/cann_ops_fft.h ${pkg}/include/ || return 1
@@ -271,8 +271,8 @@ function fn_make_run_package()
     commit id : ${commit_id}
 EOF
 
-    rm -rf $CODE_ROOT/output/host
-    rm -rf $CODE_ROOT/output/device/
+    rm -rf "${CODE_ROOT}/output/host"
+    rm -rf "${CODE_ROOT}/output/device/"
 
     cp $CODE_ROOT/scripts/install.sh $CODE_ROOT/output/
     cp $CODE_ROOT/scripts/set_env.sh $CODE_ROOT/output/
@@ -523,9 +523,9 @@ function fn_build_coverage()
     PYTHON_FILTER_TOOL=$CODE_ROOT/tests/ut/framework/test_util/FilterTool.py
     LCOV_PATH=${CODE_ROOT}/lcov/bin/lcov
 
-    rm -rf $CACHE_DIR/core/CMakeFiles/asdops_static.dir/
+    rm -rf "${CACHE_DIR}/core/CMakeFiles/asdops_static.dir/"
 
-    [ -n "$GCOV_DIR" ] && rm -rf $GCOV_DIR
+    [ -n "$GCOV_DIR" ] && rm -rf "$GCOV_DIR"
     mkdir $GCOV_DIR
 
     if [ "$TEST_TYPE" == "UT" ]; then
@@ -1135,9 +1135,9 @@ function fn_main()
             bash $CODE_ROOT/scripts/build_test.sh default
             ;;
         --clean)
-            [[ -d "$OUTPUT_DIR" ]] && rm -rf $OUTPUT_DIR
-            [[ -d "$CACHE_DIR" ]] && rm -rf $CACHE_DIR
-            [[ -d "$THIRD_PARTY_DIR" ]] && rm -rf $THIRD_PARTY_DIR
+            [[ -d "$OUTPUT_DIR" ]] && rm -rf "$OUTPUT_DIR"
+            [[ -d "$CACHE_DIR" ]] && rm -rf "$CACHE_DIR"
+            [[ -d "$THIRD_PARTY_DIR" ]] && rm -rf "$THIRD_PARTY_DIR"
             echo "clear all build history."
             ;;
         *)

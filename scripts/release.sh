@@ -40,8 +40,8 @@ function fn_install_cann_and_kernel()
 function fn_build_mki()
 {
     cd $MKI_ROOT
-    [[ -d "$CODE_ROOT"/../Mind-KernelInfra/build ]] && rm -rf $CODE_ROOT/../Mind-KernelInfra/build
-    [[ -d "$CODE_ROOT"/../Mind-KernelInfra/output ]] && rm -rf $CODE_ROOT/../Mind-KernelInfra/output
+    [[ -d "$CODE_ROOT"/../Mind-KernelInfra/build ]] && rm -rf "${CODE_ROOT}/../Mind-KernelInfra/build"
+    [[ -d "$CODE_ROOT"/../Mind-KernelInfra/output ]] && rm -rf "${CODE_ROOT}/../Mind-KernelInfra/output"
 
     echo  "current commid id of Mind-KernelInfra: $(git rev-parse HEAD)"
 
@@ -55,11 +55,11 @@ function fn_build_mki()
 function fn_build_asdops()
 {
     COMMONLIB_THIRD_PARTY_DIR=$ASDOPS_ROOT/3rdparty
-    [[ -d "$CODE_ROOT"/../ascend-op-common-lib/build ]] && rm -rf $CODE_ROOT/../ascend-op-common-lib/build
-    [[ -d "$CODE_ROOT"/../ascend-op-common-lib/output ]] && rm -rf $CODE_ROOT/../ascend-op-common-lib/output
+    [[ -d "$CODE_ROOT"/../ascend-op-common-lib/build ]] && rm -rf "${CODE_ROOT}/../ascend-op-common-lib/build"
+    [[ -d "$CODE_ROOT"/../ascend-op-common-lib/output ]] && rm -rf "${CODE_ROOT}/../ascend-op-common-lib/output"
 
     [[ ! -d "$COMMONLIB_THIRD_PARTY_DIR" ]] && mkdir $COMMONLIB_THIRD_PARTY_DIR
-    [[ -d "$COMMONLIB_THIRD_PARTY_DIR/mki" ]] && rm -rf $COMMONLIB_THIRD_PARTY_DIR/mki
+    [[ -d "$COMMONLIB_THIRD_PARTY_DIR/mki" ]] && rm -rf "${COMMONLIB_THIRD_PARTY_DIR}/mki"
 
     cd $ASDOPS_ROOT
 
@@ -144,9 +144,9 @@ function fn_make_run_package()
     commit id : ${commit_id}
 EOF
 
-    rm -rf $CODE_ROOT/output/host
-    rm -rf $CODE_ROOT/output/device/
-    rm -rf $CODE_ROOT/output/bin/
+    rm -rf "${CODE_ROOT}/output/host"
+    rm -rf "${CODE_ROOT}/output/device/"
+    rm -rf "${CODE_ROOT}/output/bin/"
 
     # api.h 归档
     chmod 750 -R $CODE_ROOT/scripts/install.sh
@@ -178,7 +178,7 @@ EOF
         --help-header $CODE_ROOT/scripts/help.info --pigz --complevel 4 --nomd5 --sha256 --chown \
         $CODE_ROOT/output $RELEASE_DIR/$ARCH/Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run ASCEND_SIP_RUN_PACKAGE ./install.sh \
 
-    rm -rf  $OUTPUT_DIR/*
+    rm -rf  "$OUTPUT_DIR"/*
     mkdir -p $OUTPUT_DIR/$ARCH
     cp $RELEASE_DIR/$ARCH/Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run $OUTPUT_DIR/$ARCH
     echo "Ascend-cann-SIP_${VERSION}_linux-${ARCH}.run is successfully generated in $OUTPUT_DIR/$ARCH"
@@ -209,8 +209,8 @@ function fn_build()
         cd $CODE_ROOT/
         mkdir 3rdparty
     else
-        [[ -d "$CODE_ROOT"/3rdparty/mki ]] && rm -rf $CODE_ROOT/3rdparty/mki
-        [[ -d "$CODE_ROOT"/3rdparty/compiler ]] && rm -rf $CODE_ROOT/3rdparty/compiler
+        [[ -d "$CODE_ROOT"/3rdparty/mki ]] && rm -rf "${CODE_ROOT}/3rdparty/mki"
+        [[ -d "$CODE_ROOT"/3rdparty/compiler ]] && rm -rf "${CODE_ROOT}/3rdparty/compiler"
     fi
 
     cp -r $CODE_ROOT/../Mind-KernelInfra/output/mki $CODE_ROOT/3rdparty/
