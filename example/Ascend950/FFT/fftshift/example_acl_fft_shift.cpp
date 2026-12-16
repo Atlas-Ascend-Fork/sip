@@ -28,15 +28,6 @@ using namespace AsdSip;
         printf(message, ##__VA_ARGS__); \
     } while (0)
 
-#define ASD_STATUS_CHECK(err)                            \
-    do {                                                 \
-        AsdSip::AspbStatus err_ = (err);                 \
-        if (err_ != AsdSip::ErrorType::ACL_SUCCESS) {    \
-            std::cout << "Execute failed." << std::endl; \
-            return -1;                                   \
-        }                                                \
-    } while (0)
-
 int64_t GetShapeSize(const std::vector<int64_t>& shape)
 {
     int64_t shapeSize = 1;
@@ -82,6 +73,39 @@ int CreateAclTensor(const std::vector<T>& hostData, const std::vector<int64_t>& 
     return 0;
 }
 
+// 示例全程持有的 ACL 资源, 失败早退与正常收尾统一经 ReleaseExampleResources 释放
+struct ExampleAclResources {
+    aclTensor* input = nullptr;
+    aclTensor* out = nullptr;
+    void* inputDeviceAddr = nullptr;
+    void* outDeviceAddr = nullptr;
+    aclrtStream stream = nullptr;
+    int32_t deviceId = 0;
+};
+
+// 统一释放（issue #837）：任一失败早退分支与正常收尾共用, 仅释放实际已创建/分配的资源,
+// 由 main 在唯一出口处调用一次, 避免中途失败泄漏 aclTensor 句柄、设备内存与 stream
+void ReleaseExampleResources(const ExampleAclResources& res)
+{
+    if (res.input != nullptr) {
+        aclDestroyTensor(res.input);
+    }
+    if (res.out != nullptr) {
+        aclDestroyTensor(res.out);
+    }
+    if (res.inputDeviceAddr != nullptr) {
+        aclrtFree(res.inputDeviceAddr);
+    }
+    if (res.outDeviceAddr != nullptr) {
+        aclrtFree(res.outDeviceAddr);
+    }
+    if (res.stream != nullptr) {
+        aclrtDestroyStream(res.stream);
+    }
+    aclrtResetDevice(res.deviceId);
+    aclFinalize();
+}
+
 int main()
 {
     int32_t deviceId = 0;
@@ -90,8 +114,9 @@ int main()
     if (envDeviceId != nullptr) {
         deviceId = std::atoi(envDeviceId);
     }
-    aclrtStream stream;
-    auto ret = Init(deviceId, &stream);
+    ExampleAclResources res;
+    res.deviceId = deviceId;
+    auto ret = Init(deviceId, &res.stream);
     CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("Init acl failed. ERROR: %d\n", ret); return ret);
 
     // 创造tensor的Host侧数据: batch 个 row x col 复数切片
@@ -104,24 +129,27 @@ int main()
         inputHostData[i] = std::complex<float>(static_cast<float>(i), static_cast<float>(i) + 1.0f);
     }
     std::vector<std::complex<float>> outHostData(tensorSize, std::complex<float>(0, 0));
-    void* inputDeviceAddr = nullptr;
-    void* outDeviceAddr = nullptr;
-    aclTensor* input = nullptr;
-    aclTensor* out = nullptr;
-    ret = CreateAclTensor(inputHostData, inShape, &inputDeviceAddr, aclDataType::ACL_COMPLEX64, &input);
-    CHECK_RET(ret == ::ACL_SUCCESS, return ret);
-    ret = CreateAclTensor(outHostData, inShape, &outDeviceAddr, aclDataType::ACL_COMPLEX64, &out);
-    CHECK_RET(ret == ::ACL_SUCCESS, return ret);
+    ret = CreateAclTensor(inputHostData, inShape, &res.inputDeviceAddr, aclDataType::ACL_COMPLEX64, &res.input);
+    CHECK_RET(ret == ::ACL_SUCCESS, ReleaseExampleResources(res); return ret);
+    ret = CreateAclTensor(outHostData, inShape, &res.outDeviceAddr, aclDataType::ACL_COMPLEX64, &res.out);
+    CHECK_RET(ret == ::ACL_SUCCESS, ReleaseExampleResources(res); return ret);
 
     // 执行 FftShift: output[s][(r + (row+1)/2) % row][(c + (col+1)/2) % col] = input[s][r][c]
-    ASD_STATUS_CHECK(asdFftShift(row, col, batch, dist, input, out, stream));
-    ret = aclrtSynchronizeStream(stream);
-    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtSynchronizeStream failed. ERROR: %d\n", ret); return ret);
+    const AspbStatus shiftStatus = asdFftShift(row, col, batch, dist, res.input, res.out, res.stream);
+    if (shiftStatus != AsdSip::ErrorType::ACL_SUCCESS) {
+        std::cout << "Execute failed." << std::endl;
+        ReleaseExampleResources(res);
+        return -1;
+    }
+    ret = aclrtSynchronizeStream(res.stream);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtSynchronizeStream failed. ERROR: %d\n", ret);
+              ReleaseExampleResources(res); return ret);
 
     std::vector<std::complex<float>> outData(tensorSize, std::complex<float>(0, 0));
-    ret = aclrtMemcpy(outData.data(), tensorSize * sizeof(outData[0]), outDeviceAddr, tensorSize * sizeof(outData[0]),
-                      ACL_MEMCPY_DEVICE_TO_HOST);
-    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); return ret);
+    ret = aclrtMemcpy(outData.data(), tensorSize * sizeof(outData[0]), res.outDeviceAddr,
+                      tensorSize * sizeof(outData[0]), ACL_MEMCPY_DEVICE_TO_HOST);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); ReleaseExampleResources(res);
+              return ret);
 
     // Host侧golden: 纯排列算子, 逐元素二进制比对
     const int64_t shiftR = (row + 1) / 2;
@@ -147,13 +175,7 @@ int main()
     std::cout << "\nend result" << std::endl;
     std::cout << "Execute successfully." << std::endl;
 
-    aclDestroyTensor(input);
-    aclDestroyTensor(out);
-    aclrtFree(inputDeviceAddr);
-    aclrtFree(outDeviceAddr);
-    aclrtDestroyStream(stream);
-    aclrtResetDevice(deviceId);
-    aclFinalize();
+    ReleaseExampleResources(res);
     // 精度自检结果必须经退出码传播（纯排列算子要求逐元素精确一致），避免 CI 假绿
     return diff == 0 ? 0 : 1;
 }
