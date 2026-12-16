@@ -26,6 +26,22 @@ constexpr int32_t INDEX_FOUR = 4;
 constexpr int32_t MAX_CORE_910B = 20;
 
 using namespace Mki;
+template <typename Param>
+inline bool CheckFftAllMixParam(const Param& param)
+{
+    if (param.radixListLen < 0 || param.radixListLen > MAX_FFT_STAGES_TILING) {
+        ASDSIP_LOG(ERROR) << "CheckFftAllMixParam: radixListLen " << param.radixListLen << " out of range [0, "
+                          << MAX_FFT_STAGES_TILING << "].";
+        return false;
+    }
+    if (param.batchSize <= 0 || param.fftN <= 0) {
+        ASDSIP_LOG(ERROR) << "CheckFftAllMixParam: invalid batchSize " << param.batchSize << " or fftN " << param.fftN
+                          << ".";
+        return false;
+    }
+    return true;
+}
+
 inline AsdSip::AspbStatus InitFftAllMixTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
     if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
@@ -35,9 +51,13 @@ inline AsdSip::AspbStatus InitFftAllMixTiling(const LaunchParam& launchParam, Ke
         ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be empty",
                      return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
+        if (!CheckFftAllMixParam(param)) {
+            return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
+
         tilingDataPtr->batchSize = param.batchSize;
         tilingDataPtr->fftN = param.fftN;
-        tilingDataPtr->radixListLen = param.radixListLen;
+        tilingDataPtr->radixListLen = static_cast<int32_t>(param.radixListLen);
         tilingDataPtr->isInverse = param.isInverse;
 
         // Precompute plan arrays on HOST side

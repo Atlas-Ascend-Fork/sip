@@ -30,6 +30,10 @@ AspbStatus FftR2CTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
         ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be empty",
                      return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
+        if (!CheckFftAllMixParam(param)) {
+            return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
+        }
+
         // 填充基础参数
         tilingDataPtr->batchSize = param.batchSize;
         tilingDataPtr->fftN = param.fftN;
