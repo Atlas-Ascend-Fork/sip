@@ -70,10 +70,10 @@ inline int LargestPrimeFactor(int value)
 }
 inline int RealFftSize(int n) { return n % 2 ? n : n / 2; }
 constexpr int REAL_MIXED_MIN_LENGTH = 96;
-inline bool RealMixedLength(int64_t n, bool standaloneC2R = false)
+inline bool RealMixedLength(int64_t n, bool standaloneReal = false)
 {
     // Keep fused RegBase for powers of two from 32 onwards.
-    return n >= (standaloneC2R ? 1 : REAL_MIXED_MIN_LENGTH) && n <= 8192 && (n < 32 || (n & (n - 1)) != 0);
+    return n >= (standaloneReal ? 1 : REAL_MIXED_MIN_LENGTH) && n <= 8192 && (n < 32 || (n & (n - 1)) != 0);
 }
 // The half-spectrum has floor(N/2)+1 complex values per standalone row.
 inline bool RealMixedRowsFit(const FftMixedCommon& p)
@@ -188,7 +188,11 @@ inline CubeTailPlan PlanRealCubeLayout(const FftMixedCommon& p, int tail)
                            !p.complex2dAxis;
     // Partial blocked rows use the existing zero-filled Pack and masked Restore.
     // Preserve exact groups and avoid padding a single scalar transform to eight.
-    const bool partial = pairedC2R && prefix > 1 && prefix % 8 != 0;
+    // Extend partial R2C groups only when Cube takes the largest prime itself.
+    // Enlarging that prime with a small factor also increases blocked matrix work.
+    const bool forward = p.pass == MixedCommonPass::Real && !p.inverse && p.cubeTailAllowed && !p.real2dAxis &&
+                         !p.complex2dAxis && tail == LargestPrimeFactor(size);
+    const bool partial = (pairedC2R || forward) && prefix > 1 && prefix % 8 != 0;
     // Two 16-lane real prefixes fill J=32 with one resident weight matrix.
     // Keep this tile when the two data rows and the return slots fit together.
     // Independent aligned rows use its one-row J=16 equivalent (same weights).
@@ -248,7 +252,7 @@ inline bool PreferRealCubeFactor(int tail, int prefix, int largest)
         return tail >= (prefix <= 16 ? 29 : 47);
     return prefix <= 32 ? tail >= 55 && largest >= 11 : tail >= 85 && largest >= 17;
 }
-inline CubeTailPlan ShortC2RCubeLayout(const FftMixedCommon& p, int size, int largest)
+inline CubeTailPlan ShortRealCubeLayout(const FftMixedCommon& p, int size, int largest)
 {
     // Keep the inexpensive prefix on Vec. Use the existing prime-tail threshold.
     const int prefix = size / largest;
@@ -277,8 +281,8 @@ inline CubeTailPlan ShortC2RCubeLayout(const FftMixedCommon& p, int size, int la
 }
 inline CubeTailPlan SelectRealCubeCandidate(const FftMixedCommon& p, int fixed = -1)
 {
-    const bool standaloneC2R = p.pass == MixedCommonPass::Hermitian && p.inverse && !p.real2dAxis && !p.complex2dAxis;
-    if (!p.cubeTailAllowed || !RealMixedLength(p.n, standaloneC2R) || (p.real2dAxis && p.n % 2) ||
+    const bool standaloneReal = !p.real2dAxis && !p.complex2dAxis;
+    if (!p.cubeTailAllowed || !RealMixedLength(p.n, standaloneReal) || (p.real2dAxis && p.n % 2) ||
         !RealMixedRowsFit(p) || (p.pass != MixedCommonPass::Real && p.pass != MixedCommonPass::Hermitian) ||
         (!p.real2dAxis && (p.pass == MixedCommonPass::Real ? p.inverse : !p.inverse)))
         return {};
@@ -288,7 +292,7 @@ inline CubeTailPlan SelectRealCubeCandidate(const FftMixedCommon& p, int fixed =
     // Keep the hardest odd radix in the Cube tail. Try single-matrix sizes before blocked sizes.
     const int size = RealFftSize(int(p.n)), largest = LargestPrimeFactor(size);
     if (p.n < REAL_MIXED_MIN_LENGTH)
-        return ShortC2RCubeLayout(p, size, largest);
+        return ShortRealCubeLayout(p, size, largest);
     for (int limit : {127, 255}) {
         const int lower = limit == 127 ? largest : 129;
         for (int tail = limit; tail >= lower; tail -= 2) {
@@ -474,8 +478,7 @@ inline bool ValidMixedCommon(const FftMixedCommon& p)
         const bool regBase = p.n >= 32 && (p.n & (p.n - 1)) == 0;
         return !regBase && (p.cubeTailAllowed || (p.n % 32 == 0 && p.rows <= 8192));
     }
-    const bool lengthOk = p.cubeTailAllowed ? RealMixedLength(p.n, p.pass == MixedCommonPass::Hermitian) :
-                                              MixedCommonLength(p.n);
+    const bool lengthOk = p.cubeTailAllowed ? RealMixedLength(p.n, true) : MixedCommonLength(p.n);
     return lengthOk && RealMixedRowsFit(p) &&
            ((p.pass == MixedCommonPass::Real && !p.inverse) || (p.pass == MixedCommonPass::Hermitian && p.inverse));
 }

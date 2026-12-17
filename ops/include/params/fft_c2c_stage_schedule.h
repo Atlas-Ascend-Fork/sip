@@ -68,6 +68,83 @@ inline bool FewerHermitianIterations(int size, int radix, int prev, int rows, in
     return rows * ((part + wave - 1) / wave) < general;
 }
 
+inline bool UseR2CHalfPrefix(const MixedCommonTiling& t, const CubeTailPlan& c)
+{
+    // Paired lanes u and P-u are redundant only for real input.
+    return t.pass == int(MixedCommonPass::Real) && !t.inverse && (t.n & 1) && c.tail && t.oddStages > 0 &&
+           t.rowsPerAivTile == 1 && !t.realCubePipeline && t.n / c.tail > c.lanes;
+}
+
+// Every candidate uses the existing weight table. Only the independent
+// columns per AIV and the number of input rows in a tile can change.
+inline bool TryR2CTile(const FftMixedCommon& p, CubeTailPlan& c, MixedCommonTiling& t, int rows, int lanes)
+{
+    if (64 * lanes * c.kBlocks * c.width > 128 * 1024 || RealCubeUbBytes(t.n, rows, lanes, c.width) > 212 * 1024)
+        return false;
+    auto next = c;
+    next.lanes = lanes;
+    next.rowsPerAivTile = rows;
+    if (t.realCubePipeline && !UseRealCubePipeline(p, next))
+        return false;
+    c = next;
+    t.rowsPerAivTile = rows;
+    return true;
+}
+
+inline void BalanceR2CCube(const FftMixedCommon& p, int aiv, CubeTailPlan& c, MixedCommonTiling& t)
+{
+    if (!c.tail || aiv <= 0)
+        return;
+    const int prefix = RealFftSize(t.n) / c.tail;
+    if (UseR2CHalfPrefix(t, c)) {
+        // Only P/2+1 columns reach Cube. Merge whole groups without
+        // increasing padded work or disabling the half-spectrum path.
+        const int live = prefix / 2 + 1;
+        const int padded = (live + c.lanes - 1) / c.lanes * c.lanes;
+        for (int j : {32, 16}) {
+            // Moving to J32 must save at least two handshakes. A single
+            // pair of J16 groups already uses the same padded width.
+            if (j == 32 && padded / c.lanes - padded / j < 2)
+                continue;
+            if (j > c.lanes && j < prefix && padded % j == 0 && TryR2CTile(p, c, t, 1, j))
+                return;
+        }
+        return;
+    }
+    if (t.realCubePipeline && c.rowsPerAivTile == 2 && c.lanes == 32 && prefix == 16 && t.rows <= aiv) {
+        TryR2CTile(p, c, t, 1, 16);
+        return;
+    }
+    // Pack short prefixes across rows only with full, balanced AIV groups.
+    if (c.rowsPerAivTile != 1 || c.lanes != 8 || prefix > c.lanes || t.rows % (4 * aiv) != 0)
+        return;
+    for (int rows : {4, 2}) {
+        const int live = rows * prefix;
+        // A resident two-row J8 tile already fills the same padded
+        // width per row as a four-row J16 tile and keeps two pipeline steps.
+        if (rows == 4 && live > 8 && t.realCubePipeline)
+            continue;
+        if (live <= 16 && TryR2CTile(p, c, t, rows, live <= 8 ? 8 : 16))
+            return;
+    }
+}
+
+// Only adjacent R2C spectra can share a 32-byte store block. Keep a
+// complete aligned group on one AIV unless every AIV needs at most one
+// tile. In the latter case two phases suffice even with a dummy partner.
+inline void ScheduleR2CRows(MixedCommonTiling& t, int aiv)
+{
+    const int floats = 2 * (t.n / 2 + 1);
+    const int aligned = floats % 8 == 0 ? 1 : floats % 4 == 0 ? 2 : 4;
+    const int tile = t.tail ? t.rowsPerAivTile : 1;
+    t.rowGroup = std::max(tile, aligned);
+    const bool phased = t.rows > tile && (t.rows - 1) / tile < aiv && aligned > tile;
+    if (phased)
+        t.rowGroup = tile;
+    // A nonzero pitch identifies a scheduled forward real transform.
+    t.complexRowStride = floats;
+}
+
 // Only the standalone whole-row Vec plan uses these options. Cube and split scheduling are independent.
 struct C2RVecPolicy {
     bool fold = true;
@@ -130,6 +207,19 @@ inline uint32_t C2RStageModes(const MixedCommonTiling& t, int rows, bool allowEv
         modes |= static_cast<uint32_t>(mode) << (2 * i);
     }
     return modes;
+}
+
+// Odd real inputs need only the positive prefix lanes. When the last
+// prefix radix has a dedicated SIMD butterfly (3/5/7), retain that Vec
+// path and only reduce the Cube groups. Larger radices can instead start
+// with a real transform and run the remaining stages on fewer columns.
+inline uint32_t R2CCubeModes(const MixedCommonTiling& t, const CubeTailPlan& c)
+{
+    if (!UseR2CHalfPrefix(t, c))
+        return C2RStageModes(t, t.rowsPerAivTile, true);
+    const int r = t.radix[t.oddStages - 1];
+    const int work = r > 7 ? t.n / r * (r / 2 + 1) : 0;
+    return C2RStageModes(t, 1, true, work) | R2C_HALF_PREFIX;
 }
 
 inline int BuildC2RVecSchedule(C2RVecTiling& out, MixedCommonTilePlan tile, int blocks, bool standalone = false,

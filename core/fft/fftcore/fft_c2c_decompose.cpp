@@ -196,11 +196,12 @@ struct FftC2CDecomposeCore::Impl {
         auto setup = full.rows == 1 ? nullptr : makeChild(inner, 1, true);
         spectrum = KernelSpectrum(setup ? *setup : *full.first, chirp, inner);
         if (shape.RealChirp() && shape.n != n) {
-            // Even C2R needs packed-spectrum roots. Append them after the
-            // kernel FFT so they never enter its mirrored chirp.
+            // Append even-length roots after building the convolution spectrum.
+            // EmitBin reads them directly, whereas ExpandBin conjugates them.
+            const double angle = shape.RealInput() ? scale : -scale;
             chirp.resize(shape.n);
             for (int k = 0; k < n; ++k)
-                chirp[n + k] = {static_cast<float>(std::cos(-scale * k)), static_cast<float>(std::sin(-scale * k))};
+                chirp[n + k] = {static_cast<float>(std::cos(angle * k)), static_cast<float>(std::sin(angle * k))};
         }
         coefficients = Upload(chirp.data(), chirp.size() * sizeof(Complex));
     }
@@ -226,7 +227,9 @@ struct FftC2CDecomposeCore::Impl {
             if (!spectrum)
                 BuildBluestein();
             group.middle.Build({DecomposePass::MultiplySpectrum, p.ChirpLength(), 0, inner, rows}, spectrum.get());
-            const auto finish = p.RealChirp() ? DecomposePass::UnpackChirp : DecomposePass::ExtractChirp;
+            const auto finish = p.RealInput() ? DecomposePass::EmitChirp :
+                                p.RealChirp() ? DecomposePass::UnpackChirp :
+                                                DecomposePass::ExtractChirp;
             group.finish.Build({finish, n, 0, inner, rows}, coefficients.get());
         }
         group.pack.Build(p, coefficients.get());
@@ -277,8 +280,11 @@ void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace
 {
     auto& p = *impl_;
     const auto in = reinterpret_cast<uintptr_t>(input), out = reinterpret_cast<uintptr_t>(output);
-    const size_t inRow = static_cast<size_t>(p.shape.InputLength()) * sizeof(Complex);
-    const size_t outRow = static_cast<size_t>(p.shape.n) * (p.shape.RealChirp() ? sizeof(float) : sizeof(Complex));
+    const bool r2c = p.shape.RealInput();
+    const bool c2r = p.shape.RealChirp() && !r2c;
+    const size_t inRow = static_cast<size_t>(p.shape.InputLength()) * (r2c ? sizeof(float) : sizeof(Complex));
+    const size_t outRow = r2c ? (p.shape.n / 2 + 1) * sizeof(Complex) :
+                                p.shape.n * (c2r ? sizeof(float) : sizeof(Complex));
     if (!in || !out || (in % alignof(float)) || (out % alignof(float)) || (in < out && out - in < inRow * p.batch) ||
         (out < in && in - out < outRow * p.batch))
         throw std::invalid_argument("FFT decomposition requires disjoint or exactly aliased buffers");
@@ -286,11 +292,13 @@ void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace
     auto* b = a + p.bufferBytes;
     try {
         workspace::Workspace child(b + p.bufferBytes, p.childBytes);
-        for (int row = 0; row < p.batch;) {
-            auto& group = p.batch - row >= p.full.rows ? p.full : *p.tail;
+        for (int done = 0; done < p.batch;) {
+            auto& group = p.batch - done >= p.full.rows ? p.full : *p.tail;
+            // In-place R2C grows each row. Read the last group first to protect unread input.
+            const size_t row = in == out && r2c ? p.batch - done - group.rows : done;
             group.Run(static_cast<uint8_t*>(input) + row * inRow, static_cast<uint8_t*>(output) + row * outRow, a, b,
                       stream, child, p.shape.factor);
-            row += group.rows;
+            done += group.rows;
         }
     } catch (...) {
         workspace.recycleLast();
@@ -352,7 +360,7 @@ bool FftRealDecomposeCore::init()
     for (int k = 0; k < count; ++k)
         roots[k] = {static_cast<float>(std::cos(scale * k)), static_cast<float>(std::sin(scale * k))};
     p.roots = Upload(roots.data(), roots.size() * sizeof(Complex));
-    const int rows = first.RealInput() ? 1 : first.GroupRows(p.batch);
+    const int rows = first.GroupRows(p.batch);
     p.BuildGroup(p.full, rows);
     if (p.batch % rows) {
         p.tail = std::make_unique<Impl::Group>();

@@ -28,27 +28,32 @@ def first_prime(n):
 
 
 def cases(group):
-    # Length, rows, force decomposition, expected R2C decomposition, exact alias.
-    if group == "upper":
+    # Length, rows, force decomposition, expected real decomposition, exact alias.
+    if group == "large-output":
+        # Whole Vec, split Cube, whole Cube and the grouped real boundary.
+        for n, rows in ((1536, 1), (3894, 1), (5618, 16), (5618, 256), (10000, 1)):
+            yield n, rows, False, n > 8192, False
+    elif group == "upper":
         for n in ((1 << 27) - 39, (1 << 27) - 1, 1 << 27):
             yield n, 1, n == 1 << 27, True, False
-        yield 1 << 27, 1, False, False, False
+        yield 1 << 27, 1, False, True, False
     elif group == "convolutions":
         for exponent in range(15, 29):
             p = first_prime(max(9001, (1 << (exponent - 2)) + 1))
             yield p, 1, True, True, False
     else:
-        for n in (1, 8192, 9009, 16384, 17496):
+        for n in (1, 8192, 16384, 131072):
             yield n, 1, False, False, False
-        for n in (8193, 8194, 8195, 8196, 8224):
+        for n in (8193, 8194, 8195, 8196, 8224, 9009, 17496, 262144):
             yield n, 1, False, True, False
         yield 8832, 3, False, True, True
         yield 9001, 3, True, True, True
         # Exercise main and tail groups with a shared workspace and exact aliasing.
         yield 9001, 33, False, True, True
-        # R2C normally takes the native path at 9009. Force both shared
-        # decomposition boundaries so the growing in-place output is covered.
-        yield 9009, 117, True, True, True
+        # The R2C output grows by one float per row. Exercise the default
+        # reverse group traversal across a partial group with exact aliasing.
+        yield 9009, 117, False, True, True
+        yield 18002, 33, False, True, True
         yield 9003, 2, True, True, False
         yield 18002, 2, True, True, False
         yield 65537, 1, False, True, False
@@ -254,7 +259,9 @@ def main():
     parser.add_argument("device", type=int)
     parser.add_argument("output", type=Path)
     parser.add_argument(
-        "--group", choices=("boundaries", "convolutions", "upper"), default="boundaries"
+        "--group",
+        choices=("boundaries", "convolutions", "upper", "large-output"),
+        default="boundaries",
     )
     parser.add_argument(
         "--grid",
@@ -293,8 +300,16 @@ def main():
         for n, rows, force, expect, alias in cases(args.group):
             env = dict(os.environ, ASDSIP_FFT_REAL_DECOMPOSE=str(int(force)))
             for forward, op in ((True, "r2c"), (False, "c2r")):
+                if args.group == "large-output" and not forward:
+                    continue
                 src, dst = Path(tmp) / "input.bin", Path(tmp) / "output.bin"
-                x, ref = input_data(n, rows, forward)
+                if args.group == "large-output":
+                    # Every output bin equals the impulse. An unscaled packed sum would overflow.
+                    x = np.zeros((rows, n), dtype=np.float32)
+                    x[:, 0] = np.finfo(np.float32).max * 0.625
+                    ref = np.full((rows, n // 2 + 1), x[0, 0], dtype=np.complex128)
+                else:
+                    x, ref = input_data(n, rows, forward)
                 x.tofile(src)
                 del x
                 dst.unlink(missing_ok=True)
@@ -327,15 +342,12 @@ def main():
                 log.flush()
                 tag = f"ASDSIP_REAL_DECOMPOSE N={n} batch={rows} forward={int(forward)} inner={n if n % 2 else n // 2} "
                 used = tag in run.stdout
-                # Long C2R keeps only the supported binary axes on RegBase.
-                binary = n <= 131072 and (n & (n - 1)) == 0
-                expected = expect if forward else n > 8192 and (force or not binary)
-                route_ok = used == expected
-                if not forward and n in (9001, 18002):
+                route_ok = used == expect
+                if n in (9001, 18002):
                     route_ok &= "fused_chirp=32768" in run.stdout
-                if not forward and (n, rows) == (9001, 33):
+                if (n, rows) in ((9001, 33), (18002, 33)):
                     route_ok &= "group_rows=17 tail_rows=16" in run.stdout
-                if not forward and (n, rows) == (9009, 117):
+                if (n, rows) == (9009, 117):
                     route_ok &= "group_rows=59 tail_rows=58" in run.stdout
                 size = re.search(
                     r"^RESULT .*?workspace_bytes=(\d+)", run.stdout, re.MULTILINE

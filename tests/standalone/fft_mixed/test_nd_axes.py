@@ -38,8 +38,8 @@ def cases(group):
             1,
             (0, 1, 2),
         )  # hfftn input ends in 511 bins
-        yield (1023, 1023, 127), "r2c", "inverse", 1, (0, 1)
-        yield (499, 499, 499), "r2c", "forward", 1, (0, 1)
+        yield (1023, 1023, 127), "r2c", "inverse", 1, (0, 1, 2)
+        yield (499, 499, 499), "r2c", "forward", 1, (0, 1, 2)
     elif group == "dts-irfft2":
         yield (
             (16383, 32764),
@@ -50,14 +50,14 @@ def cases(group):
         )  # input half spectrum is 16383 x 16383
     else:
         yield (32, 64), "c2c", "forward", 2, ()
-        yield (5, 7, 16), "r2c", "forward", 2, (0, 1)
+        yield (5, 7, 16), "r2c", "forward", 2, (0, 1, 2)
         yield (3, 5, 1020), "c2r", "forward", 2, (0, 1, 2)
         yield (1, 499), "c2c", "inverse", 2, (1,)
         yield (257, 499), "c2c", "forward", 2, (0, 1)
         yield (257, 11, 263), "c2c", "inverse", 2, (0, 1, 2)
         yield (63, 63, 511), "c2c", "forward", 1, (0, 1, 2)
         yield (3, 7, 1025), "r2c", "forward", 3, (0, 1, 2)
-        for shape in ((3, 9001), (2, 3, 18002)):
+        for shape in ((3, 9001), (3, 9009), (2, 3, 18002)):
             for op in ("r2c", "c2r"):
                 for sign in ("forward", "inverse"):
                     # The 2D length-3 axis already has a dedicated Mixed plan.

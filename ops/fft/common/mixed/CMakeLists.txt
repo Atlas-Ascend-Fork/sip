@@ -12,6 +12,7 @@ add_kernel(fft_mixed_common ascend950 vector kernel/mixed.asc FftMixedCommonKern
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/ops/include
     DEPENDS ${CMAKE_CURRENT_LIST_DIR}/kernel/row_fft.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/c2r_vec.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/r2c_vec.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/batched_vf.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/tile_simd.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_symmetric.h
@@ -28,6 +29,7 @@ add_kernel(fft_cube_tail ascend950 mix kernel/cube_tail.asc FftCubeTailKernel
         ${CMAKE_CURRENT_LIST_DIR}/kernel/c2r_cube.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/row_fft.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/c2r_vec.h
+        ${CMAKE_CURRENT_LIST_DIR}/kernel/r2c_vec.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/batched_vf.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/tile_simd.h
         ${CMAKE_CURRENT_LIST_DIR}/kernel/odd_symmetric.h

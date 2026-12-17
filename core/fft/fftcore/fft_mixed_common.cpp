@@ -20,6 +20,7 @@
 #include "params/fft_c2c_split_plan.h"
 #include "params/fft_c2c_whole_plan.h"
 #include "params/fft_c2r_split_plan.h"
+#include "params/fft_r2c_split_plan.h"
 #include "ops.h"
 #include "regbase_large_twiddle_plan.h"
 using namespace AsdSip;
@@ -93,6 +94,8 @@ struct FftMixedCommonCore::Impl {
     row_split::Plan split;
     c2r_split::Plan realSplit;
     c2r_split::VecTailSchedule vecTail;
+    int forwardRadix = 0;
+    bool forwardCombined = false;
     RowLayoutLaunch pack, unpack;
     ~Impl()
     {
@@ -190,6 +193,14 @@ bool FftMixedCommonCore::init()
         const int aic = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
         c2r_split::ScheduleHermitian(p.realSplit, p.param, cube, aiv, aic, tw);
         p.vecTail = c2r_split::PlanVecTail(p.realSplit);
+    } else if (p.param.pass == MixedCommonPass::Real && cube.tail) {
+        const int vectors = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR);
+        const int cubes = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
+        p.forwardRadix = r2c_split::PrepareForward(p.realSplit, p.param, cube, vectors, cubes);
+        if (p.forwardRadix) {
+            r2c_split::PackForwardRoots(p.realSplit, p.forwardRadix, tw);
+            p.forwardCombined = r2c_split::FuseForwardOutput(p.realSplit);
+        }
     }
 #endif
     if (MkiRtMemMallocDevice(&p.tw, tw.size() * sizeof(float), MKIRT_MEM_DEFAULT) != MKIRT_SUCCESS ||
@@ -207,8 +218,8 @@ bool FftMixedCommonCore::init()
                       << " inverse=" << p.param.inverse << " cube_tail=" << bool(cube.tail) << " tail=" << cube.tail
                       << " split_aiv_per_row=" << s.shards << " prefix_blocks=" << s.prefixBlocks
                       << " cube_blocks=" << s.cubeBlocks << " groups_per_row=" << s.groups << " span=" << s.span
-                      << " compact_blocks=" << s.outputBlocks << " vec_parts=" << p.vecTail.parts
-                      << " fold_odd=" << p.vecTail.foldOdd << std::endl;
+                      << " compact_blocks=" << s.outputBlocks << (p.forwardCombined ? " output_in_tail=1" : "")
+                      << " vec_parts=" << p.vecTail.parts << " fold_odd=" << p.vecTail.foldOdd << std::endl;
         return true;
     }
     if (p.split.shards) {
@@ -285,6 +296,8 @@ void FftMixedCommonCore::Run(Tensor& x, Tensor& y, void* stream, workspace::Work
 }
 size_t FftMixedCommonCore::EstimateWorkspaceSize()
 {
+    if (impl_->forwardRadix)
+        return getAlignedSize(2 * impl_->realSplit.workspaceFloats * sizeof(float));
     if (impl_->realSplit.shards)
         return getAlignedSize(c2r_split::SplitWorkspaceFloats(impl_->realSplit) * sizeof(float));
     if (impl_->split.shards)
@@ -304,8 +317,13 @@ void FftMixedCommonCore::Run(void* x, void* y, void* stream, workspace::Workspac
 #ifdef ASDSIP_C2C_ROW_SPLIT
     if (p.realSplit.shards) {
         auto* buffer = static_cast<float*>(workspace.allocate(EstimateWorkspaceSize()));
-        c2r_split::launch_c2r_split(&p.realSplit, stream, static_cast<float*>(x), static_cast<float*>(p.tw), buffer,
-                                    static_cast<float*>(y), static_cast<c2r_split::Plan*>(p.tiling), &p.vecTail);
+        if (p.forwardRadix)
+            r2c_split::launch_r2c_split(&p.realSplit, stream, static_cast<float*>(x), static_cast<float*>(p.tw), buffer,
+                                        static_cast<float*>(y), static_cast<c2r_split::Plan*>(p.tiling), p.forwardRadix,
+                                        p.forwardCombined);
+        else
+            c2r_split::launch_c2r_split(&p.realSplit, stream, static_cast<float*>(x), static_cast<float*>(p.tw), buffer,
+                                        static_cast<float*>(y), static_cast<c2r_split::Plan*>(p.tiling), &p.vecTail);
         workspace.recycleLast();
         return;
     }

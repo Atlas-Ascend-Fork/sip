@@ -3,8 +3,8 @@
 The common core serves contiguous FP32/complex64 1D transforms and eligible 1D passes
 of multidimensional transforms. Standalone mixed C2C supports all non-power-of-two
 lengths for which the full roots and two padded rows fit in the 212 KiB UB (currently up to 9000).
-Standalone mixed forward R2C and inverse C2R support all non-power-of-two lengths
-from 96 to 8192. All three require a positive row count. C2C requires
+Standalone forward R2C and inverse C2R use Mixed for lengths 1 through 8192,
+except powers of two from 32 onward which use RegBase. All three require a positive row count. C2C requires
 `2 * length * rows <= INT32_MAX`. R2C and C2R require `spectrumFloats * rows <= INT32_MAX`,
 where `spectrumFloats` per row is `length + 1` for odd lengths and `length + 2` for even lengths.
 On the Ascend 950 native backend, 2D and 3D plans reuse the standalone 1D planner
@@ -27,14 +27,17 @@ kernel. The host-only `test_plan --long-decomposition` checks the split or
 convolution dimensions for every length in this interval.
 
 For contiguous forward R2C and inverse C2R, the long fallback uses one complex
-FFT of length `N/2` for even N or `N` for odd N. The default takes over when the
-length has factors outside the executable real radix set, including lengths that
-previously reached a dense `kAny` fallback.
+FFT of length `N/2` for even N or `N` for odd N. Above 8192, powers of two through
+131072 keep RegBase by default. Other lengths use decomposition. Both directions
+process groups of rows together. In-place R2C processes groups from the end to
+avoid overwriting unread input. If the top-level complex transform needs
+Bluestein, the first and last stages also handle the real transform boundaries.
 Set `ASDSIP_FFT_REAL_DECOMPOSE=1` before creating a plan to select the candidate
 for any length from 8193 through 134217728. The same host check validates both
 real boundary stages for every long length. With the candidate libraries loaded,
 `python3 test_long_real.py <fft_bench> <device> <output>` checks public execution
-and accuracy without timing. Use `--group upper` for the upper endpoints or
+and accuracy without timing. Use `--group large-output` to check for overflow
+when reconstructing an even half spectrum. Use `--group upper` for the upper endpoints or
 `--group convolutions` for each power-of-two convolution size. Use
 `--grid FIRST LAST` to make and execute both default plans for each length
 in an inclusive interval, reusing the ACL context and checking FP64 references.
@@ -52,7 +55,7 @@ Larger supported mixed lengths use two dynamically sized data regions; a tile
 completes its output before reusing these regions.
 Real transforms use a compact N+128-float row stride, with three regions for
 5344 through 6688 and four elsewhere. The fixed-capacity row kernels and the old/new scheduler flag are removed.
-Existing small-real DFT selection and the public transpose are preserved. See the [integration report](../fft1d_optimized/MULTIROW_REPORT.md)
+The public transpose is unchanged. See the [integration report](../fft1d_optimized/MULTIROW_REPORT.md)
 for the bounded validation suite and measured coverage.
 
 After sourcing CANN and building/installing SIP, build the tests with:

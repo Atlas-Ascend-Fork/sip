@@ -18,6 +18,7 @@
 #include "utils/include/utils/fft_common_func.h"
 #include "params/fft_c2c_decompose.h"
 #include "params/fft_c2r_split_plan.h"
+#include "params/fft_r2c_split_plan.h"
 using namespace AsdSip;
 void require(bool b)
 {
@@ -115,30 +116,18 @@ static void CheckAllLongRealLengths()
 {
     constexpr int first = 8193, last = 1 << 27;
     constexpr int lengthCount = last - first + 1;
-    // Generate the legacy R2C coverage independently by multiplication.
-    std::vector<bool> smooth(last + 1);
-    smooth[1] = true;
-    for (int p : {2, 3, 5, 7, 11, 13}) {
-        for (int k = 1; k <= last / p; ++k) {
-            if (smooth[k])
-                smooth[p * k] = true;
-        }
-    }
-    int native = 0, directC2R = 0;
+    int regBase = 0;
     for (int n = first; n <= last; ++n) {
         const int h = n / 2 + 1, k = n % 2 ? n : n / 2;
         const auto forward = OpParam::PlanRealDecomposition(n, true);
         const auto inverse = OpParam::PlanRealDecomposition(n, false);
-        native += smooth[n];
         const bool binary = n == 16384 || n == 32768 || n == 65536 || n == 131072;
-        directC2R += binary;
-        const bool ok = fft::a5::UseRealDecomposition(n, 1, false, false) == !smooth[n] &&
-                        fft::a5::UseRealDecomposition(n, 1, true, false) == !binary &&
-                        fft::a5::UseRealDecomposition(n, 256, true, false) == !binary &&
-                        (k > 9000 || fft1d::DirectC2C(k, 1)) && fft::a5::UseRealDecomposition(n, 1, false, true) &&
-                        fft::a5::UseRealDecomposition(n, 1, true, true) && forward.prepare.Valid() &&
-                        forward.finish.Valid() && inverse.prepare.Valid() && inverse.finish.Valid() &&
-                        forward.prepare.RealInput() && inverse.finish.RealOutput() &&
+        regBase += binary;
+        const bool ok = fft::a5::UseRealDecomposition(n, 1, false) == !binary &&
+                        fft::a5::UseRealDecomposition(n, 256, false) == !binary &&
+                        (k > 9000 || fft1d::DirectC2C(k, 1)) && fft::a5::UseRealDecomposition(n, 1, true) &&
+                        forward.prepare.Valid() && forward.finish.Valid() && inverse.prepare.Valid() &&
+                        inverse.finish.Valid() && forward.prepare.RealInput() && inverse.finish.RealOutput() &&
                         forward.prepare.InputLength() == n && forward.prepare.OutputLength() == k &&
                         forward.finish.InputLength() == k && forward.finish.OutputLength() == h &&
                         inverse.prepare.InputLength() == h && inverse.prepare.OutputLength() == k &&
@@ -150,8 +139,8 @@ static void CheckAllLongRealLengths()
     }
     require(!OpParam::PlanRealDecomposition(last + 1, false).prepare.Valid());
     std::cout << "LONG_REAL_HOST_PASS first=" << first << " last=" << last << " lengths=" << lengthCount
-              << " r2c_native=" << native << " r2c_decomposed=" << (lengthCount - native)
-              << " c2r_regbase=" << directC2R << " c2r_decomposed=" << (lengthCount - directC2R) << '\n';
+              << " regbase_per_direction=" << regBase << " decomposed_per_direction=" << (lengthCount - regBase)
+              << '\n';
 }
 
 static void CheckHermitianSplits()
@@ -183,26 +172,61 @@ static void CheckHermitianSplits()
     require(!c2r_split::CanPhaseHermitianRows(8113, 65, aiv, aic));
 }
 
+static void CheckForwardSplits()
+{
+    using namespace AsdSip::OpParam;
+    constexpr int aiv = 64, aic = 32;
+    for (const int batch : {1, 16, 256}) {
+        FftMixedCommon p{8113, batch, MixedCommonPass::Real, false, false, true};
+        const auto cube = SelectCubeTail(p);
+        r2c_split::Plan split{};
+        const int radix = r2c_split::PrepareForward(split, p, cube, aiv, aic);
+        if (batch == 256) {
+            require(!radix && !split.shards);
+            continue;
+        }
+        require(radix > 0 && split.p * split.q == p.n && split.q == cube.tail);
+        require(split.prefixBlocks == batch * split.shards && split.prefixBlocks <= aiv);
+        require(split.cubeBlocks > 0 && split.cubeBlocks <= aic);
+        require(split.cubeWeights + 2 * split.arenaStride <= MIXED_ARENA_FLOATS);
+        require(split.workspaceFloats == int64_t(split.cube.rows) * split.cube.complexRowStride);
+        require(split.cube.n == (batch == 1 ? 8 : 24) * split.q);
+        require(r2c_split::FuseForwardOutput(split) == (batch == 1));
+        std::vector<float> tw(MixedCommonCoeffFloats(p));
+        r2c_split::PackForwardRoots(split, radix, tw);
+    }
+    FftMixedCommon even{5618, 16, MixedCommonPass::Real, false, false, true};
+    r2c_split::Plan split{};
+    require(r2c_split::PrepareForward(split, even, SelectCubeTail(even), aiv, aic) == 1);
+    require(2 * split.p * split.q == even.n && split.cube.n == 16 * split.q);
+    require(!r2c_split::FuseForwardOutput(split) && split.outputBlocks > 0);
+}
+
 static void CheckRealGroups()
 {
-    for (int n : {8193, 9009, 10000, 18048, 36004, 519232, 1 << 27})
-        require(!fft1d::PlanC2RChirp(n).Valid());
-    for (int n : {9001, 18002, 65537, 524309, 134217689}) {
-        const int bins = n % 2 ? n : n / 2;
-        auto pack = fft1d::PlanC2RChirp(n);
-        require(pack.Valid() && pack.ChirpLength() == bins && pack.inner == PlanSplit(bins).inner);
-        const int rows = pack.GroupRows(33);
-        pack.rows = rows;
-        auto unpack = pack;
-        unpack.pass = OpParam::DecomposePass::UnpackChirp;
-        require(pack.Valid() && unpack.Valid() && unpack.RealOutput() && !pack.RealOutput());
-        require(pack.InputLength() == rows * (n / 2 + 1) && pack.OutputLength() == rows * pack.inner);
-        require(unpack.InputLength() == pack.OutputLength() && unpack.OutputLength() == rows * n);
-        require(pack.CoefficientLength() == n && unpack.CoefficientLength() == n);
-        pack.inner /= 2;
-        require(!pack.Valid());
+    for (bool realInput : {true, false}) {
+        for (int n : {1, 2, 8193, 9009, 10000, 18048, 36004, 519232, 1 << 27})
+            require(!fft1d::PlanRealChirp(n, realInput).Valid());
+        for (int n : {9001, 18002, 65537, 524309, 134217689}) {
+            const int bins = n % 2 ? n : n / 2;
+            auto pack = fft1d::PlanRealChirp(n, realInput);
+            require(pack.Valid() && pack.ChirpLength() == bins && pack.inner == PlanSplit(bins).inner);
+            const int rows = pack.GroupRows(33);
+            pack.rows = rows;
+            auto finish = pack;
+            finish.pass = realInput ? OpParam::DecomposePass::EmitChirp : OpParam::DecomposePass::UnpackChirp;
+            require(pack.Valid() && finish.Valid() && pack.RealInput() == realInput && !pack.RealOutput());
+            require(!finish.RealInput() && finish.RealOutput() == !realInput);
+            require(pack.InputLength() == rows * (realInput ? n : n / 2 + 1));
+            require(finish.OutputLength() == rows * (realInput ? n / 2 + 1 : n));
+            require(pack.OutputLength() == rows * pack.inner && finish.InputLength() == pack.OutputLength());
+            require(pack.CoefficientLength() == n && finish.CoefficientLength() == n);
+            pack.inner /= 2;
+            require(!pack.Valid());
+        }
+        require(fft1d::PlanRealChirp(9001, realInput).GroupRows(33) == 17);
+        require(fft1d::PlanRealChirp(18002, realInput).GroupRows(33) == 17);
     }
-    require(fft1d::PlanC2RChirp(9001).GroupRows(33) == 17);
     for (int n : {8193, 9001, 9009, 10000, 18002, 262144, 524309, 1 << 27}) {
         const int k = n % 2 ? n : n / 2;
         for (int batch : {1, 3, 16, 33, 117, 211, 8192, INT32_MAX}) {
@@ -217,12 +241,19 @@ static void CheckRealGroups()
                 require(p.prepare.InputLength() == size * (n / 2 + 1) && p.prepare.OutputLength() == size * k);
                 require(p.finish.InputLength() == size * k && p.finish.OutputLength() == size * n);
                 require(p.prepare.CoefficientLength() == (n % 2 ? 1 : k));
+                auto forward = OpParam::PlanRealDecomposition(n, true);
+                forward.prepare.rows = forward.finish.rows = size;
+                require(forward.prepare.Valid() && forward.finish.Valid());
+                require(forward.prepare.RealInput() && !forward.finish.RealOutput());
+                require(forward.prepare.InputLength() == size * n && forward.prepare.OutputLength() == size * k);
+                require(forward.finish.InputLength() == size * k &&
+                        forward.finish.OutputLength() == size * (n / 2 + 1));
+                require(forward.finish.CoefficientLength() == (n % 2 ? 1 : k));
             }
         }
     }
-    auto real = OpParam::PlanRealDecomposition(9009, true);
-    real.prepare.rows = real.finish.rows = 2;
-    require(!real.prepare.Valid() && !real.finish.Valid());
+    require(OpParam::PlanRealDecomposition(9009, true).prepare.GroupRows(117) == 59);
+    require(OpParam::PlanRealDecomposition(10000, true).prepare.GroupRows(211) == 106);
     auto axis = OpParam::PlanRealDecomposition(1 << 27, false);
     axis.prepare.rows = 8;
     require(!axis.prepare.Valid());
@@ -231,15 +262,16 @@ static void CheckRealGroups()
 int main(int argc, char** argv)
 {
     CheckHermitianSplits();
+    CheckForwardSplits();
     CheckRealGroups();
     for (int n : {8193, 9001, 9009, 10000, 12012, 18002, 262144, 1 << 27})
-        require(fft::a5::UseRealDecomposition(n, 16, true, false));
+        require(fft::a5::UseRealDecomposition(n, 16, false));
     for (int n : {8192, 16384, 32768, 65536, 131072}) {
-        require(!fft::a5::UseRealDecomposition(n, 256, true, false));
-        require(fft::a5::UseRealDecomposition(n, 256, true, true) == (n > 8192));
+        require(!fft::a5::UseRealDecomposition(n, 256, false));
+        require(fft::a5::UseRealDecomposition(n, 256, true) == (n > 8192));
     }
-    require(!fft::a5::UseRealDecomposition(9009, 0, true, false));
-    require(!fft::a5::UseRealDecomposition((1 << 27) + 1, 1, true, false));
+    require(!fft::a5::UseRealDecomposition(9009, 0, false));
+    require(!fft::a5::UseRealDecomposition((1 << 27) + 1, 1, false));
     for (int n = 1; n <= 9000; ++n)
         require(fft1d::DirectC2C(n, 1) && fft1d::DirectC2C(n, 256));
     require(!fft1d::DirectC2C(9001, 1) && !fft1d::DirectC2C(9009, 1));
@@ -528,18 +560,18 @@ int main(int argc, char** argv)
         for (int batch : {1, 3, 7, 8, 16, 193, 256, 8192}) {
             for (auto pass : {OpParam::MixedCommonPass::Real, OpParam::MixedCommonPass::Hermitian}) {
                 const bool inverse = pass == OpParam::MixedCommonPass::Hermitian;
-                const bool shortC2R = inverse && n < 96 && n != 32 && n != 64;
-                const bool publicEligible = cubeRange || shortC2R;
-                const bool allowCube = OpParam::RealMixedLength(n, inverse);
+                const bool shortReal = n < 96 && n != 32 && n != 64;
+                const bool publicEligible = cubeRange || shortReal;
+                const bool allowCube = OpParam::RealMixedLength(n, true);
                 require(allowCube == publicEligible);
                 OpParam::FftMixedCommon p{n, batch, pass, inverse, false, allowCube};
-                if (shortC2R) {
-                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), false, true, true, true));
-                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), true, false, true, true));
-                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), true, true, false, true));
+                if (shortReal) {
+                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), !inverse, true, true, true));
+                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), inverse, false, true, true));
+                    require(!fft1d::CommonMixedEligible(n, batch, int(pass), inverse, true, false, true));
                     const int maxRows = INT32_MAX / (2 * (n / 2 + 1));
-                    require(fft1d::CommonMixedEligible(n, maxRows, int(pass), true, true, true, true));
-                    require(!fft1d::CommonMixedEligible(n, maxRows + 1, int(pass), true, true, true, true));
+                    require(fft1d::CommonMixedEligible(n, maxRows, int(pass), inverse, true, true, true));
+                    require(!fft1d::CommonMixedEligible(n, maxRows + 1, int(pass), inverse, true, true, true));
                 }
                 const auto cube = OpParam::SelectCubeTail(p);
                 OpParam::MixedCommonTiling t{};
@@ -553,12 +585,7 @@ int main(int argc, char** argv)
                     ++hostCoverageCases;
                 if (!valid) {
                     require(cube.tail == 0);
-                    if (inverse) {
-                        require(fft::a5::SupportsC2RRegBase(n, batch));
-                    } else {
-                        const auto native = fft::a5::SelectReal(n, batch, false);
-                        require(native == fft::a5::RealRoute::Dft || native == fft::a5::RealRoute::Regbase);
-                    }
+                    require(fft::a5::SupportsRealRegBase(n, batch));
                     continue;
                 }
                 const int spectrumFloats = 2 * (n / 2 + 1);
@@ -566,8 +593,8 @@ int main(int argc, char** argv)
                 require(OpParam::MixedCommonFloats(p, !inverse) == p.rows * spectrumFloats);
                 require(OpParam::MixedCommonFloats(p, inverse) == p.rows * n);
                 if (odd)
-                    require(t.rowGroup == 8 && (shortC2R || t.rowsPerAivTile == 1));
-                if (shortC2R) {
+                    require(t.rowGroup == 8 && (shortReal || t.rowsPerAivTile == 1));
+                if (shortReal) {
                     require(t.rowGroup % t.rowsPerAivTile == 0);
                     const int largest = OpParam::LargestPrimeFactor(complexSize);
                     require(t.tail == (largest >= 29 ? largest : 0));
@@ -595,7 +622,7 @@ int main(int argc, char** argv)
                     continue;
                 }
                 require(!cube.direct && t.rowGroup == (odd ? 8 : 4));
-                if (!shortC2R)
+                if (!shortReal)
                     require(cube.rowsPerAivTile == 1 || cube.rowsPerAivTile == 2);
                 require(t.rowsPerAivTile == cube.rowsPerAivTile);
                 require(RealTileBytes(p, cube, t.realCubePipeline) <= 212 * 1024);
@@ -607,7 +634,7 @@ int main(int argc, char** argv)
                     p.allowRealCubePipeline = false;
                     require(!OpParam::UseRealCubePipeline(p, cube));
                 }
-                if (!shortC2R && cube.rowsPerAivTile == 2)
+                if (!shortReal && cube.rowsPerAivTile == 2)
                     require(prefix == 16 && cube.lanes == 32 && batch >= 8);
                 ++realCases;
                 p.inverse = !inverse;
@@ -658,7 +685,7 @@ int main(int argc, char** argv)
         }
     }
     for (int n : {58, 94})
-        require(!fft1d::CommonMixedEligible(n, 193, 1, false, true, true, true));
+        require(fft1d::CommonMixedEligible(n, 193, 1, false, true, true, true));
     // Validate the actual public entry, capacity and kernel schedule for both directional tables.
     for (int n = 32; n <= 8192; n += 32) {
         for (auto pass : {OpParam::MixedCommonPass::Real, OpParam::MixedCommonPass::Hermitian}) {

@@ -21,6 +21,7 @@
 #include "batched_vf.h"
 #include "tile_simd.h"
 #include "c2r_vec.h"
+#include "r2c_vec.h"
 namespace fft_mixed {
 template <AscendC::HardEvent Event>
 __aicore__ inline void SetRowSlot(int slot)
@@ -102,15 +103,21 @@ __aicore__ inline __ubuf__ float* ComputeTileButterfly(__ubuf__ float* a, __ubuf
     // The folded prefix has fewer independent columns. The original N still
     // defines the roots used inside each butterfly.
     const bool folded = IncludeRealBoundary && PlannedC2R && (stageModes & AsdSip::OpParam::C2R_FOLDED_VEC);
+    const bool evenPairs = IncludeRealBoundary && PlannedC2R && (stageModes & AsdSip::OpParam::C2R_EVEN_PAIRS);
     const bool fastRadix = PlannedC2R && (stageModes & AsdSip::OpParam::C2R_FAST_RADIX);
-    const int stages = t->oddStages - int(folded);
+    // A folded Cube prefix has already performed its first real stage outside this function.
+    const bool cubeFold = !IncludeRealBoundary && PlannedC2R && pass == 1 &&
+                          (stageModes & AsdSip::OpParam::C2R_FOLDED_VEC);
+    const int stages = t->oddStages - int(folded || cubeFold);
     const int q = folded ? t->radix[stages] : 0;
     const int p = folded ? t->prev[stages] : 0;
     const int size = folded ? p * (q / 2 + 1) : prefixSize ? prefixSize : (complex || oddReal ? n : n / 2);
     if (IncludeRealBoundary && (oddReal || pass == 2)) {
-        if (folded)
+        if (folded && pass == 1)
+            asc_vf_call<ForwardRealFirst>(dim3(256), a, b, roots, p, q, rows, stride);
+        else if (folded)
             asc_vf_call<GatherVecHalf>(dim3(256), a, b, n, q, size, rows, stride);
-        else if (PlannedC2R && (stageModes & AsdSip::OpParam::C2R_EVEN_PAIRS))
+        else if (evenPairs)
             asc_vf_call<PairedEvenInput>(dim3(256), a, b, roots, n, rows, stride);
         else if (oddReal)
             asc_vf_call<OddRealBoundary<true>>(dim3(256), a, b, n, pass, rows, stride);
@@ -192,6 +199,11 @@ __aicore__ inline __ubuf__ float* ComputeTileButterfly(__ubuf__ float* a, __ubuf
             b = tmp;
         }
     }
+    if (folded && pass == 1) {
+        asc_vf_call<UnfoldRealOutput>(dim3(256), a, b, n, q, rows, stride);
+        AscendC::PipeBarrier<PIPE_V>();
+        return b;
+    }
     if (folded) {
         asc_vf_call<TwistVecHalf>(dim3(256), a, b, roots, p, size, rows, stride);
         AscendC::PipeBarrier<PIPE_V>();
@@ -212,7 +224,10 @@ __aicore__ inline __ubuf__ float* ComputeTileButterfly(__ubuf__ float* a, __ubuf
         return pass == 1 ? a : b;
     }
     if (IncludeRealBoundary && pass == 1) {
-        asc_vf_call<BatchedRealBoundary<false>>(dim3(256), a, b, roots, n, rows, stride);
+        if (evenPairs)
+            asc_vf_call<PairedEvenOutput>(dim3(256), a, b, roots, n, rows, stride);
+        else
+            asc_vf_call<BatchedRealBoundary<false>>(dim3(256), a, b, roots, n, rows, stride);
         AscendC::PipeBarrier<PIPE_V>();
         a = b;
     }
@@ -303,7 +318,9 @@ __aicore__ inline void RowsTileAdaptive(__gm__ float* input, __gm__ float* coeff
         SetRowSlot<AscendC::HardEvent::V_MTE3>(slot);
         WaitRowSlot<AscendC::HardEvent::V_MTE3>(slot);
         StoreVecTile<PlannedC2R>(output + int64_t(start + tile * tileRows) * outStride, result, rows, outFloats,
-                                 outStride, stride, tile, tiles, t->complexRowStride == n && n % 8 != 0);
+                                 outStride, stride, tile, tiles,
+                                 t->complexRowStride == outFloats && outFloats % 8 != 0 &&
+                                     (t->pass == 2 || (t->pass == 1 && t->rowGroup == 1)));
         SetRowSlot<AscendC::HardEvent::MTE3_MTE2>(slot);
         if constexpr (Slots == 1) {
             WaitRowSlot<AscendC::HardEvent::MTE3_MTE2>(slot);
@@ -374,7 +391,9 @@ __aicore__ inline void RowsTileThree(__gm__ float* input, __gm__ float* coeff, _
         SetRowSlot<AscendC::HardEvent::V_MTE3>(0);
         WaitRowSlot<AscendC::HardEvent::V_MTE3>(0);
         StoreVecTile<PlannedC2R>(output + int64_t(start + tile * tileRows) * outStride, result, rows, outFloats,
-                                 outStride, stride, tile, tiles, t->complexRowStride == n && n % 8 != 0);
+                                 outStride, stride, tile, tiles,
+                                 t->complexRowStride == outFloats && outFloats % 8 != 0 &&
+                                     (t->pass == 2 || (t->pass == 1 && t->rowGroup == 1)));
         SetRowSlot<AscendC::HardEvent::MTE3_MTE2>(0);
         // Keep the output buffer unavailable to the next compute; the other
         // compute buffer becomes scratch. The already-prefetched spare is input.

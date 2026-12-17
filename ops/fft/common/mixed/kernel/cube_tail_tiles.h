@@ -122,7 +122,8 @@ __simt_vf__ __launch_bounds__(256) inline void ReduceDc(__ubuf__ float* packed, 
         dst[idx] = acc;
     }
 }
-template <int J, int T, bool CompactOrigin = false, bool RealOutput = false, bool RealPairs = false>
+template <int J, int T, bool CompactOrigin = false, bool RealOutput = false, bool RealPairs = false,
+          bool HalfSpectrum = false>
 __simt_vf__ __launch_bounds__(256) inline void Restore(__ubuf__ float* even, __ubuf__ float* odd, __ubuf__ float* y,
                                                        __ubuf__ float* x, int group, int block, int prefix, int Q,
                                                        int rows, int rowStride)
@@ -134,6 +135,10 @@ __simt_vf__ __launch_bounds__(256) inline void Restore(__ubuf__ float* even, __u
         int j = i % lanes, q = block * T + i / lanes, lane = group * lanes + j, pos = (i / lanes) * MH + j;
         if (q > H || lane >= rows * prefix)
             continue;
+        if constexpr (HalfSpectrum) {
+            if (lane > prefix / 2)
+                continue;
+        }
         const int row = rows == 1 ? 0 : lane / prefix, u = lane - row * prefix;
         auto* src = y + row * (CompactOrigin ? 2 * prefix : rowStride);
         auto* dst = x + row * rowStride;
@@ -158,8 +163,18 @@ __simt_vf__ __launch_bounds__(256) inline void Restore(__ubuf__ float* even, __u
         int k = 2 * ((q + 1) * prefix + u), l = 2 * ((Q - 1 - q) * prefix + u);
         dst[k] = re + odd[pos + J];
         dst[k + 1] = im - odd[pos];
-        dst[l] = re - odd[pos + J];
-        dst[l + 1] = im + odd[pos];
+        if constexpr (HalfSpectrum) {
+            // conjugate X[(Q-q-1)P+u] directly into X[(q+1)P-u].
+            // u=0 would duplicate the positive-frequency result just stored.
+            if (u != 0) {
+                l = 2 * ((q + 1) * prefix - u);
+                dst[l] = re - odd[pos + J];
+                dst[l + 1] = -im - odd[pos];
+            }
+        } else {
+            dst[l] = re - odd[pos + J];
+            dst[l + 1] = im + odd[pos];
+        }
     }
 }
 template <int J, int T, bool CompactOrigin = false>
@@ -213,10 +228,14 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
                          StageRows    ? t->rowsPerAivTile :
                          t->pass == 0 ? 1 :
                                         t->rowsPerAivTile;
+    const bool halfSpectrum = WholeC2R && t->pass == 1 &&
+                              (reinterpret_cast<const __gm__ AsdSip::OpParam::C2RCubeTiling*>(t)->stageModes &
+                               AsdSip::OpParam::R2C_HALF_PREFIX);
     const bool realPairs = CacheC2R && !Preplanned && PairRealLanes<J>(t, prefix, tileRows);
-    const int groups = Preplanned ? schedule->groups :
-                       realPairs  ? (prefix + 2 * J - 1) / (2 * J) :
-                                    (tileRows * prefix + J - 1) / J;
+    const int groups = Preplanned   ? schedule->groups :
+                       halfSpectrum ? (prefix / 2 + J) / J :
+                       realPairs    ? (prefix + 2 * J - 1) / (2 * J) :
+                                      (tileRows * prefix + J - 1) / J;
     const int KB = t->kBlocks, NB = t->outBlocks, batch = t->rows, rowGroup = t->rowGroup;
     const int rootFloats = Preplanned ? schedule->rootFloats : (2 * N + 511) / 512 * 512;
     const int rowFloats = Preplanned ? schedule->stride : packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
@@ -257,7 +276,10 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
     constexpr bool canBatch = WholeC2R && 2 * minBlocks * minBlocks * T * T <= weightCapacity;
     const bool batchK = canBatch && reuseInput && KB >= minBlocks && NB >= KB && KB <= 2 * weightStride / (T * T) &&
                         weightsFit;
-    const bool cacheBlocked = CacheC2R && !residentWeights && (reuse || batchK) && weightsFit;
+    // In standalone R2C a merged group may exhaust this AIC's work.
+    // Still load the weight panels in one transfer when they fit in L1.
+    const bool plannedR2C = WholeC2R && t->pass == 1 && t->complexRowStride != 0;
+    const bool cacheBlocked = CacheC2R && !residentWeights && (reuse || batchK || plannedR2C) && weightsFit;
     if (CacheWeights || cacheBlocked) {
         // Tiles are already consecutive in [stage, output block, K block] order.
         DataCopy(b1, weights, Nd2NzParams(weightTiles * (T / 16), 16, T, 16 * T, T, 16, 1, 16 * T));

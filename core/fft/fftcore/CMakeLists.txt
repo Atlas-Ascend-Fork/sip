@@ -87,6 +87,9 @@ if(TARGET ascendc_cpp_fft_cube_tail_ascend950)
     add_fft_split_kernels(c2c row_split.asc 0 16 32 48 64)
     # C2R variants 0, 1 and 2 build the dispatcher, output and prefix respectively.
     add_fft_split_kernels(c2r c2r_split.asc 0 1 2 16 32 48 64)
+    # R2C: 0 builds the prefix and output. The hundreds digit selects J/8
+    # for each tail width, or 4 for J8 with half-spectrum writeback.
+    add_fft_split_kernels(r2c r2c_split.asc 0 116 132 148 164 232 248 264 332 348 432 448 464)
     set(dynamic_prefix_obj "${CMAKE_CURRENT_BINARY_DIR}/fft_c2c_dynamic_prefix.o")
     add_custom_command(OUTPUT "${dynamic_prefix_obj}"
         COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC

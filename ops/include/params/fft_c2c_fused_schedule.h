@@ -30,6 +30,7 @@ constexpr uint32_t C2R_FIXED_RADIX_SHIFT = 16;
 constexpr uint32_t C2R_FOLDED_VEC = 1U << 24;
 constexpr uint32_t C2R_FAST_RADIX = 1U << 25;
 constexpr uint32_t C2R_EVEN_PAIRS = 1U << 26;
+constexpr uint32_t R2C_HALF_PREFIX = 1U << 27;
 constexpr uint32_t C2R_PREFIX_SPECIALIZED = 1U << 31;
 enum class C2RStageMode : uint32_t { General, First, Packed, TwoFrequencies };
 struct C2RVecBlock {
