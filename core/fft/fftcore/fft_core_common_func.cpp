@@ -193,10 +193,11 @@ AspbStatus InitWMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
                              std::shared_ptr<AsdSip::FFTensor>& wMatrix)
 {
     std::function<AsdSip::FFTensor*()> func = [=]() mutable -> AsdSip::FFTensor* {
+        // 尺寸计算可能因溢出抛出异常，必须前移到首个 new 之前，避免泄漏（issue #791）
+        int64_t size = GetAllWMatrixSize(radixVec);
+
         AsdSip::FFTensor* wMatrixPtr = new AsdSip::FFTensor;
         AsdSip::FFTensor& wMatrix_ = *wMatrixPtr;
-
-        int64_t size = GetAllWMatrixSize(radixVec);
 
         wMatrix_.desc.dtype = TENSOR_DTYPE_FLOAT;
         wMatrix_.desc.format = TENSOR_FORMAT_ND;
@@ -276,13 +277,15 @@ AspbStatus InitTMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
     }
 
     std::function<AsdSip::FFTensor*()> func = [=]() mutable -> AsdSip::FFTensor* {
+        // 尺寸计算可能因溢出抛出异常，必须前移到首个 new 之前，避免泄漏（issue #791）
+        int64_t eleNum = GetAllTMatrixSize(radixVec);
+
         AsdSip::FFTensor* tMatrixPtr = new AsdSip::FFTensor;
         AsdSip::FFTensor& tMatrix_ = *tMatrixPtr;
 
         tMatrix_.desc.dtype = TENSOR_DTYPE_FLOAT;
         tMatrix_.desc.format = TENSOR_FORMAT_ND;
 
-        int64_t eleNum = GetAllTMatrixSize(radixVec);
         tMatrix_.desc.dims = {eleNum};
         tMatrix_.dataSize = sizeof(float) * eleNum;
 
@@ -337,10 +340,11 @@ AspbStatus InitSMatrixCommon(FFTCoreType coreType, std::vector<int64_t>& radixVe
                              std::shared_ptr<AsdSip::FFTensor>& sMatrix)
 {
     std::function<AsdSip::FFTensor*()> func = [=]() mutable -> AsdSip::FFTensor* {
+        // 尺寸计算可能因溢出抛出异常，必须前移到首个 new 之前，避免泄漏（issue #791）
+        int64_t size = GetAllSMatrixSize(radixVec);
+
         AsdSip::FFTensor* sMatrixPtr = new AsdSip::FFTensor;
         AsdSip::FFTensor& sMatrix_ = *sMatrixPtr;
-
-        int64_t size = GetAllSMatrixSize(radixVec);
 
         sMatrix_.desc.dtype = TENSOR_DTYPE_FLOAT;
         sMatrix_.desc.format = TENSOR_FORMAT_ND;

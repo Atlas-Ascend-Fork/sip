@@ -11,6 +11,7 @@
 #include "utils/fft_gemm_coeffs.h"
 
 #include <cmath>
+#include <memory>
 
 namespace AsdSip {
 namespace {
@@ -26,7 +27,8 @@ FFTensor* BuildGemmDftTensor(int64_t fftLen, bool forward, int64_t stride)
     }
     const double dir = forward ? -1.0 : 1.0;
 
-    float* host = new float[static_cast<size_t>(dim) * stride]();
+    // host 缓冲纳入 unique_ptr 托管，new FFTensor 抛出 bad_alloc 时不再泄漏（issue #825）
+    std::unique_ptr<float[]> host = std::make_unique<float[]>(static_cast<size_t>(dim) * stride);
     for (int32_t p = 0; p < static_cast<int32_t>(fftLen); ++p) {
         for (int32_t q = 0; q < static_cast<int32_t>(fftLen); ++q) {
             // 角度与示例逐运算同序(位级对拍前提)
@@ -41,15 +43,15 @@ FFTensor* BuildGemmDftTensor(int64_t fftLen, bool forward, int64_t stride)
         }
     }
 
-    FFTensor* tensor = new FFTensor;
+    std::unique_ptr<FFTensor> tensor = std::make_unique<FFTensor>();
     tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT,
                     Mki::TensorFormat::TENSOR_FORMAT_ND,
                     {static_cast<int64_t>(dim) * stride},
                     {},
                     0};
-    tensor->hostData = host;
+    tensor->hostData = host.release();
     tensor->dataSize = static_cast<size_t>(dim) * stride * sizeof(float);
-    return tensor;
+    return tensor.release();
 }
 
 FFTensor* BuildFusedNTwiddleTensor()
@@ -62,8 +64,9 @@ FFTensor* BuildFusedNTwiddleTensor()
     constexpr int32_t kTw4 = 20;
     constexpr int32_t kPerDir = 1040;
 
-    float* host = new float[2 * kPerDir]();
-    auto put = [host](int32_t floatOff, int32_t cidx, double angle) {
+    // host 缓冲纳入 unique_ptr 托管，new FFTensor 抛出 bad_alloc 时不再泄漏（issue #825）
+    std::unique_ptr<float[]> host = std::make_unique<float[]>(2 * kPerDir);
+    auto put = [&host](int32_t floatOff, int32_t cidx, double angle) {
         host[floatOff + 2 * cidx] = static_cast<float>(std::cos(angle));
         host[floatOff + 2 * cidx + 1] = static_cast<float>(std::sin(angle));
     };
@@ -96,11 +99,11 @@ FFTensor* BuildFusedNTwiddleTensor()
     buildOne(0, -1.0);
     buildOne(kPerDir, 1.0);
 
-    FFTensor* tensor = new FFTensor;
+    std::unique_ptr<FFTensor> tensor = std::make_unique<FFTensor>();
     tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {2 * kPerDir}, {}, 0};
-    tensor->hostData = host;
+    tensor->hostData = host.release();
     tensor->dataSize = 2 * kPerDir * sizeof(float);
-    return tensor;
+    return tensor.release();
 }
 
 FFTensor* BuildHybridCoeffTensor(int64_t fftLen, bool forward, int64_t stride)
@@ -116,7 +119,8 @@ FFTensor* BuildHybridCoeffTensor(int64_t fftLen, bool forward, int64_t stride)
     const int64_t total = wFloats + 2 * kPerDir;
     const double dir = forward ? -1.0 : 1.0;
 
-    float* host = new float[static_cast<size_t>(total)]();
+    // host 缓冲纳入 unique_ptr 托管，new FFTensor 抛出 bad_alloc 时不再泄漏（issue #825）
+    std::unique_ptr<float[]> host = std::make_unique<float[]>(static_cast<size_t>(total));
     for (int32_t p = 0; p < static_cast<int32_t>(fftLen); ++p) {
         for (int32_t q = 0; q < static_cast<int32_t>(fftLen); ++q) {
             const double angle = K_2PI * static_cast<double>(p * q) / static_cast<double>(fftLen);
@@ -126,7 +130,7 @@ FFTensor* BuildHybridCoeffTensor(int64_t fftLen, bool forward, int64_t stride)
             host[(2 * p + 1) * stride + (2 * q + 1)] = static_cast<float>(std::cos(angle));
         }
     }
-    auto put = [host, wFloats](int32_t floatOff, int32_t cidx, double angle) {
+    auto put = [&host, wFloats](int32_t floatOff, int32_t cidx, double angle) {
         host[wFloats + floatOff + 2 * cidx] = static_cast<float>(std::cos(angle));
         host[wFloats + floatOff + 2 * cidx + 1] = static_cast<float>(std::sin(angle));
     };
@@ -159,11 +163,11 @@ FFTensor* BuildHybridCoeffTensor(int64_t fftLen, bool forward, int64_t stride)
     buildOne(0, -1.0);
     buildOne(kPerDir, 1.0);
 
-    FFTensor* tensor = new FFTensor;
+    std::unique_ptr<FFTensor> tensor = std::make_unique<FFTensor>();
     tensor->desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, {total}, {}, 0};
-    tensor->hostData = host;
+    tensor->hostData = host.release();
     tensor->dataSize = static_cast<size_t>(total) * sizeof(float);
-    return tensor;
+    return tensor.release();
 }
 
 } // namespace AsdSip

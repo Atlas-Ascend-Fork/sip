@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <vector>
 #include <numeric>
 #include <complex>
@@ -252,20 +253,23 @@ bool FFTCoreAny::PreAllocateInDevice()
         std::function<FFTensor*()> func = [=]() -> FFTensor* {
             wten::TheTensor<float> tensor = rotate::OneRotateMatrix(factors, index, fftMode, problemDesc.forward);
 
-            float* hostData = tensor.move_data();
-            FFTensor* coeffMatrixPtr = new FFTensor;
-            FFTensor& coeffMatrix = *coeffMatrixPtr;
+            // 挂接顺序收敛（issue #833）：先以 unique_ptr 持有新建对象并完成 dims/desc
+            // 等全部可抛异常的步骤，最后才 move_data() 剥离 TheTensor 的 RAII 所有权并
+            // 挂接 hostData，保证任一环节抛出 bad_alloc 时零泄漏（先设 desc 再挂
+            // hostData，确保 ~FFTensor 按 dtype 正确释放）
+            std::unique_ptr<FFTensor> coeffMatrix = std::make_unique<FFTensor>();
 
             SVector<int64_t> dims;
             for (auto dim : tensor.shape()) {
                 dims.push_back(dim);
             }
 
-            coeffMatrix.desc = {Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, dims, {}, 0};
-            coeffMatrix.hostData = hostData;
-            coeffMatrix.dataSize = tensor.size() * sizeof(float);
+            coeffMatrix->desc = {
+                Mki::TensorDType::TENSOR_DTYPE_FLOAT, Mki::TensorFormat::TENSOR_FORMAT_ND, dims, {}, 0};
+            coeffMatrix->hostData = tensor.move_data();
+            coeffMatrix->dataSize = tensor.size() * sizeof(float);
 
-            return coeffMatrixPtr;
+            return coeffMatrix.release();
         };
 
         auto [outN, outComplex, inN, inComplex] = rotate::computeOutShape(factors, index, fftMode);
