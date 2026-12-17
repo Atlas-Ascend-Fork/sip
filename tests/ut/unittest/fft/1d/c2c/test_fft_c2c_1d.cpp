@@ -831,6 +831,42 @@ TEST(TestFftC2C1d, QuarterTurnPreservesOrthogonalComponent)
     OpTestEnd(0, context, stream);
 }
 
+// 混合基公共根表精确相位零化（ab61191 修复未覆盖 fft_mixed_common 根表）：
+// 大脉冲落在四分之一周期输入位置（位置含全部奇因子，奇基阶段走平凡行），
+// 脉冲路径的各阶段旋转均为精确相位，输出频点 1 的正交分量应与解析值逐位一致
+TEST(TestFftC2C1d, MixedCommonExactPhaseOrthogonalComponent)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "Targets Ascend950 mixed common twiddle tables.";
+    }
+    MkiRtStream stream = OpTestInit(0);
+    constexpr float amplitude = 0x1p60f;
+    for (int64_t n : {1408, 2160}) {
+        for (int64_t position : {n / 4, 3 * n / 4}) {
+            std::vector<std::complex<float>> input(n);
+            input[0] = {1.0f, 1.0f};
+            input[position] = {amplitude, 0.0f};
+            for (auto direction : {asdFftDirection::ASCEND_FFT_FORWARD, asdFftDirection::ASCEND_FFT_INVERSE}) {
+                SCOPED_TRACE(testing::Message()
+                             << "n=" << n << " position=" << position << " direction=" << static_cast<int>(direction));
+                std::vector<std::complex<float>> output;
+                RunC2CExecAndReadBack(stream, asdFft1dDimType::ASCEND_FFT_HORIZONTAL, {1, n}, input, direction, output);
+                // 脉冲位于精确四分之一周期相位（n/4、3n/4），对频点 1 的贡献为 (0, ±amplitude)：
+                // 实部解析值为 0，期望值直接用解析常数，不经过 double 三角函数求值——
+                // double 残差（约 6e-17）会被 2^60 放大，恰好复现本修复要消除的污染形态
+                const bool forward = direction == asdFftDirection::ASCEND_FFT_FORWARD;
+                const float sign = (position == n / 4) == forward ? -1.0f : 1.0f;
+                const float expectedReal = 1.0f;
+                const float expectedImag = 1.0f + sign * amplitude;
+                EXPECT_FLOAT_EQ(output[1].real(), expectedReal) << "real";
+                EXPECT_FLOAT_EQ(output[1].imag(), expectedImag) << "imag";
+            }
+        }
+    }
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
 // 纵向 batchSize==1 退化为 stride==1 plan：文档纵向形状 (fftSize, batchSize)=(256, 1)
 // 与横向退化形状 (1, 256) 数值等价，两种形状均应被接受且执行结果一致
 // （检视意见：batchSize==1 时无法从 plan 字段反推布局，(256, 1) 曾被误拒）

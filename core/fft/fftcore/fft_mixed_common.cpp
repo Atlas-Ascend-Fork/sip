@@ -21,6 +21,7 @@
 #include "params/fft_c2c_whole_plan.h"
 #include "params/fft_c2r_split_plan.h"
 #include "ops.h"
+#include "regbase_large_twiddle_plan.h"
 using namespace AsdSip;
 using namespace Mki;
 using namespace AsdSip::OpParam;
@@ -140,8 +141,10 @@ bool FftMixedCommonCore::init()
     const double sign = p.param.inverse ? 1.0 : -1.0;
     for (int64_t k = 0; k < p.param.n; ++k) {
         const double angle = sign * 6.28318530717958647692 * double(k) / double(p.param.n);
-        tw[2 * k] = float(std::cos(angle));
-        tw[2 * k + 1] = float(std::sin(angle));
+        // 与 regbase_large::TwiddleCos 的整数相位判定同口径：四分之一相位 cos 精确置 0；
+        // sin 项在半周期相位（2*k==n）精确置 0，避免大输入下正交分量残留被放大
+        tw[2 * k] = fft::regbase_large::TwiddleCos(k, p.param.n, angle);
+        tw[2 * k + 1] = (2 * k == p.param.n) ? 0.0f : float(std::sin(angle));
     }
 #ifdef ASDSIP_C2C_ROW_SPLIT
     if (p.param.pass == MixedCommonPass::Complex && !p.param.inverse && !p.param.complex2dAxis && cube.tail &&
