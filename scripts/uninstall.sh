@@ -18,10 +18,10 @@ CUR_DIR="$(dirname "$(readlink -f "$0")")"
 PACKAGE_NAME=Ascend-cann-asdsip
 
 function exit_solver() {
-    exit_code=$?
-    if [ ${exit_code} -ne 0 ];then
+    exit_code="$?"
+    if [ "${exit_code}" -ne 0 ];then
         print "ERROR" "Uninstall failed, [ERROR] ret code:${exit_code}"
-        exit ${exit_code}
+        exit "${exit_code}"
     fi
     exit 0
 }
@@ -29,10 +29,10 @@ function exit_solver() {
 trap exit_solver EXIT
 
 if [ "$UID" = "0" ]; then
-    log_file=${LOG_PATH}${LOG_NAME}
+    log_file="${LOG_PATH}${LOG_NAME}"
 else
     LOG_PATH="${HOME}${LOG_PATH}"
-    log_file=${LOG_PATH}${LOG_NAME}
+    log_file="${LOG_PATH}${LOG_NAME}"
 fi
 
 # 日志文件可能不存在（root/普通用户路径差异、日志目录被清理等），
@@ -44,37 +44,37 @@ fi
 function print() {
     if [ ! -f "$log_file" ]; then
         if [ ! -d "${LOG_PATH}" ];then
-            mkdir -p ${LOG_PATH}
+            mkdir -p "${LOG_PATH}"
         fi
-        touch $log_file
+        touch "$log_file"
     fi
     if [ x"$log_file" = x ]; then
         echo -e "[asdsip] [$(date +%Y%m%d-%H:%M:%S)] [$1] $2"
     else
-        if [ $(stat -c %s $log_file) -gt $MAX_LOG_SIZE ];then
+        if [ "$(stat -c %s "$log_file")" -gt "$MAX_LOG_SIZE" ];then
             echo -e "[asdsip] [$(date +%Y%m%d-%H:%M:%S)] [$1] log file is bigger than $MAX_LOG_SIZE, stop write log to file"
             echo -e "[asdsip] [$(date +%Y%m%d-%H:%M:%S)] [$1] $2"
         else
-            echo -e "[asdsip] [$(date +%Y%m%d-%H:%M:%S)] [$1] $2" | tee -a $log_file
+            echo -e "[asdsip] [$(date +%Y%m%d-%H:%M:%S)] [$1] $2" | tee -a "$log_file"
         fi
     fi
 }
 
 function delete_file_with_authority() {
-    file_path=$1
-    dir_path=$(dirname ${file_path})
-    if [ ${dir_path} != "." ];then
-        dir_authority=$(stat -c %a ${dir_path})
+    file_path="$1"
+    dir_path="$(dirname "${file_path}")"
+    if [ "${dir_path}" != "." ];then
+        dir_authority="$(stat -c %a "${dir_path}")"
         chmod 700 "${dir_path}"
-        if [ -d ${file_path} ];then
+        if [ -d "${file_path}" ];then
             rm -rf "${file_path}"
         else
             rm -f "${file_path}"
         fi
-        chmod ${dir_authority} "${dir_path}"
+        chmod "${dir_authority}" "${dir_path}"
     else
         chmod 700 "${file_path}"
-        if [ -d ${file_path} ];then
+        if [ -d "${file_path}" ];then
             rm -rf "${file_path}"
         else
             rm -f "${file_path}"
@@ -83,24 +83,25 @@ function delete_file_with_authority() {
 }
 
 function delete_installed_files() {
-    install_dir=$1
-    csv_path=$install_dir/scripts/filelist.csv
+    install_dir="$1"
+    csv_path="${install_dir}/scripts/filelist.csv"
     is_first_line=true
     chmod 700 -R "$install_dir"
-    cd $install_dir
+    # 安装路径可能含空格：cd 加 -- 与引号保护（issue #841，与 #492/#808 同范围收口）
+    cd -- "${install_dir}"
     if [ ! -f "$csv_path" ];then
         print "INFO" "filelist.csv is not found, uninstall by delete whole folder."
         [ -n "$1" ] && rm -rf "$1"
         return 0
     fi
-    cat ${csv_path} | while read line
+    cat "${csv_path}" | while IFS= read -r line
     do
-        if [ ${is_first_line} == "false" ];then
-            file_path=$(echo ${line} | awk '{print $1}')
-            if [ ! -f ${file_path} ];then
+        if [ "${is_first_line}" == "false" ];then
+            file_path=$(echo "${line}" | awk '{print $1}')
+            if [ ! -f "${file_path}" ];then
                 continue
             fi
-            delete_file_with_authority ${file_path}
+            delete_file_with_authority "${file_path}"
         fi
         is_first_line=false
     done
@@ -120,17 +121,17 @@ function delete_latest() {
 }
 
 function delete_empty_recursion() {
-    if [ ! -d $1 ];then
+    if [ ! -d "$1" ];then
         return 0
     fi
-    for file in $1/*
+    for file in "$1"/*
     do
-        if [ -d $file ];then
-            delete_empty_recursion $file
+        if [ -d "$file" ];then
+            delete_empty_recursion "$file"
         fi
     done
-    if [ -z "$(ls -A $1)" ];then
-        delete_file_with_authority $1
+    if [ -z "$(ls -A "$1")" ];then
+        delete_file_with_authority "$1"
     fi
 }
 
