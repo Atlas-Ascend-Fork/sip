@@ -233,3 +233,19 @@ TEST(TestFftC2R1d, TestC2RArch35OddLastBin)
 TEST(TestFftC2R1d, TestC2RInverseMixedEndpoints) { RunFftC2RTest(2, 1056, asdFftDirection::ASCEND_FFT_INVERSE); }
 TEST(TestFftC2R1d, TestC2RInverseMixedLarge) { RunFftC2RTest(1, 2160, asdFftDirection::ASCEND_FFT_INVERSE); }
 // TEST(TestFftC2R1d, TestC2RInverseRadix2Max)     { RunFftC2RTest(1, 32768, asdFftDirection::ASCEND_FFT_INVERSE); }
+
+// 逆向重建大值路径回归：谱分量超过 FLT_MAX/8 触发与正向分支同口径的缩放防护。
+// 稀疏大谱对保证时域输出有限（|y| <= 2|X_k| + 2|X_m-k| ~ 0.6 FLT_MAX），
+// 两行覆盖不同的半谱对相位，golden 由 irfft 常规比对
+TEST(TestFftC2R1d, TestC2RInverseLargeScaleSparse)
+{
+    constexpr float big = __FLT_MAX__ / 6.0f;
+    constexpr int64_t n = 1408;
+    constexpr int64_t bins = n / 2 + 1;
+    std::vector<std::complex<float>> spectrum(2 * bins);
+    spectrum[353] = {big, big / 2};
+    spectrum[351] = {big / 2, -big / 3};
+    spectrum[bins + 176] = {big, big / 2};
+    spectrum[bins + 528] = {big / 2, -big / 3};
+    RunFftC2RTest(2, n, asdFftDirection::ASCEND_FFT_INVERSE, spectrum);
+}

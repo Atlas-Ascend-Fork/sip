@@ -189,11 +189,19 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedRealBoundary(__ubuf__ floa
         const float ar = src[2 * a], ai = src[2 * a + 1], br = src[2 * b], bi = src[2 * b + 1];
         const float wr = roots[2 * k], wi = roots[2 * k + 1];
         if (inverse) {
-            const float dr = ar - br, di = ai + bi;
             // Twice the packed inverse spectrum: an unnormalized M inverse
-            // then yields the public unnormalized N real inverse.
-            dst[2 * k] = ar + br - wr * di - wi * dr;
-            dst[2 * k + 1] = ai - bi + wr * dr - wi * di;
+            // then yields the public unnormalized N real inverse. Large spectra
+            // can overflow the raw ar + br sum while the cancelled result stays
+            // finite; mirror the forward branch guard and restore the scale.
+            constexpr float limit = __FLT_MAX__ / 8.0f;
+            const bool large = ar > limit || ar < -limit || ai > limit || ai < -limit || br > limit || br < -limit ||
+                               bi > limit || bi < -limit;
+            const float scale = large ? 0.125f : 1.0f;
+            const float factor = large ? 8.0f : 1.0f;
+            const float xr = ar * scale, xi = ai * scale, yr = br * scale, yi = bi * scale;
+            const float dr = xr - yr, di = xi + yi;
+            dst[2 * k] = factor * (xr + yr - wr * di - wi * dr);
+            dst[2 * k + 1] = factor * (xi - yi + wr * dr - wi * di);
         } else {
             // Each unscaled component can add three pairs of packed values. Leave
             // headroom for all six terms, then restore the scale after cancellation.
