@@ -21,6 +21,11 @@ namespace AsdSip {
 using namespace Mki;
 using namespace OpParam;
 
+static bool UsesStandaloneC2RStages(const FftMixedCommon& p)
+{
+    return p.pass == MixedCommonPass::Hermitian && p.inverse && p.cubeTailAllowed && !p.real2dAxis && !p.complex2dAxis;
+}
+
 class FftMixedCommonOperation : public OperationBase {
 public:
     explicit FftMixedCommonOperation(const std::string& name) noexcept : OperationBase(name) {}
@@ -73,6 +78,10 @@ public:
     uint64_t GetTilingSize(const LaunchParam& launch) const override
     {
         const auto& p = AnyCast<FftMixedCommon>(launch.GetParam());
+        if (p.pass == MixedCommonPass::Hermitian) {
+            const int64_t aiv = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR);
+            return sizeof(C2RVecTiling) + std::min(p.rows, aiv) * sizeof(C2RVecBlock);
+        }
         return p.pass == MixedCommonPass::Complex ? sizeof(C2CFusedTiling) : sizeof(MixedCommonTiling);
     }
     Status InitImpl(const LaunchParam& launch) override
@@ -90,7 +99,8 @@ public:
         ASDSIP_CHECK(BuildMixedCommonTiling(p, tiling), "Invalid mixed common factor plan",
                      return Status::FailStatus(ERROR_INVALID_VALUE));
         const bool complex = p.pass == MixedCommonPass::Complex;
-        const int aiv = complex ? PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR) : 0;
+        const bool pairedC2R = cubeTail && UsesStandaloneC2RStages(p);
+        const int aiv = (complex || pairedC2R) ? PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR) : 0;
         const int aic = cubeTail ? int(cores) : 0;
         const uint64_t l1Bytes = IndependentC2C(p) && initial.kBlocks > 1 ? PlatformInfo::Instance().GetL1Size() : 0;
         const auto whole = BuildWholeC2CPlan(p, initial, aiv, aic, l1Bytes);
@@ -100,8 +110,8 @@ public:
         if (ordered)
             tiling.rowGroup = 1;
         const int group = (cubeTail ? 2 : 1) * tiling.rowGroup;
-        const int64_t blocks = complex ? C2CRowBlockCount(p.rows, cubeTail, aiv, aic, tiling.rowGroup) :
-                                         std::min(cores, (p.rows + group - 1) / group);
+        const int64_t blocks = (complex || pairedC2R) ? C2CRowBlockCount(p.rows, cubeTail, aiv, aic, tiling.rowGroup) :
+                                                        std::min(cores, (p.rows + group - 1) / group);
         ASDSIP_CHECK(blocks > 0, "Missing FFT core resources", return Status::FailStatus(ERROR_INVALID_VALUE));
         if (p.pass == MixedCommonPass::Complex && !cube.direct) {
             C2CRowSchedule row;
@@ -115,9 +125,25 @@ public:
             ASDSIP_CHECK(ConfigureCubeRows(fused.schedule, whole), "C2C tile exceeds local memory",
                          return Status::FailStatus(ERROR_INVALID_VALUE));
         }
+        int vecKey = cubeTail ? 0 : SelectMixedCommonTile(p).key;
+        if (!cubeTail && p.pass == MixedCommonPass::Hermitian) {
+            auto& real = *reinterpret_cast<C2RVecTiling*>(kernelInfo_.GetTilingHostAddr());
+            const auto tile = SelectMixedCommonTile(p);
+            const C2RVecPolicy policy{};
+            const bool standalone = UsesStandaloneC2RStages(p);
+            vecKey = BuildC2RVecSchedule(real, tile, static_cast<int>(blocks), standalone,
+                                         standalone && blocks == cores ? &policy : nullptr);
+        }
         kernelInfo_.SetBlockDim(blocks);
-        const int complexCubeOffset = (p.pass == MixedCommonPass::Complex && !cube.direct) ? 1000 : 0;
-        const int key = cubeTail ? cube.TilingKey() + complexCubeOffset : SelectMixedCommonTile(p).key;
+        int cubeOffset = (p.pass == MixedCommonPass::Complex && !cube.direct) ? 1000 : 0;
+        if (cubeTail && UsesStandaloneC2RStages(p)) {
+            auto& real = *reinterpret_cast<C2RCubeTiling*>(kernelInfo_.GetTilingHostAddr());
+            const bool paired = PairShortHermitianRows(p, cube, static_cast<int>(blocks), tiling);
+            real.stageModes = C2RStageModes(tiling, tiling.rowsPerAivTile, paired);
+            // Lower offsets already encode C2C ordered stores and cached weights.
+            cubeOffset = 10000;
+        }
+        const int key = cubeTail ? cube.TilingKey() + cubeOffset : vecKey;
         kernelInfo_.SetTilingId(C2CWholeKernelKey(key, whole, ordered));
         kernelInfo_.SetLocalMemorySize(0);
         kernelInfo_.GetScratchSizes() = {0};
@@ -127,6 +153,13 @@ public:
 class FftCubeTailKernel : public FftMixedCommonKernel {
 public:
     using FftMixedCommonKernel::FftMixedCommonKernel;
+    uint64_t GetTilingSize(const LaunchParam& launch) const override
+    {
+        const auto& p = AnyCast<FftMixedCommon>(launch.GetParam());
+        if (UsesStandaloneC2RStages(p))
+            return sizeof(C2RCubeTiling);
+        return p.pass == MixedCommonPass::Complex ? sizeof(C2CFusedTiling) : sizeof(MixedCommonTiling);
+    }
 };
 REG_KERNEL_BASE(FftCubeTailKernel);
 REG_OPERATION(FftMixedCommonOperation);

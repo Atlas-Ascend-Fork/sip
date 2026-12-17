@@ -205,7 +205,7 @@ void getC2RCore(std::optional<FFTCoreType>& coreTypeOpt, int radix, unsigned nDo
     } else {
         ASDSIP_LOG(DEBUG) << "C2RCore backward.";
     }
-
+    // On A5 only the ops-fft compatibility path reaches this legacy selector.
     if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_910B) {
         if (nDoing <= K_N_FFT_1024) {
             coreTypeOpt = FFTCoreType::kDftC2R;
@@ -667,6 +667,19 @@ static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdF
                                                           bool preferLongDecomposition = false);
 static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward);
 
+static std::unique_ptr<FftOperation> MakeDecomposedReal(int n, int rows, bool c2r, bool forward)
+{
+    const auto chirp = c2r ? fft1d::PlanC2RChirp(n) : OpParam::FftC2CDecompose{};
+    std::unique_ptr<FftOperation> op;
+    if (chirp.Valid())
+        op = std::make_unique<FftC2CDecomposeCore>(chirp, rows, forward, MakeChildC2C);
+    else
+        op = std::make_unique<FftRealDecomposeCore>(n, rows, !c2r, forward, MakeChildC2C);
+    if (!op->init())
+        throw std::runtime_error("Cannot initialize A5 real FFT decomposition");
+    return op;
+}
+
 void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, bool preferLongDecomposition = false)
 {
     if (plan.fftSizes.size() <= static_cast<size_t>(dim) || plan.fftStrides.size() <= static_cast<size_t>(dim)) {
@@ -712,20 +725,23 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
     const bool regBaseAxis = complex2dAxis && fftSize >= 32 && fftSize <= 8192 && (fftSize & (fftSize - 1)) == 0;
     const bool realRegBase = mixedPass > 0 && realRoute == RealRoute::RegBase;
     const bool realMixedAxis = mixedPass > 0 && realRoute == RealRoute::Mixed;
+    // Only DC and Nyquist exist at N <= 2. Their real output is sign independent.
+    const bool mixedInverse = !plan.isForward() || (kind == fft1d::Kind::C2R && fftSize <= 2);
     const bool allowCube = plan.fftType == asdFftType::ASCEND_FFT_C2C || complex2dAxis || realMixedAxis ||
-                           (plan.fftSizes.size() == 1 && realPlan && OpParam::RealMixedLength(fftSize));
-    const OpParam::FftMixedCommon axisParam{fftSize,       batchSize, pass, !plan.isForward(),
+                           (plan.fftSizes.size() == 1 && realPlan &&
+                            OpParam::RealMixedLength(fftSize, kind == fft1d::Kind::C2R && mixedInverse));
+    const OpParam::FftMixedCommon axisParam{fftSize,       batchSize, pass, mixedInverse,
                                             complex2dAxis, allowCube, true, realMixedAxis};
     if ((((complex2dAxis && !regBaseAxis) || realMixedAxis) && OpParam::ValidMixedCommon(axisParam)) ||
         (plan.fftSizes.size() == 1 && !UseOpsFftKernelBackend() &&
-         fft1d::CommonMixedEligible(fftSize, batchSize, mixedPass, !plan.isForward(), ascend950, fftStride == 1,
+         fft1d::CommonMixedEligible(fftSize, batchSize, mixedPass, mixedInverse, ascend950, fftStride == 1,
                                     allowCube))) {
         auto core = std::make_unique<FftMixedCommonCore>(axisParam);
         if (core->init()) {
             plan.steps.push_back(PlanStep{std::move(core)});
             return;
         }
-        ASDSIP_LOG(WARN) << "Common mixed FFT unavailable; using original route. N=" << fftSize;
+        ASDSIP_LOG(WARN) << "Common mixed FFT unavailable. N=" << fftSize;
     }
     int config = 0;
     if (plan.fftSizes.size() == 1) {
@@ -760,19 +776,17 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
             plan.steps.push_back(PlanStep{std::move(core)});
             return;
         }
-        // Capability/initialization rejection must not remove the original route.
-        // Exceptions still propagate to the public API's existing error handling.
-        ASDSIP_LOG(WARN) << "Optimized FFT axis unavailable; using original route. N=" << fftSize;
+        ASDSIP_LOG(WARN) << "Optimized FFT axis unavailable. N=" << fftSize;
     }
     if (ascend950 && fftStride == 1 && !UseOpsFftKernelBackend()) {
         const int rows = static_cast<int>(batchSize);
         const bool forward = plan.isForward();
         const bool c2r = fftType == ASCEND_FFT_C2R;
-        const bool realAxis = c2r || fftType == ASCEND_FFT_R2C;
-        const bool missingReal = realAxis && fft::a5::NeedsRealDecomposition(fftSize, rows, c2r);
-        // Keep optimized multi-axis plans above. All remaining contiguous complex
-        // axes use exactly the same planner as an independent 1D transform.
-        if (plan.fftSizes.size() > 1 && (missingReal || fftType == ASCEND_FFT_C2C)) {
+        const bool r2c = fftType == ASCEND_FFT_R2C;
+        const bool missingR2C = r2c && fft::a5::NeedsRealDecomposition(fftSize, rows, false);
+        // After the optimized multi-axis passes, plan each remaining C2R
+        // and C2C axis as an independent contiguous transform.
+        if (plan.fftSizes.size() > 1 && (c2r || missingR2C || fftType == ASCEND_FFT_C2C)) {
             // Transposes have made this axis contiguous. Use the same row count, type and sign as the parent pass.
             plan.steps.push_back(PlanStep{MakeContiguous1DAxis(fftSize, rows, fftType, forward)});
             const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
@@ -780,12 +794,16 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
                 std::cerr << "ASDSIP_1D_AXIS_FALLBACK dim=" << dim << " N=" << fftSize << " rows=" << rows << '\n';
             return;
         }
-        if (missingReal || (realAxis && preferLongDecomposition && c2r != forward &&
-                            fft::a5::UseRealDecomposition(fftSize, rows, c2r, true))) {
-            auto op = std::make_unique<FftRealDecomposeCore>(fftSize, rows, !c2r, forward, MakeChildC2C);
-            if (!op->init())
-                throw std::runtime_error("Cannot initialize A5 real FFT decomposition");
-            plan.steps.push_back(PlanStep{std::move(op)});
+        const bool forceReal = preferLongDecomposition && ((c2r && !forward) || (r2c && forward));
+        if (c2r && fft::a5::SupportsC2RRegBase(fftSize, rows) &&
+            !fft::a5::UseRealDecomposition(fftSize, rows, true, forceReal)) {
+            plan.steps.push_back(
+                PlanStep{InitFftOpPtr(FFTCoreType::kFftC2RRegBase, 1, fftSize, 1, rows, fftType, forward, plan)});
+            return;
+        }
+        // No contiguous internal C2R axis reaches the legacy radix selector.
+        if (c2r || missingR2C || (r2c && forceReal && fft::a5::UseRealDecomposition(fftSize, rows, false, true))) {
+            plan.steps.push_back(PlanStep{MakeDecomposedReal(fftSize, rows, c2r, forward)});
             return;
         }
         if (fftType == ASCEND_FFT_C2C) {

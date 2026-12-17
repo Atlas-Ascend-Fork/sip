@@ -59,12 +59,17 @@ inline RealRoute SelectReal(int64_t n, int64_t batch, bool c2r)
     return SupportsRealStockham(n, batch) ? RealRoute::Stockham : RealRoute::Existing;
 }
 
+// Native contiguous C2R keeps RegBase for supported binary lengths even
+// at large batch. SelectReal also serves legacy backends.
+inline bool SupportsC2RRegBase(int n, int batch) { return batch > 0 && n >= 32 && n <= 131072 && (n & (n - 1)) == 0; }
+
 inline bool NeedsRealDecomposition(int n, int batch, bool c2r)
 {
-    if (n < 1 || batch < 1 || SelectReal(n, batch, c2r) != RealRoute::Existing)
+    if (c2r)
+        return n > 8192 && batch > 0 && !SupportsC2RRegBase(n, batch);
+    if (n < 1 || batch < 1 || SelectReal(n, batch, false) != RealRoute::Existing)
         return false;
-    // Preserve executable Arch35 stages. Other lengths previously reached an
-    // unsupported Arch35 stage or a dense kAny plan that can fail at execution.
+    // R2C retains its existing radix policy.
     int remaining = n % 2 ? n : n / 2;
     while (remaining > 1) {
         const int radix = Arch35RealRadix(remaining);

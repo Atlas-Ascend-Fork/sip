@@ -66,22 +66,27 @@ target_include_directories(fft_core PRIVATE ${PROJECT_SOURCE_DIR}/ops/fft/c2c/ff
 if(TARGET ascendc_cpp_fft_cube_tail_ascend950)
     find_program(C2C_BISHENG bisheng HINTS "$ENV{ASCEND_HOME_PATH}/compiler/ccec_compiler/bin")
     if(NOT C2C_BISHENG)
-        message(FATAL_ERROR "The Ascend950 C2C kernels require the CANN bisheng compiler")
+        message(FATAL_ERROR "The Ascend950 split FFT kernels require the CANN bisheng compiler")
     endif()
     set(c2c_kernel_dir "${PROJECT_SOURCE_DIR}/ops/fft/common/mixed/kernel")
     set(c2c_include_dir "${PROJECT_SOURCE_DIR}/ops/include")
     file(GLOB c2c_headers CONFIGURE_DEPENDS "${c2c_kernel_dir}/*.h" "${c2c_include_dir}/params/fft_*.h")
-    foreach(width 0 16 32 48 64)
-        set(obj "${CMAKE_CURRENT_BINARY_DIR}/fft_c2c_split_${width}.o")
-        add_custom_command(OUTPUT "${obj}"
-            COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC
-                    -DSPLIT_KIND=${width} "-I${c2c_include_dir}" "-I${c2c_kernel_dir}"
-                    -c "${c2c_kernel_dir}/row_split.asc" -o "${obj}"
-            DEPENDS "${c2c_kernel_dir}/row_split.asc" ${c2c_headers}
-            VERBATIM)
-        set_source_files_properties("${obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
-        target_sources(fft_core PRIVATE "${obj}")
-    endforeach()
+    function(add_fft_split_kernels kind source)
+        foreach(variant IN LISTS ARGN)
+            set(obj "${CMAKE_CURRENT_BINARY_DIR}/fft_${kind}_split_${variant}.o")
+            add_custom_command(OUTPUT "${obj}"
+                COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC
+                        -DSPLIT_KIND=${variant} "-I${c2c_include_dir}" "-I${c2c_kernel_dir}"
+                        -c "${c2c_kernel_dir}/${source}" -o "${obj}"
+                DEPENDS "${c2c_kernel_dir}/${source}" ${c2c_headers}
+                VERBATIM)
+            set_source_files_properties("${obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+            target_sources(fft_core PRIVATE "${obj}")
+        endforeach()
+    endfunction()
+    add_fft_split_kernels(c2c row_split.asc 0 16 32 48 64)
+    # C2R variants 0, 1 and 2 build the dispatcher, output and prefix respectively.
+    add_fft_split_kernels(c2r c2r_split.asc 0 1 2 16 32 48 64)
     set(dynamic_prefix_obj "${CMAKE_CURRENT_BINARY_DIR}/fft_c2c_dynamic_prefix.o")
     add_custom_command(OUTPUT "${dynamic_prefix_obj}"
         COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC

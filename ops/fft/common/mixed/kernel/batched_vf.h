@@ -10,14 +10,18 @@
 
 #pragma once
 namespace fft_mixed {
-template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0>
+template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0,
+          bool FirstStage = false>
 __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* allSrc, __ubuf__ float* allDst,
                                                                __ubuf__ float* roots, int size, int rootN,
-                                                               int dynamicRadix, int prev, int rows, int rowStride)
+                                                               int dynamicRadix, int stagePrev, int rows, int rowStride)
 {
+    const int prev = FirstStage ? 1 : stagePrev;
     const int radix = FixedRadix > 0 ? FixedRadix : dynamicRadix;
     const int half = radix / 2;
     const int part = size / radix;
+    // Final Stockham stage spans a single group. No quotient or remainder is needed.
+    const bool last = SkipFirstTwiddle && prev == part;
     const int outerStep = rootN / (prev * radix);
     const int innerStep = rootN / radix;
     // Planar mode writes rotated sums/differences into the other row buffer.
@@ -52,7 +56,7 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* a
             br = src[b];
             bi = src[b + 1];
         } else {
-            const int twist = (butterfly % prev) * outerStep;
+            const int twist = (last ? butterfly : butterfly % prev) * outerStep;
             const int wa = 2 * p * twist;
             const int wb = 2 * mirror * twist;
             ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
@@ -79,7 +83,7 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* a
         auto* result = Planar ? src : dst;
         const int q = TwoFrequencies ? (work / part) * half : work / part;
         const int butterfly = work % part;
-        const int output = (butterfly / prev) * (prev * radix) + butterfly % prev;
+        const int output = last ? butterfly : (butterfly / prev) * (prev * radix) + butterfly % prev;
         float evenRe = values[elementStride * butterfly];
         float evenIm = values[elementStride * butterfly + componentStride];
         if (q == 0) {
@@ -126,7 +130,7 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* a
             auto* result = Planar ? src : dst;
             const int q = 1 + 2 * (work / part);
             const int butterfly = work % part;
-            const int output = (butterfly / prev) * (prev * radix) + butterfly % prev;
+            const int output = last ? butterfly : (butterfly / prev) * (prev * radix) + butterfly % prev;
             const float dcRe = values[elementStride * butterfly];
             const float dcIm = values[elementStride * butterfly + componentStride];
             float evenRe[2] = {dcRe, dcRe}, evenIm[2] = {dcIm, dcIm};
@@ -162,8 +166,9 @@ __simt_vf__ __launch_bounds__(256) inline void BatchedOddStage(__ubuf__ float* a
         }
     }
 }
+template <bool inverse>
 __simt_vf__ __launch_bounds__(256) inline void BatchedRealBoundary(__ubuf__ float* allSrc, __ubuf__ float* allDst,
-                                                                   __ubuf__ float* roots, int n, bool inverse, int rows,
+                                                                   __ubuf__ float* roots, int n, int rows,
                                                                    int rowStride)
 {
     const int m = n / 2;

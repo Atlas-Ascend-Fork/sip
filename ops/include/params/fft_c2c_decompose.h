@@ -24,7 +24,9 @@ enum class DecomposePass : int32_t {
     PackReal,
     EmitHalfSpectrum,
     ExpandHalfSpectrum,
-    UnpackReal
+    UnpackReal,
+    ExpandChirp,
+    UnpackChirp
 };
 
 // Complex passes operate on a contiguous group of rows. Coefficients are shared.
@@ -35,7 +37,10 @@ struct FftC2CDecompose {
     int32_t rows = 1;
 
     bool RealInput() const { return pass == DecomposePass::PackReal; }
-    bool RealOutput() const { return pass == DecomposePass::UnpackReal; }
+    bool RealOutput() const { return pass == DecomposePass::UnpackReal || pass == DecomposePass::UnpackChirp; }
+    bool RealChirp() const { return pass == DecomposePass::ExpandChirp || pass == DecomposePass::UnpackChirp; }
+    // In a fused boundary n is the public real length and inner is the convolution length.
+    int ChirpLength() const { return RealChirp() && n % 2 == 0 ? n / 2 : n; }
 
     bool Valid() const
     {
@@ -53,11 +58,18 @@ struct FftC2CDecompose {
             case DecomposePass::MultiplySpectrum:
             case DecomposePass::ExtractChirp:
                 return factor == 0 && (inner & (inner - 1)) == 0 && inner >= 2LL * n - 1;
+            case DecomposePass::ExpandChirp:
+            case DecomposePass::UnpackChirp:
+                return factor == 0 && n <= (1 << 27) && inner <= (1 << 28) && (inner & (inner - 1)) == 0 &&
+                       inner >= 2LL * ChirpLength() - 1;
             case DecomposePass::PackReal:
             case DecomposePass::EmitHalfSpectrum:
+                if (rows != 1)
+                    return false;
+                [[fallthrough]];
             case DecomposePass::ExpandHalfSpectrum:
             case DecomposePass::UnpackReal:
-                return rows == 1 && factor == 0 && n <= (1 << 27) && inner == (n % 2 ? n : n / 2);
+                return factor == 0 && n <= (1 << 27) && inner == (n % 2 ? n : n / 2);
         }
         return false;
     }
@@ -76,22 +88,24 @@ struct FftC2CDecompose {
     }
     int InputLength() const
     {
-        if (pass == DecomposePass::ExpandHalfSpectrum)
-            return n / 2 + 1;
+        if (pass == DecomposePass::ExpandHalfSpectrum || pass == DecomposePass::ExpandChirp)
+            return rows * (n / 2 + 1);
         if (pass == DecomposePass::EmitHalfSpectrum || RealOutput())
-            return inner;
+            return rows * inner;
         return rows * (pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::ExtractChirp ? inner : n);
     }
     int OutputLength() const
     {
         if (pass == DecomposePass::EmitHalfSpectrum)
             return n / 2 + 1;
-        if (RealInput() || pass == DecomposePass::ExpandHalfSpectrum)
-            return inner;
+        if (RealInput() || pass == DecomposePass::ExpandHalfSpectrum || pass == DecomposePass::ExpandChirp)
+            return rows * inner;
         return rows * (pass == DecomposePass::MultiplySpectrum || pass == DecomposePass::PadChirp ? inner : n);
     }
     int CoefficientLength() const
     {
+        if (RealChirp())
+            return n; // K chirp values plus K boundary roots for even lengths.
         if (pass == DecomposePass::EmitHalfSpectrum || pass == DecomposePass::ExpandHalfSpectrum)
             return n % 2 ? 1 : inner;
         if (RealInput() || RealOutput())

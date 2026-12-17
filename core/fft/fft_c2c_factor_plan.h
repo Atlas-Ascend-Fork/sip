@@ -156,4 +156,17 @@ inline OpParam::FftC2CDecompose PlanC2CDecomposition(int n, const std::vector<in
                                             c2c_detail::CompositeFactor(n, primes, batch, inverse, cores);
     return {OpParam::DecomposePass::Transpose, n, factor, n / factor};
 }
+
+// Fuse only a top-level Bluestein child. Composite children keep their
+// regular decomposition even when a deeper stage uses a chirp.
+inline OpParam::FftC2CDecompose PlanC2RChirp(int n)
+{
+    if (n < 3 || n > (1 << 27))
+        return {};
+    const int k = OpParam::RealFftSize(n);
+    if (DirectC2C(k, 1) || OpParam::LargestPrimeFactor(k) != k)
+        return {};
+    const auto child = PlanC2CDecomposition(k, {k});
+    return {OpParam::DecomposePass::ExpandChirp, n, 0, child.inner};
+}
 } // namespace AsdSip::fft1d

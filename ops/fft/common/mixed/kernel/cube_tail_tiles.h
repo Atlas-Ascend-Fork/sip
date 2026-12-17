@@ -14,7 +14,27 @@ using Tiling = AsdSip::OpParam::MixedCommonTiling;
 using namespace AscendC;
 // Each AIV owns one half of the rows of both cosine and sine products.
 constexpr FixpipeConfig dnUb = {CO2Layout::COLUMN_MAJOR, true};
-template <int J, int T, bool SaveOrigin = false, bool PreTwisted = false>
+// A whole odd C2R row only consumes the real part of the inverse transform.
+// Use the second half of each AIV's fragment for another J prefix lanes.
+template <int J>
+__aicore__ inline bool PairRealLanes(const __gm__ Tiling* t, int prefix, int tileRows)
+{
+    return t->pass == 2 && (t->n & 1) && tileRows == 1 && prefix > J && !t->realCubePipeline;
+}
+// Keep residues 0..Q/2 in each of the P rows. The source is a half spectrum.
+__simt_vf__ __launch_bounds__(256) inline void GatherOddPrefix(__ubuf__ float* src, __ubuf__ float* dst, int n, int q,
+                                                               int size)
+{
+    const int cols = q / 2 + 1;
+    for (int i = threadIdx.x; i < size; i += 256) {
+        const int k = (i / cols) * q + i % cols;
+        const int j = k <= n / 2 ? k : n - k;
+        dst[2 * i] = src[2 * j];
+        dst[2 * i + 1] = k == 0 ? 0.f : (k == j ? src[2 * j + 1] : -src[2 * j + 1]);
+    }
+}
+template <int J, int T, bool SaveOrigin = false, bool PreTwisted = false, bool RealPairs = false,
+          bool HalfPrefix = false>
 __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ float* roots, __ubuf__ float* packed,
                                                     int group, int block, int prefix, int Q, int rows, int rowStride,
                                                     int rootStep, __ubuf__ float* origin)
@@ -32,8 +52,9 @@ __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ 
             origin[2 * lane + 1] = y[pos + 1];
         }
     }
-    for (int i = threadIdx.x; i < J * T; i += 256) {
-        int j = i % J, k = i / J, p = block * T + k + 1, lane = group * J + j;
+    constexpr int lanes = RealPairs ? MH : J;
+    for (int i = threadIdx.x; i < lanes * T; i += 256) {
+        int j = i % lanes, k = i / lanes, p = block * T + k + 1, lane = group * lanes + j;
         float sr = 0, si = 0, dr = 0, di = 0;
         if (p <= H && lane < rows * prefix) {
             const int row = rows == 1 ? 0 : lane / prefix, u = lane - row * prefix;
@@ -43,15 +64,26 @@ __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ 
             if constexpr (PreTwisted) {
                 lr = src[l];
                 li = src[l + 1];
-                mr = src[m];
-                mi = src[m + 1];
+                if constexpr (HalfPrefix) {
+                    mr = lr;
+                    mi = -li;
+                } else {
+                    mr = src[m];
+                    mi = src[m + 1];
+                }
             } else {
                 // Packed even real rows use every second root; full-length FFTs use every root.
                 int w = 2 * rootStep * p * u, v = 2 * rootStep * (Q - p) * u;
                 lr = src[l] * roots[w] - src[l + 1] * roots[w + 1];
                 li = src[l] * roots[w + 1] + src[l + 1] * roots[w];
-                mr = src[m] * roots[v] - src[m + 1] * roots[v + 1];
-                mi = src[m] * roots[v + 1] + src[m + 1] * roots[v];
+                if constexpr (HalfPrefix) {
+                    // After the crossing twiddle Z[Q-p,u] = conj(Z[p,u]).
+                    mr = lr;
+                    mi = -li;
+                } else {
+                    mr = src[m] * roots[v] - src[m + 1] * roots[v + 1];
+                    mi = src[m] * roots[v + 1] + src[m + 1] * roots[v];
+                }
             }
             sr = lr + mr;
             si = li + mi;
@@ -60,11 +92,15 @@ __simt_vf__ __launch_bounds__(256) inline void Pack(__ubuf__ float* y, __ubuf__ 
         }
         // L0A expects a 16-row by 8-column inner block, with real lanes first.
         int real = (j / 16) * 16 * T + (k / 8) * 128 + (j % 16) * 8 + k % 8;
-        int imag = ((J + j) / 16) * 16 * T + (k / 8) * 128 + ((J + j) % 16) * 8 + k % 8;
         packed[real] = sr;
-        packed[imag] = si;
-        packed[fragment + real] = dr;
-        packed[fragment + imag] = di;
+        if constexpr (RealPairs) {
+            packed[fragment + real] = di;
+        } else {
+            int imag = ((J + j) / 16) * 16 * T + (k / 8) * 128 + ((J + j) % 16) * 8 + k % 8;
+            packed[imag] = si;
+            packed[fragment + real] = dr;
+            packed[fragment + imag] = di;
+        }
     }
 }
 // Reuse the already twisted pair sums. For these plans each K block is full and every
@@ -86,20 +122,32 @@ __simt_vf__ __launch_bounds__(256) inline void ReduceDc(__ubuf__ float* packed, 
         dst[idx] = acc;
     }
 }
-template <int J, int T, bool CompactOrigin = false>
+template <int J, int T, bool CompactOrigin = false, bool RealOutput = false, bool RealPairs = false>
 __simt_vf__ __launch_bounds__(256) inline void Restore(__ubuf__ float* even, __ubuf__ float* odd, __ubuf__ float* y,
                                                        __ubuf__ float* x, int group, int block, int prefix, int Q,
                                                        int rows, int rowStride)
 {
     constexpr int MH = 2 * J;
     const int H = Q / 2;
-    for (int i = threadIdx.x; i < J * T; i += 256) {
-        int j = i % J, q = block * T + i / J, lane = group * J + j, pos = (i / J) * MH + j;
+    constexpr int lanes = RealPairs ? MH : J;
+    for (int i = threadIdx.x; i < lanes * T; i += 256) {
+        int j = i % lanes, q = block * T + i / lanes, lane = group * lanes + j, pos = (i / lanes) * MH + j;
         if (q > H || lane >= rows * prefix)
             continue;
         const int row = rows == 1 ? 0 : lane / prefix, u = lane - row * prefix;
         auto* src = y + row * (CompactOrigin ? 2 * prefix : rowStride);
         auto* dst = x + row * rowStride;
+        if constexpr (RealOutput) {
+            const float re = src[2 * u] + even[pos];
+            if (q == H) {
+                dst[u] = re;
+            } else {
+                const float delta = odd[pos + (RealPairs ? 0 : J)];
+                dst[(q + 1) * prefix + u] = re + delta;
+                dst[(Q - 1 - q) * prefix + u] = re - delta;
+            }
+            continue;
+        }
         float re = src[2 * u] + even[pos], im = src[2 * u + 1] + even[pos + J];
         // The extra cosine column sums the pairs for DC.
         if (q == H) {
@@ -113,6 +161,18 @@ __simt_vf__ __launch_bounds__(256) inline void Restore(__ubuf__ float* even, __u
         dst[l] = re - odd[pos + J];
         dst[l + 1] = im + odd[pos];
     }
+}
+template <int J, int T, bool CompactOrigin = false>
+__aicore__ inline void RestoreOutput(bool realOutput, __ubuf__ float* even, __ubuf__ float* odd, __ubuf__ float* origin,
+                                     __ubuf__ float* result, int group, int block, int prefix, int q, int rows,
+                                     int stride)
+{
+    if (realOutput)
+        asc_vf_call<Restore<J, T, CompactOrigin, true>>(dim3(256), even, odd, origin, result, group, block, prefix, q,
+                                                        rows, stride);
+    else
+        asc_vf_call<Restore<J, T, CompactOrigin>>(dim3(256), even, odd, origin, result, group, block, prefix, q, rows,
+                                                  stride);
 }
 __aicore__ inline int InputOffset(int slot, int k, int stage, int sub, int KB, int fragment)
 {
@@ -141,7 +201,7 @@ __aicore__ inline void LoadInput(LocalTensor<float> a0, int slot, int k, int sta
         LoadData(a0[i * 128], a1[i * 16 * T], LoadData2dParams(0, T / 8, 1, 0, M / 16 - 1, false, inc));
 }
 template <int J, int T, bool StageRows = false, bool Preplanned = false, bool C2CResidentWeights = false,
-          bool GroupPipeline = false, bool CacheWeights = false>
+          bool GroupPipeline = false, bool CacheWeights = false, bool CacheC2R = false, bool WholeC2R = false>
 __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
                             const __gm__ AsdSip::OpParam::C2CFusedSchedule* schedule = nullptr)
 {
@@ -153,7 +213,10 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
                          StageRows    ? t->rowsPerAivTile :
                          t->pass == 0 ? 1 :
                                         t->rowsPerAivTile;
-    const int groups = Preplanned ? schedule->groups : (tileRows * prefix + J - 1) / J;
+    const bool realPairs = CacheC2R && !Preplanned && PairRealLanes<J>(t, prefix, tileRows);
+    const int groups = Preplanned ? schedule->groups :
+                       realPairs  ? (prefix + 2 * J - 1) / (2 * J) :
+                                    (tileRows * prefix + J - 1) / J;
     const int KB = t->kBlocks, NB = t->outBlocks, batch = t->rows, rowGroup = t->rowGroup;
     const int rootFloats = Preplanned ? schedule->rootFloats : (2 * N + 511) / 512 * 512;
     const int rowFloats = Preplanned ? schedule->stride : packedReal ? (N + 128 + 511) / 512 * 512 : rootFloats;
@@ -161,13 +224,16 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
     GlobalTensor<float> weights;
     weights.SetGlobalBuffer(wg);
     const int weightStart = CacheWeights ? InputOffset(2, 0, 0, 0, KB, fragment) : 128 * 1024;
-    const int weightTiles = CacheWeights ? 2 * NB * KB : 1;
-    LocalTensor<float> b1(TPosition::B1, weightStart, weightTiles * T * T);
+    constexpr int weightCapacity = 128 * 1024 / sizeof(float);
+    const int weightTiles = 2 * NB * KB;
+    LocalTensor<float> b1(TPosition::B1, weightStart,
+                          CacheC2R ? weightCapacity : (CacheWeights ? weightTiles : 1) * T * T);
     constexpr int weightStride = 4096; // One L0B slot, as in the direct C2C kernel.
     static_assert(T * T <= weightStride);
     LocalTensor<float> b0(TPosition::B2, 0, 2 * weightStride);
     constexpr int inputFloats = M * T;
-    LocalTensor<float> a0(TPosition::A2, 0, CacheWeights ? 64 * 1024 / sizeof(float) : inputFloats);
+    constexpr int l0aFloats = 64 * 1024 / sizeof(float);
+    LocalTensor<float> a0(TPosition::A2, 0, CacheWeights || CacheC2R ? l0aFloats : inputFloats);
     LocalTensor<float> c(TPosition::CO1, 0, M * T);
     SetLoadDataPaddingValue<float>(0);
     SetAtomicNone();
@@ -175,7 +241,24 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
     const bool groupPipeline = GroupPipeline && t->pass == 0 && KB == 1 && NB == 1;
     // Weight residency does not enable the real-only cross-row protocol for C2C.
     const bool pipeline = t->pass != 0 && residentWeights && groups == 1 && t->realCubePipeline;
-    if constexpr (CacheWeights) {
+    int ordinal = 0;
+    const int firstPair = Preplanned ? schedule->blocks[GetBlockIdx()].start : 2 * GetBlockIdx() * rowGroup;
+    const int pairStep = Preplanned ? schedule->pairStep : 2 * GetBlockNum() * rowGroup;
+    // All output columns of the current group use the same two sets of K inputs.
+    // Keep each panel until the next group, even on AICs with only one group.
+    const bool reuseInput = CacheC2R && NB > 1 && KB <= l0aFloats / (2 * inputFloats);
+    const bool reuse = groups > 1 || batch - firstPair > pairStep ||
+                       (tileRows < rowGroup && batch - firstPair > tileRows);
+    // L1 holds both stages. L0B only needs the K panels of one stage and output block.
+    const bool weightsFit = weightTiles <= weightCapacity / (T * T);
+    // For a real tail, NB >= KB. Three K blocks need at least 2 * 3 * 3 weight tiles.
+    // Keep one- and two-block tails and split kernels on the original loop.
+    constexpr int minBlocks = 3;
+    constexpr bool canBatch = WholeC2R && 2 * minBlocks * minBlocks * T * T <= weightCapacity;
+    const bool batchK = canBatch && reuseInput && KB >= minBlocks && NB >= KB && KB <= 2 * weightStride / (T * T) &&
+                        weightsFit;
+    const bool cacheBlocked = CacheC2R && !residentWeights && (reuse || batchK) && weightsFit;
+    if (CacheWeights || cacheBlocked) {
         // Tiles are already consecutive in [stage, output block, K block] order.
         DataCopy(b1, weights, Nd2NzParams(weightTiles * (T / 16), 16, T, 16 * T, T, 16, 1, 16 * T));
         PipeBarrier<PIPE_ALL>();
@@ -185,9 +268,6 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
             PipeBarrier<PIPE_ALL>();
         }
     }
-    int ordinal = 0;
-    const int firstPair = Preplanned ? schedule->blocks[GetBlockIdx()].start : 2 * GetBlockIdx() * rowGroup;
-    const int pairStep = Preplanned ? schedule->pairStep : 2 * GetBlockNum() * rowGroup;
     for (int pair = firstPair; pair < batch; pair += pairStep) {
         for (int inner = 0; inner < rowGroup && pair + inner < batch; inner += tileRows, ++ordinal) {
             for (int g = 0; g < groups; ++g) {
@@ -200,7 +280,7 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
                     if (n >= 2)
                         CrossCoreWaitFlag<2, PIPE_FIX>(10 + n % 2);
                     for (int stage = 0; stage < 2; ++stage) {
-                        if constexpr (CacheWeights) {
+                        if (CacheWeights || batchK) {
                             // L0A is indexed by (stage, k) and is valid for all output blocks.
                             // L0B holds just this output block and stage, one tile per k.
                             const int aStart = stage * KB * inputFloats;
@@ -219,11 +299,16 @@ __aicore__ inline void Cube(__gm__ float* wg, const __gm__ Tiling* t,
                             for (int k = 0; k < KB; ++k) {
                                 if (!residentWeights) {
                                     const int offset = ((stage * NB + n) * KB + k) * T * T;
-                                    LoadWeightTile<T>(b0, b1, weights[offset]);
+                                    if (cacheBlocked)
+                                        MoveWeightToL0B<T>(b0, b1[offset]);
+                                    else
+                                        LoadWeightTile<T>(b0, b1, weights[offset]);
                                 }
-                                LoadInput<J, T>(a0, inputSlot, k, stage, KB);
+                                const int aOffset = reuseInput ? (stage * KB + k) * inputFloats : 0;
+                                if (!reuseInput || n == 0)
+                                    LoadInput<J, T>(a0[aOffset], inputSlot, k, stage, KB);
                                 PipeBarrier<PIPE_ALL>();
-                                Mmad(c, a0, b0[residentWeights ? stage * weightStride : 0],
+                                Mmad(c, a0[aOffset], b0[residentWeights ? stage * weightStride : 0],
                                      MmadParams(M, T, T, 0, false, k == 0));
                                 PipeBarrier<PIPE_ALL>();
                             }
@@ -282,7 +367,7 @@ __aicore__ inline void WriteTile(__gm__ float* output, __ubuf__ float* data, __u
     } else if (t->pass == 1) {
         // Restore every mirrored frequency before the real-spectrum conversion.
         const int n = t->n;
-        asc_vf_call<fft_mixed::BatchedRealBoundary>(dim3(256), data, scratch, roots, n, false, tileRows, rowFloats);
+        asc_vf_call<fft_mixed::BatchedRealBoundary<false>>(dim3(256), data, scratch, roots, n, tileRows, rowFloats);
         PipeBarrier<PIPE_ALL>();
         data = scratch;
     }
@@ -379,7 +464,7 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
                 if (oddReal)
                     asc_vf_call<fft_mixed::OddRealBoundary<true>>(dim3(256), x, y, N, pass, tileRows, rowFloats);
                 else
-                    asc_vf_call<fft_mixed::BatchedRealBoundary>(dim3(256), x, y, roots, N, true, tileRows, rowFloats);
+                    asc_vf_call<fft_mixed::BatchedRealBoundary<true>>(dim3(256), x, y, roots, N, tileRows, rowFloats);
                 PipeBarrier<PIPE_ALL>();
                 source = y;
                 scratch = x;

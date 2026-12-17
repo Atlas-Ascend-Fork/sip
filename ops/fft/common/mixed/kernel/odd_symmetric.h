@@ -14,14 +14,18 @@ namespace fft_mixed {
 // One 256-thread VF owns the row. For each butterfly, use its two input
 // slots p and radix-p to store the sum and difference of the rotated inputs.
 // This is valid for complex inputs and for odd composite groups as well.
-template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0>
+template <bool TwoFrequencies, bool Planar = false, bool SkipFirstTwiddle = false, int FixedRadix = 0,
+          bool FirstStage = false>
 __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float* src, __ubuf__ float* dst,
                                                                  __ubuf__ float* roots, int size, int rootN,
-                                                                 int dynamicRadix, int prev)
+                                                                 int dynamicRadix, int stagePrev)
 {
+    const int prev = FirstStage ? 1 : stagePrev;
     const int radix = FixedRadix > 0 ? FixedRadix : dynamicRadix;
     const int half = radix / 2;
     const int part = size / radix;
+    // Final Stockham stage spans a single group. No quotient or remainder is needed.
+    const bool last = SkipFirstTwiddle && prev == part;
     const int outerStep = rootN / (prev * radix);
     const int innerStep = rootN / radix;
     // Planar mode writes rotated sums/differences into the other row buffer.
@@ -52,7 +56,7 @@ __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float*
             br = src[b];
             bi = src[b + 1];
         } else {
-            const int twist = (butterfly % prev) * outerStep;
+            const int twist = (last ? butterfly : butterfly % prev) * outerStep;
             const int wa = 2 * p * twist;
             const int wb = 2 * mirror * twist;
             ar = src[a] * roots[wa] - src[a + 1] * roots[wa + 1];
@@ -74,7 +78,7 @@ __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float*
     for (int work = threadIdx.x; work < singles * part; work += 256) {
         const int q = TwoFrequencies ? (work / part) * half : work / part;
         const int butterfly = work % part;
-        const int output = (butterfly / prev) * (prev * radix) + butterfly % prev;
+        const int output = last ? butterfly : (butterfly / prev) * (prev * radix) + butterfly % prev;
         float evenRe = values[elementStride * butterfly];
         float evenIm = values[elementStride * butterfly + componentStride];
         if (q == 0) {
@@ -116,7 +120,7 @@ __simt_vf__ __launch_bounds__(256) inline void OddSymmetricStage(__ubuf__ float*
         for (int work = threadIdx.x; work < (half / 2) * part; work += 256) {
             const int q = 1 + 2 * (work / part);
             const int butterfly = work % part;
-            const int output = (butterfly / prev) * (prev * radix) + butterfly % prev;
+            const int output = last ? butterfly : (butterfly / prev) * (prev * radix) + butterfly % prev;
             const float dcRe = values[elementStride * butterfly];
             const float dcIm = values[elementStride * butterfly + componentStride];
             float evenRe[2] = {dcRe, dcRe}, evenIm[2] = {dcIm, dcIm};

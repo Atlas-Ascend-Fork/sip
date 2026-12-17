@@ -184,18 +184,25 @@ struct FftC2CDecomposeCore::Impl {
     }
     void BuildBluestein()
     {
-        const int n = shape.n, inner = shape.inner;
+        const int n = shape.ChirpLength(), inner = shape.inner;
         std::vector<Complex> chirp(n);
         const double scale = (forward ? -PI : PI) / n;
         for (int k = 0; k < n; ++k) {
             const double phase = scale * (int64_t(k) * k % (2LL * n));
             chirp[k] = {static_cast<float>(std::cos(phase)), static_cast<float>(std::sin(phase))};
         }
-        coefficients = Upload(chirp.data(), chirp.size() * sizeof(Complex));
         // KernelSpectrum transforms exactly one mirrored chirp. Never use a
         // grouped plan on this single-row allocation.
         auto setup = full.rows == 1 ? nullptr : makeChild(inner, 1, true);
         spectrum = KernelSpectrum(setup ? *setup : *full.first, chirp, inner);
+        if (shape.RealChirp() && shape.n != n) {
+            // Even C2R needs packed-spectrum roots. Append them after the
+            // kernel FFT so they never enter its mirrored chirp.
+            chirp.resize(shape.n);
+            for (int k = 0; k < n; ++k)
+                chirp[n + k] = {static_cast<float>(std::cos(-scale * k)), static_cast<float>(std::sin(-scale * k))};
+        }
+        coefficients = Upload(chirp.data(), chirp.size() * sizeof(Complex));
     }
     void BuildGroup(Group& group, int rows)
     {
@@ -218,8 +225,9 @@ struct FftC2CDecomposeCore::Impl {
             group.second = makeChild(inner, rows, false);
             if (!spectrum)
                 BuildBluestein();
-            group.middle.Build({DecomposePass::MultiplySpectrum, n, 0, inner, rows}, spectrum.get());
-            group.finish.Build({DecomposePass::ExtractChirp, n, 0, inner, rows}, coefficients.get());
+            group.middle.Build({DecomposePass::MultiplySpectrum, p.ChirpLength(), 0, inner, rows}, spectrum.get());
+            const auto finish = p.RealChirp() ? DecomposePass::UnpackChirp : DecomposePass::ExtractChirp;
+            group.finish.Build({finish, n, 0, inner, rows}, coefficients.get());
         }
         group.pack.Build(p, coefficients.get());
         childBytes = std::max(childBytes, group.Scratch());
@@ -247,11 +255,17 @@ bool FftC2CDecomposeCore::init()
     }
     p.bufferBytes = getAlignedSize(static_cast<size_t>(p.shape.OutputLength()) * rows * sizeof(Complex));
     const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
-    if (trace && std::string(trace) == "1")
+    if (trace && std::string(trace) == "1" && p.shape.RealChirp()) {
+        std::cerr << "ASDSIP_REAL_DECOMPOSE N=" << p.shape.n << " batch=" << p.batch << " forward=" << p.forward
+                  << " inner=" << p.shape.ChirpLength() << " workspace=" << EstimateWorkspaceSize()
+                  << " fused_chirp=" << p.shape.inner << " group_rows=" << rows << " tail_rows=" << p.batch % rows
+                  << '\n';
+    } else if (trace && std::string(trace) == "1") {
         std::cerr << "ASDSIP_DECOMPOSE_FFT N=" << p.shape.n << " batch=" << p.batch << " forward=" << p.forward
                   << " factor=" << p.shape.factor << " inner=" << p.shape.inner
                   << " workspace=" << EstimateWorkspaceSize() << " group_rows=" << rows
                   << " tail_rows=" << p.batch % rows << '\n';
+    }
     return true;
 }
 size_t FftC2CDecomposeCore::EstimateWorkspaceSize() { return 2 * impl_->bufferBytes + impl_->childBytes; }
@@ -263,18 +277,19 @@ void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace
 {
     auto& p = *impl_;
     const auto in = reinterpret_cast<uintptr_t>(input), out = reinterpret_cast<uintptr_t>(output);
-    const size_t rowBytes = static_cast<size_t>(p.shape.n) * sizeof(Complex);
-    if (!in || !out || (in % alignof(float)) || (out % alignof(float)) ||
-        (in != out && (in < out ? out - in : in - out) < rowBytes * p.batch))
-        throw std::invalid_argument("C2C decomposition requires disjoint or exactly aliased complex buffers");
+    const size_t inRow = static_cast<size_t>(p.shape.InputLength()) * sizeof(Complex);
+    const size_t outRow = static_cast<size_t>(p.shape.n) * (p.shape.RealChirp() ? sizeof(float) : sizeof(Complex));
+    if (!in || !out || (in % alignof(float)) || (out % alignof(float)) || (in < out && out - in < inRow * p.batch) ||
+        (out < in && in - out < outRow * p.batch))
+        throw std::invalid_argument("FFT decomposition requires disjoint or exactly aliased buffers");
     auto* a = static_cast<uint8_t*>(workspace.allocate(EstimateWorkspaceSize()));
     auto* b = a + p.bufferBytes;
     try {
         workspace::Workspace child(b + p.bufferBytes, p.childBytes);
         for (int row = 0; row < p.batch;) {
             auto& group = p.batch - row >= p.full.rows ? p.full : *p.tail;
-            group.Run(static_cast<uint8_t*>(input) + row * rowBytes, static_cast<uint8_t*>(output) + row * rowBytes, a,
-                      b, stream, child, p.shape.factor);
+            group.Run(static_cast<uint8_t*>(input) + row * inRow, static_cast<uint8_t*>(output) + row * outRow, a, b,
+                      stream, child, p.shape.factor);
             row += group.rows;
         }
     } catch (...) {
@@ -290,13 +305,31 @@ struct FftRealDecomposeCore::Impl {
     bool forward;
     FftC2CDecomposeCore::MakeChild makeChild;
     DevicePtr roots;
-    std::unique_ptr<FftOperation> child;
-    Stage prepare, finish;
+    struct Group {
+        int rows = 0;
+        std::unique_ptr<FftOperation> child;
+        Stage prepare, finish;
+    };
+    Group full;
+    std::unique_ptr<Group> tail;
     size_t bufferBytes = 0, childBytes = 0;
 
     Impl(int n, int batch, bool realInput, bool forward, FftC2CDecomposeCore::MakeChild makeChild)
         : shape(OpParam::PlanRealDecomposition(n, realInput)), batch(batch), forward(forward), makeChild(makeChild)
     {}
+
+    void BuildGroup(Group& group, int rows)
+    {
+        auto p = shape;
+        p.prepare.rows = p.finish.rows = rows;
+        if (!p.prepare.Valid() || !p.finish.Valid())
+            throw std::invalid_argument("Real FFT group exceeds device index range");
+        group.rows = rows;
+        group.child = makeChild(p.prepare.inner, rows, forward);
+        group.prepare.Build(p.prepare, roots.get());
+        group.finish.Build(p.finish, roots.get());
+        childBytes = std::max(childBytes, group.child->EstimateWorkspaceSize());
+    }
 };
 
 FftRealDecomposeCore::FftRealDecomposeCore(int n, int batch, bool realInput, bool forward,
@@ -312,7 +345,6 @@ bool FftRealDecomposeCore::init()
     const auto& last = p.shape.finish;
     if (p.batch < 1 || !first.Valid() || !last.Valid())
         return false;
-    p.child = p.makeChild(first.inner, 1, p.forward);
     const int count = std::max(first.CoefficientLength(), last.CoefficientLength());
     std::vector<Complex> roots(count);
     // EmitBin uses the roots directly. ExpandBin conjugates them before the packed complex FFT.
@@ -320,14 +352,18 @@ bool FftRealDecomposeCore::init()
     for (int k = 0; k < count; ++k)
         roots[k] = {static_cast<float>(std::cos(scale * k)), static_cast<float>(std::sin(scale * k))};
     p.roots = Upload(roots.data(), roots.size() * sizeof(Complex));
-    p.prepare.Build(first, p.roots.get());
-    p.finish.Build(last, p.roots.get());
-    p.bufferBytes = getAlignedSize(static_cast<size_t>(first.inner) * sizeof(Complex));
-    p.childBytes = p.child->EstimateWorkspaceSize();
+    const int rows = first.RealInput() ? 1 : first.GroupRows(p.batch);
+    p.BuildGroup(p.full, rows);
+    if (p.batch % rows) {
+        p.tail = std::make_unique<Impl::Group>();
+        p.BuildGroup(*p.tail, p.batch % rows);
+    }
+    p.bufferBytes = getAlignedSize(static_cast<size_t>(first.inner) * rows * sizeof(Complex));
     const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
     if (trace && std::string(trace) == "1")
         std::cerr << "ASDSIP_REAL_DECOMPOSE N=" << first.n << " batch=" << p.batch << " forward=" << p.forward
-                  << " inner=" << first.inner << " workspace=" << EstimateWorkspaceSize() << '\n';
+                  << " inner=" << first.inner << " workspace=" << EstimateWorkspaceSize() << " group_rows=" << rows
+                  << " tail_rows=" << p.batch % rows << '\n';
     return true;
 }
 
@@ -354,12 +390,15 @@ void FftRealDecomposeCore::Run(void* input, void* output, void* stream, workspac
     auto* b = a + p.bufferBytes;
     try {
         workspace::Workspace childWorkspace(b + p.bufferBytes, p.childBytes);
-        for (int i = 0; i < p.batch; ++i) {
-            // An aliased R2C grows each row. Consume from the end so later unread rows survive.
-            const size_t row = in == out && realInput ? p.batch - 1 - i : i;
-            p.prepare.Run(static_cast<uint8_t*>(input) + row * inRow, a, stream);
-            p.child->Run(a, b, stream, childWorkspace);
-            p.finish.Run(b, static_cast<uint8_t*>(output) + row * outRow, stream);
+        for (int i = 0; i < p.batch;) {
+            auto& group = p.batch - i >= p.full.rows ? p.full : *p.tail;
+            // C2R contracts: stage all inputs of this group before writing any
+            // output. An aliased R2C grows, so consume its rows from the end.
+            const size_t row = in == out && realInput ? p.batch - i - group.rows : i;
+            group.prepare.Run(static_cast<uint8_t*>(input) + row * inRow, a, stream);
+            group.child->Run(a, b, stream, childWorkspace);
+            group.finish.Run(b, static_cast<uint8_t*>(output) + row * outRow, stream);
+            i += group.rows;
         }
     } catch (...) {
         workspace.recycleLast();

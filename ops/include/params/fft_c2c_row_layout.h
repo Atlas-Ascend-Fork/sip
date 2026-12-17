@@ -13,7 +13,7 @@
 #include <string>
 
 namespace AsdSip::OpParam {
-// Strides/counts use float elements; n remains the complex FFT length.
+// Strides/counts use float elements; n is the FFT length for either C2C or C2R.
 constexpr int64_t C2CAlignedRowFloats(int64_t n) { return (2 * n + 7) / 8 * 8; }
 constexpr int C2CCompactRowGroup(int64_t n) { return n % 4 == 0 ? 1 : n % 2 == 0 ? 2 : 4; }
 constexpr int C2C_LAYOUT_TILE_FLOATS = 8192;
@@ -26,7 +26,8 @@ struct FftC2CRowLayout {
             return false;
         const int64_t logical = 2 * int64_t(n), aligned = C2CAlignedRowFloats(n);
         return (inputStride == logical && outputStride == aligned) ||
-               (inputStride == aligned && outputStride == logical);
+               (inputStride == aligned && outputStride == logical) ||
+               (inputStride == (int64_t(n) + 7) / 8 * 8 && outputStride == n);
     }
     int64_t InputFloats() const { return int64_t(rows) * inputStride; }
     int64_t OutputFloats() const { return int64_t(rows) * outputStride; }

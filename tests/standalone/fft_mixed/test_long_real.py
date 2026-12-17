@@ -28,7 +28,7 @@ def first_prime(n):
 
 
 def cases(group):
-    # length, rows, request real decomposition, expect real decomposition, exact alias
+    # Length, rows, force decomposition, expected R2C decomposition, exact alias.
     if group == "upper":
         for n in ((1 << 27) - 39, (1 << 27) - 1, 1 << 27):
             yield n, 1, n == 1 << 27, True, False
@@ -44,6 +44,11 @@ def cases(group):
             yield n, 1, False, True, False
         yield 8832, 3, False, True, True
         yield 9001, 3, True, True, True
+        # Exercise main and tail groups with a shared workspace and exact aliasing.
+        yield 9001, 33, False, True, True
+        # R2C normally takes the native path at 9009. Force both shared
+        # decomposition boundaries so the growing in-place output is covered.
+        yield 9009, 117, True, True, True
         yield 9003, 2, True, True, False
         yield 18002, 2, True, True, False
         yield 65537, 1, False, True, False
@@ -322,6 +327,16 @@ def main():
                 log.flush()
                 tag = f"ASDSIP_REAL_DECOMPOSE N={n} batch={rows} forward={int(forward)} inner={n if n % 2 else n // 2} "
                 used = tag in run.stdout
+                # Long C2R keeps only the supported binary axes on RegBase.
+                binary = n <= 131072 and (n & (n - 1)) == 0
+                expected = expect if forward else n > 8192 and (force or not binary)
+                route_ok = used == expected
+                if not forward and n in (9001, 18002):
+                    route_ok &= "fused_chirp=32768" in run.stdout
+                if not forward and (n, rows) == (9001, 33):
+                    route_ok &= "group_rows=17 tail_rows=16" in run.stdout
+                if not forward and (n, rows) == (9009, 117):
+                    route_ok &= "group_rows=59 tail_rows=58" in run.stdout
                 size = re.search(
                     r"^RESULT .*?workspace_bytes=(\d+)", run.stdout, re.MULTILINE
                 )
@@ -333,7 +348,7 @@ def main():
                 ok = (
                     run.returncode == 0
                     and size is not None
-                    and used == expect
+                    and route_ok
                     and "input_unchanged=1" in run.stdout
                     and err is not None
                     and err <= (1e-3 if n <= 16384 else 1e-2)

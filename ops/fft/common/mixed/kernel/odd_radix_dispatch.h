@@ -30,6 +30,20 @@ __aicore__ inline void RunOddStageImpl(__ubuf__ float* a, __ubuf__ float* b, __u
                                                                                 radix, prev, rows, stride);
 }
 
+template <bool TwoFrequencies>
+__aicore__ inline void RunMidPrimeC2R(__ubuf__ float* a, __ubuf__ float* b, __ubuf__ float* roots, int size, int rootN,
+                                      int radix, int prev, int rows, int stride)
+{
+    if (prev != 1)
+        RunOddStageImpl<TwoFrequencies>(a, b, roots, size, rootN, radix, prev, rows, stride, true);
+    else if (rows == 1)
+        asc_vf_call<OddSymmetricStage<TwoFrequencies, true, true, 0, true>>(dim3(256), a, b, roots, size, rootN, radix,
+                                                                            prev);
+    else
+        asc_vf_call<BatchedOddStage<TwoFrequencies, true, true, 0, true>>(dim3(256), a, b, roots, size, rootN, radix,
+                                                                          prev, rows, stride);
+}
+
 template <bool TwoFrequencies, OddStagePath Path>
 __aicore__ inline void RunOddStage(__ubuf__ float* a, __ubuf__ float* b, __ubuf__ float* roots, int size, int rootN,
                                    int radix, int prev, int rows, int stride, bool complex)

@@ -36,7 +36,7 @@ def cases(group):
             "c2r",
             "forward",
             1,
-            (0, 1),
+            (0, 1, 2),
         )  # hfftn input ends in 511 bins
         yield (1023, 1023, 127), "r2c", "inverse", 1, (0, 1)
         yield (499, 499, 499), "r2c", "forward", 1, (0, 1)
@@ -51,6 +51,7 @@ def cases(group):
     else:
         yield (32, 64), "c2c", "forward", 2, ()
         yield (5, 7, 16), "r2c", "forward", 2, (0, 1)
+        yield (3, 5, 1020), "c2r", "forward", 2, (0, 1, 2)
         yield (1, 499), "c2c", "inverse", 2, (1,)
         yield (257, 499), "c2c", "forward", 2, (0, 1)
         yield (257, 11, 263), "c2c", "inverse", 2, (0, 1, 2)

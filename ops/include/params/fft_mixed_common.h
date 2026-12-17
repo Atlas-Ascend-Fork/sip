@@ -27,12 +27,18 @@ struct FftMixedCommon {
     bool real2dAxis = false;
     // Internal storage only; the public FFT length and factorization remain n.
     bool alignedComplexRows = false;
+    bool alignedRealOutput = false;
+    // Keep one row per AIV, but store alternate rows in separate phases.
+    bool phasedRealOutput = false;
+    // Standalone C2R host choice, made once before allocating the weight table.
+    int32_t hermitianTail = -1;
     bool operator==(const FftMixedCommon& p) const
     {
         return n == p.n && rows == p.rows && pass == p.pass && inverse == p.inverse &&
                complex2dAxis == p.complex2dAxis && cubeTailAllowed == p.cubeTailAllowed &&
                allowRealCubePipeline == p.allowRealCubePipeline && real2dAxis == p.real2dAxis &&
-               alignedComplexRows == p.alignedComplexRows;
+               alignedComplexRows == p.alignedComplexRows && alignedRealOutput == p.alignedRealOutput &&
+               phasedRealOutput == p.phasedRealOutput && hermitianTail == p.hermitianTail;
     }
     std::string ToString() const
     {
@@ -63,10 +69,11 @@ inline int LargestPrimeFactor(int value)
     return value > 1 ? value : largest;
 }
 inline int RealFftSize(int n) { return n % 2 ? n : n / 2; }
-inline bool RealMixedLength(int64_t n)
+constexpr int REAL_MIXED_MIN_LENGTH = 96;
+inline bool RealMixedLength(int64_t n, bool standaloneC2R = false)
 {
-    // The measured mixed grid starts at 96. Shorter real transforms retain native dispatch.
-    return n >= 96 && n <= 8192 && (n & (n - 1)) != 0;
+    // Keep fused RegBase for powers of two from 32 onwards.
+    return n >= (standaloneC2R ? 1 : REAL_MIXED_MIN_LENGTH) && n <= 8192 && (n < 32 || (n & (n - 1)) != 0);
 }
 // The half-spectrum has floor(N/2)+1 complex values per standalone row.
 inline bool RealMixedRowsFit(const FftMixedCommon& p)
@@ -177,34 +184,48 @@ inline CubeTailPlan PlanRealCubeLayout(const FftMixedCommon& p, int tail)
         return {};
     const int prefix = size / tail, half = tail / 2, width = (half / 16 + 1) * 16;
     const bool blocked = tail >= 129;
+    const bool pairedC2R = p.pass == MixedCommonPass::Hermitian && p.inverse && p.cubeTailAllowed && !p.real2dAxis &&
+                           !p.complex2dAxis;
+    // Partial blocked rows use the existing zero-filled Pack and masked Restore.
+    // Preserve exact groups and avoid padding a single scalar transform to eight.
+    const bool partial = pairedC2R && prefix > 1 && prefix % 8 != 0;
+    // Two 16-lane real prefixes fill J=32 with one resident weight matrix.
+    // Keep this tile when the two data rows and the return slots fit together.
+    // Independent aligned rows use its one-row J=16 equivalent (same weights).
+    if (pairedC2R && prefix == 16 && p.rows >= 8 && !blocked) {
+        const CubeTailPlan twoRows{tail, 32, width, 1, 1, false, 2};
+        if (UseRealCubePipeline(p, twoRows) && 64 * twoRows.lanes * width <= 128 * 1024)
+            return p.alignedRealOutput ? CubeTailPlan{tail, 16, width, 1, 1, false, 1} : twoRows;
+    }
     CubeTailPlan best;
     int bestWork = 0, bestCalls = 0;
     for (int rows : {1, 2}) {
         // The first multirow form combines two 16-lane prefixes into one full tile.
-        if (rows == 2 && (prefix != 16 || p.rows < 8))
+        if (rows == 2 && (pairedC2R || prefix != 16 || p.rows < 8))
             continue;
         for (int j : {32, 16, 8}) {
             // Odd prefixes end in a partial group. Pack zero-fills unused lanes
             // and Restore writes only the valid lanes.
-            if ((rows == 2 && j != 32) || (blocked && n % 2 == 0 && (rows * prefix) % j != 0))
+            if ((rows == 2 && j != 32) || (blocked && n % 2 == 0 && !partial && (rows * prefix) % j != 0))
                 continue;
             for (int tile : {64, 48, 32, 16}) {
                 if ((blocked && tile == 16) || (!blocked && tile > width))
                     continue;
                 const int kb = (half + tile - 1) / tile, nb = (half + tile) / tile;
-                // One complete N-root table, two data regions per row, and six
-                // half-matrix fragments. Both AIVs share the two-slot L1 input region.
-                if (RealCubeUbBytes(n, rows, j, tile) > 212 * 1024 || 64 * j * kb * tile > 128 * 1024)
+                // With one output block the non-pipelined kernel only writes return slot 0.
+                // UseRealCubePipeline independently checks both slots plus the saved origins.
+                const int unused = pairedC2R && nb == 1 ? 16 * j * tile : 0;
+                if (RealCubeUbBytes(n, rows, j, tile) - unused > 212 * 1024 || 64 * j * kb * tile > 128 * 1024)
                     continue;
                 const int groups = (rows * prefix + j - 1) / j;
                 const int work = groups * j * kb * nb * tile * tile, calls = groups * kb * nb;
                 // Compare work and handshakes per real row, not per combined tile.
                 const int scaledWork = work * best.rowsPerAivTile, scaledBestWork = bestWork * rows;
                 const int scaledCalls = calls * best.rowsPerAivTile, scaledBestCalls = bestCalls * rows;
-                // Small tails retain one complete matrix when it fits: splitting a padded
-                // edge saves arithmetic but adds weight transfers and cross-core handshakes.
-                const bool whole = !blocked && kb == 1 && nb == 1;
-                const bool bestWhole = !blocked && best.kBlocks == 1 && best.outBlocks == 1;
+                // A complete pair of cosine and sine matrices stays in L0B.
+                const bool preferWhole = !blocked;
+                const bool whole = preferWhole && kb == 1 && nb == 1;
+                const bool bestWhole = preferWhole && best.kBlocks == 1 && best.outBlocks == 1;
                 if (!best.tail || (whole && !bestWhole) ||
                     (whole == bestWhole && (scaledWork < scaledBestWork ||
                                             (scaledWork == scaledBestWork &&
@@ -227,10 +248,38 @@ inline bool PreferRealCubeFactor(int tail, int prefix, int largest)
         return tail >= (prefix <= 16 ? 29 : 47);
     return prefix <= 32 ? tail >= 55 && largest >= 11 : tail >= 85 && largest >= 17;
 }
+inline CubeTailPlan ShortC2RCubeLayout(const FftMixedCommon& p, int size, int largest)
+{
+    // Keep the inexpensive prefix on Vec. Use the existing prime-tail threshold.
+    const int prefix = size / largest;
+    if (!PreferRealCubeFactor(largest, prefix, largest))
+        return {};
+    const auto base = PlanRealCubeLayout(p, largest);
+    if (!base.tail || !p.allowRealCubePipeline)
+        return base;
+    // Cover a complete 32-byte output group with the narrowest single-panel layout.
+    // Both AIVs execute the same tile count even when the final group is partial.
+    const int group = p.n % 2 ? 8 : 4;
+    for (int rows = group; rows > 1; rows /= 2) {
+        if (p.rows <= rows / 2)
+            continue;
+        for (int lanes : {8, 16, 32}) {
+            if (rows * prefix > lanes || 64 * lanes * base.kBlocks * base.width > 128 * 1024)
+                continue;
+            auto tile = base;
+            tile.rowsPerAivTile = rows;
+            tile.lanes = lanes;
+            if (UseRealCubePipeline(p, tile))
+                return tile;
+        }
+    }
+    return base;
+}
 inline CubeTailPlan SelectRealCubeCandidate(const FftMixedCommon& p, int fixed = -1)
 {
-    if (!p.cubeTailAllowed || !RealMixedLength(p.n) || (p.real2dAxis && p.n % 2) || !RealMixedRowsFit(p) ||
-        (p.pass != MixedCommonPass::Real && p.pass != MixedCommonPass::Hermitian) ||
+    const bool standaloneC2R = p.pass == MixedCommonPass::Hermitian && p.inverse && !p.real2dAxis && !p.complex2dAxis;
+    if (!p.cubeTailAllowed || !RealMixedLength(p.n, standaloneC2R) || (p.real2dAxis && p.n % 2) ||
+        !RealMixedRowsFit(p) || (p.pass != MixedCommonPass::Real && p.pass != MixedCommonPass::Hermitian) ||
         (!p.real2dAxis && (p.pass == MixedCommonPass::Real ? p.inverse : !p.inverse)))
         return {};
     if (fixed >= 0)
@@ -238,6 +287,8 @@ inline CubeTailPlan SelectRealCubeCandidate(const FftMixedCommon& p, int fixed =
 
     // Keep the hardest odd radix in the Cube tail. Try single-matrix sizes before blocked sizes.
     const int size = RealFftSize(int(p.n)), largest = LargestPrimeFactor(size);
+    if (p.n < REAL_MIXED_MIN_LENGTH)
+        return ShortC2RCubeLayout(p, size, largest);
     for (int limit : {127, 255}) {
         const int lower = limit == 127 ? largest : 129;
         for (int tail = limit; tail >= lower; tail -= 2) {
@@ -252,7 +303,31 @@ inline CubeTailPlan SelectRealCubeCandidate(const FftMixedCommon& p, int fixed =
 }
 inline CubeTailPlan SelectRealCubeTail(const FftMixedCommon& p)
 {
-    return SelectRealCubeCandidate(p, FixedRealTargetTail(p));
+    const bool planned = p.pass == MixedCommonPass::Hermitian && p.inverse && !p.complex2dAxis && !p.real2dAxis &&
+                         p.hermitianTail >= 0;
+    return SelectRealCubeCandidate(p, planned ? p.hermitianTail : FixedRealTargetTail(p));
+}
+// Keep the existing tail and weight tiling. Score the actual number of paired
+// real groups, preserving the original cross-row pipeline when available.
+inline CubeTailPlan PackedHermitianLayout(const FftMixedCommon& p, CubeTailPlan c)
+{
+    if (p.pass != MixedCommonPass::Hermitian || !p.inverse || p.real2dAxis || p.complex2dAxis || !p.cubeTailAllowed ||
+        !(p.n & 1) || !c.tail || c.rowsPerAivTile != 1 || UseRealCubePipeline(p, c))
+        return c;
+    const int prefix = int(p.n) / c.tail;
+    const int width = c.width;
+    int groups = (prefix + 2 * c.lanes - 1) / (2 * c.lanes);
+    for (int j : {32, 16, 8}) {
+        const int next = (prefix + 2 * j - 1) / (2 * j);
+        if (next > groups || next * j > groups * c.lanes || j == c.lanes)
+            continue;
+        const int unused = c.outBlocks == 1 ? 16 * j * width : 0;
+        if (RealCubeUbBytes(int(p.n), 1, j, width) - unused > 212 * 1024 || 64 * j * c.kBlocks * width > 128 * 1024)
+            continue;
+        groups = next;
+        c.lanes = j;
+    }
+    return c;
 }
 // The fused C2C kernel waits for the output acknowledgement before the next group.
 // A single output block only uses slot zero. Each slot holds both trigonometric products.
@@ -360,7 +435,7 @@ inline CubeTailPlan ConsiderCompositeSwap(const FftMixedCommon& p, const CubeTai
 inline CubeTailPlan BeforeCompositeSwap(const FftMixedCommon& p)
 {
     if (p.pass != MixedCommonPass::Complex)
-        return SelectRealCubeTail(p);
+        return PackedHermitianLayout(p, SelectRealCubeTail(p));
     if (!p.cubeTailAllowed || !ComplexMixedAxisFits(p))
         return {};
     const int n = static_cast<int>(p.n);
@@ -399,7 +474,8 @@ inline bool ValidMixedCommon(const FftMixedCommon& p)
         const bool regBase = p.n >= 32 && (p.n & (p.n - 1)) == 0;
         return !regBase && (p.cubeTailAllowed || (p.n % 32 == 0 && p.rows <= 8192));
     }
-    const bool lengthOk = p.cubeTailAllowed ? RealMixedLength(p.n) : MixedCommonLength(p.n);
+    const bool lengthOk = p.cubeTailAllowed ? RealMixedLength(p.n, p.pass == MixedCommonPass::Hermitian) :
+                                              MixedCommonLength(p.n);
     return lengthOk && RealMixedRowsFit(p) &&
            ((p.pass == MixedCommonPass::Real && !p.inverse) || (p.pass == MixedCommonPass::Hermitian && p.inverse));
 }
@@ -556,6 +632,8 @@ inline int64_t MixedCommonCoeffFloats(const FftMixedCommon& p)
 }
 inline int64_t MixedCommonStorageFloats(const FftMixedCommon& p, bool output)
 {
+    if (output && p.pass == MixedCommonPass::Hermitian && p.alignedRealOutput && !p.phasedRealOutput)
+        return p.rows * ((p.n + 7) / 8 * 8);
     return p.pass == MixedCommonPass::Complex && p.alignedComplexRows ? p.rows * C2CAlignedRowFloats(p.n) :
                                                                         MixedCommonFloats(p, output);
 }
@@ -597,6 +675,12 @@ inline bool BuildMixedCommonTiling(const FftMixedCommon& p, MixedCommonTiling& t
         // Adjacent AIVs must not write parts of the same 32-byte GM block.
         const int outputFloats = p.pass == MixedCommonPass::Real ? t.n + 2 : t.n;
         t.rowGroup = outputFloats % 8 == 0 ? 1 : outputFloats % 4 == 0 ? 2 : 4;
+    }
+    if (p.alignedRealOutput && p.pass == MixedCommonPass::Hermitian) {
+        t.rowGroup = 1;
+        t.rowsPerAivTile = 1;
+        // A compact, unaligned real pitch signals the two-phase store to the Cube kernel.
+        t.complexRowStride = p.phasedRealOutput ? t.n : (t.n + 7) / 8 * 8;
     }
     t.tail = cube.tail;
     t.kBlocks = cube.kBlocks;

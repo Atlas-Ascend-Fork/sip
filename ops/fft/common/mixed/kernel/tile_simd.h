@@ -934,12 +934,12 @@ __no_simd_vf_fusion__ __simd_vf__ inline void TilePrefixGeneral(__ubuf__ float* 
 
 __aicore__ inline void TilePrefix(__ubuf__ float* src, __ubuf__ float* dst, __ubuf__ float* roots, uint32_t size,
                                   uint32_t rootN, int stages, bool inverse, uint32_t rows, uint32_t rowStride,
-                                  bool complex)
+                                  bool specializedPrefix)
 {
     // Pair radix-2 stages into radix-4 first. Only a lone C2C stage has all unit twiddles.
-    if (complex && stages == 1)
+    if (specializedPrefix && stages == 1)
         TileRadix2First(src, dst, size, rows, rowStride);
-    else if (complex && stages >= 2)
+    else if (specializedPrefix && stages >= 2)
         TilePrefixGeneral<true>(src, dst, roots, size, rootN, stages, inverse, rows, rowStride);
     else
         TilePrefixGeneral<false>(src, dst, roots, size, rootN, stages, inverse, rows, rowStride);
