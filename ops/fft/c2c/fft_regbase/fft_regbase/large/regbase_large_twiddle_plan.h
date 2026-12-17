@@ -30,6 +30,13 @@ inline float TwiddleCos(std::size_t phase, std::size_t period, double angle)
     return (4 * phase == period || 4 * phase == 3 * period) ? 0.0f : static_cast<float>(std::cos(angle));
 }
 
+// A residual sine at pi has twice the magnitude of the cosine residue at a
+// quarter turn. The phase is reduced to [0, period) by the caller.
+inline float TwiddleSin(std::size_t phase, std::size_t period, double angle)
+{
+    return (2 * phase == period) ? 0.0f : static_cast<float>(std::sin(angle));
+}
+
 inline std::size_t ReverseLowBits(std::size_t value, std::size_t bitCount)
 {
     std::size_t reversed = 0;
@@ -50,7 +57,7 @@ inline std::vector<float> BuildCompactFft128Twiddles(bool inverse)
         for (std::size_t j = 0; j < half; ++j) {
             const double angle = sign * 2.0 * pi * static_cast<double>(j) / static_cast<double>(length);
             compact[2 * (complexOffset + j)] = TwiddleCos(j, length, angle);
-            compact[2 * (complexOffset + j) + 1] = static_cast<float>(std::sin(angle));
+            compact[2 * (complexOffset + j) + 1] = TwiddleSin(j, length, angle);
         }
         complexOffset += half;
     }
@@ -97,7 +104,7 @@ inline std::vector<float> BuildPhysicalFft256Twiddles(bool inverse)
             const double angle = (inverse ? 1.0 : -1.0) * 2 * pi * j / 256;
             const auto base = kPhysicalTwiddleFloats + 128 * half;
             table[base + lane] = TwiddleCos(j, 256, angle);
-            table[base + 64 + lane] = static_cast<float>(std::sin(angle));
+            table[base + 64 + lane] = TwiddleSin(j, 256, angle);
         }
     }
     return table;
@@ -114,7 +121,7 @@ inline std::vector<float> BuildPhysicalFft512Twiddles(bool inverse)
             const double angle = (inverse ? 1.0 : -1.0) * 2 * pi * j / 512;
             const auto base = 1024 + 128 * chunk;
             table[base + lane] = TwiddleCos(j, 512, angle);
-            table[base + 64 + lane] = static_cast<float>(std::sin(angle));
+            table[base + 64 + lane] = TwiddleSin(j, 512, angle);
         }
     }
     return table;

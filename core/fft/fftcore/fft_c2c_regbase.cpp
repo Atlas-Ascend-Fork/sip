@@ -74,7 +74,7 @@ bool FftC2CRegBaseCore::PreAllocateInDevice()
                 const double angle = sign * twoPi * j / length;
                 const int64_t offset = 2 * (half - 1 + j);
                 values[offset] = fft::regbase_large::TwiddleCos(j, length, angle);
-                values[offset + 1] = static_cast<float>(std::sin(angle));
+                values[offset + 1] = fft::regbase_large::TwiddleSin(j, length, angle);
             }
         }
         return tensor.release();

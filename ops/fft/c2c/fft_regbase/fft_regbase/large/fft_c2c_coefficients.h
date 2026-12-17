@@ -48,7 +48,7 @@ inline std::vector<float> BuildLocalTwiddles(const Descriptor& d)
                     const size_t complexIndex = base + static_cast<size_t>((power - 1) * quarter + j);
                     const size_t index = complexIndex * 2;
                     table[index] = regbase_large::TwiddleCos(power * j, length, angle);
-                    table[index + 1] = static_cast<float>(std::sin(angle));
+                    table[index + 1] = regbase_large::TwiddleSin(power * j, length, angle);
                 }
             }
             liveTwiddles += static_cast<size_t>(3 * quarter);
@@ -66,7 +66,7 @@ inline std::vector<float> BuildLocalTwiddles(const Descriptor& d)
                 const double angle = sign * 2.0 * kPi * static_cast<double>(j) / static_cast<double>(d.n);
                 const size_t index = (base + static_cast<size_t>(j)) * 2;
                 table[index] = regbase_large::TwiddleCos(j, d.n, angle);
-                table[index + 1] = static_cast<float>(std::sin(angle));
+                table[index + 1] = regbase_large::TwiddleSin(j, d.n, angle);
             }
             liveTwiddles += static_cast<size_t>(half);
         }
@@ -77,7 +77,7 @@ inline std::vector<float> BuildLocalTwiddles(const Descriptor& d)
                 const double angle = sign * 2.0 * kPi * static_cast<double>(j) / static_cast<double>(length);
                 const size_t index = (liveTwiddles + static_cast<size_t>(j)) * 2;
                 table[index] = regbase_large::TwiddleCos(j, length, angle);
-                table[index + 1] = static_cast<float>(std::sin(angle));
+                table[index + 1] = regbase_large::TwiddleSin(j, length, angle);
             }
             liveTwiddles += static_cast<size_t>(half);
         }

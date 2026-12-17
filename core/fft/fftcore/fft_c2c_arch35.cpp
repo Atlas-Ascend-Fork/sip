@@ -333,7 +333,8 @@ AspbStatus FftC2CCoreArch35::BuildOpsFftRadix2Coeffs()
                 for (int64_t v = 0; v < radix; v++) {
                     double angle = sign * K_2PI * u * v / radix;
                     host[offset + (2 * u) * radix + v] = fft::regbase_large::TwiddleCos((u * v) % radix, radix, angle);
-                    host[offset + (2 * u + 1) * radix + v] = static_cast<float>(std::sin(angle));
+                    host[offset + (2 * u + 1) * radix + v] = fft::regbase_large::TwiddleSin((u * v) % radix, radix,
+                                                                                            angle);
                 }
             }
             offset += static_cast<size_t>(2 * radix * radix);
@@ -367,7 +368,7 @@ AspbStatus FftC2CCoreArch35::BuildOpsFftRadix2Coeffs()
                 for (int64_t n2 = 0; n2 < m; n2++) {
                     double angle = sign * K_2PI * k1 * n2 / stageN;
                     host[offset + (2 * k1) * m + n2] = fft::regbase_large::TwiddleCos(k1 * n2, stageN, angle);
-                    host[offset + (2 * k1 + 1) * m + n2] = static_cast<float>(std::sin(angle));
+                    host[offset + (2 * k1 + 1) * m + n2] = fft::regbase_large::TwiddleSin(k1 * n2, stageN, angle);
                 }
             }
             offset += static_cast<size_t>(2 * radix * m);
@@ -629,7 +630,8 @@ AspbStatus FftC2CCoreArch35::BuildFftPlan()
                         double angle = sign * K_2PI * p * q / radix;
                         host[(offset + q * radix + p) * 2] = fft::regbase_large::TwiddleCos((p * q) % radix, radix,
                                                                                             angle);
-                        host[(offset + q * radix + p) * 2 + 1] = static_cast<float>(std::sin(angle));
+                        host[(offset + q * radix + p) * 2 + 1] = fft::regbase_large::TwiddleSin((p * q) % radix, radix,
+                                                                                                angle);
                     }
                 }
                 offset += static_cast<size_t>(radix * radix);
@@ -670,7 +672,7 @@ AspbStatus FftC2CCoreArch35::BuildFftPlan()
                     for (int64_t j = 0; j < prev; j++) {
                         double angle = sign * K_2PI * p * j / len;
                         host[(offset + p * prev + j) * 2] = fft::regbase_large::TwiddleCos(p * j, len, angle);
-                        host[(offset + p * prev + j) * 2 + 1] = static_cast<float>(std::sin(angle));
+                        host[(offset + p * prev + j) * 2 + 1] = fft::regbase_large::TwiddleSin(p * j, len, angle);
                     }
                 }
                 offset += static_cast<size_t>(radix * prev);
@@ -682,7 +684,7 @@ AspbStatus FftC2CCoreArch35::BuildFftPlan()
                 for (int64_t j = 0; j < half; j++) {
                     double angle = sign * K_2PI * j / len;
                     host[(offset + j) * 2] = fft::regbase_large::TwiddleCos(j, len, angle);
-                    host[(offset + j) * 2 + 1] = static_cast<float>(std::sin(angle));
+                    host[(offset + j) * 2 + 1] = fft::regbase_large::TwiddleSin(j, len, angle);
                 }
                 offset += static_cast<size_t>(half);
             }
