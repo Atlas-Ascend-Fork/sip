@@ -106,6 +106,12 @@ void DftR2CCore::DestroyInDevice()
 AspbStatus DftR2CCore::InitRotationMatrix()
 {
     int64_t fftN = static_cast<int64_t>(problemDesc.nDoing);
+    // fftN<=0 会使下方 (i * j) % fftN 触发除零 UB；公开 API 入口已校验 fftSize>0，
+    // 此处为 core 内双层防御（issue #739）
+    if (fftN <= 0) {
+        ASDSIP_LOG(ERROR) << "DftR2CCore::InitRotationMatrix: invalid fftN " << fftN;
+        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     int64_t inSize = fftN;
     int64_t outSize = 2 * (fftN / 2 + 1);
 

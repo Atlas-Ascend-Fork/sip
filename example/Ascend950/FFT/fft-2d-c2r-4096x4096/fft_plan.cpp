@@ -1,6 +1,5 @@
 /**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
- * This file is a part of the CANN Open Software.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
  * Please refer to the License for details. You may not use this file except in compliance with the License.
@@ -93,6 +92,10 @@ bool FftC2R2DPlanCreate(FftC2R2DPlan& plan, int64_t fftN, int32_t batch, int32_t
         ret = aclrtMemcpy(plan.dCoeffs + off, bytes, src, bytes, ACL_MEMCPY_HOST_TO_DEVICE);
         if (ret != ACL_ERROR_NONE) {
             std::cerr << "copy coeffs failed @" << off << std::endl;
+            // 任一系数拷贝失败即释放 dCoeffs，避免 7 处拷贝失败早退泄漏（issue #738，
+            // 与 fft-2d-c2c 示例 copy 失败处理一致）
+            aclrtFree(plan.dCoeffs);
+            plan.dCoeffs = nullptr;
             return false;
         }
         off += bytes;
@@ -148,6 +151,14 @@ bool FftC2R2DPlanCreate(FftC2R2DPlan& plan, int64_t fftN, int32_t batch, int32_t
     ret = aclrtMemcpy(plan.dTiling, plan.tilingSize, &devTiling, plan.tilingSize, ACL_MEMCPY_HOST_TO_DEVICE);
     if (ret != ACL_ERROR_NONE) {
         std::cerr << "copy tiling failed" << std::endl;
+        aclrtFree(plan.dCoeffs);
+        plan.dCoeffs = nullptr;
+        aclrtFree(plan.dBWorkspace);
+        plan.dBWorkspace = nullptr;
+        aclrtFree(plan.dWorkspace);
+        plan.dWorkspace = nullptr;
+        aclrtFree(plan.dTiling);
+        plan.dTiling = nullptr;
         return false;
     }
 
