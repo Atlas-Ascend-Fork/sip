@@ -19,14 +19,31 @@ using namespace AsdSip;
 
 namespace AsdSip {
 
+static void DestroySliceResources(aclTensor* inAclTensor, aclTensor* outAclTensor, aclOpExecutor* executor)
+{
+    if (inAclTensor != nullptr) {
+        aclDestroyTensor(inAclTensor);
+    }
+    if (outAclTensor != nullptr) {
+        aclDestroyTensor(outAclTensor);
+    }
+    if (executor != nullptr) {
+        aclDestroyAclOpExecutor(executor);
+    }
+}
+
 AspbStatus Slice(const Tensor& inTensor, Tensor& outTensor, int64_t dim, int64_t start, int64_t end, int64_t step,
                  void* stream, uint8_t* deviceBuffer)
 {
     ASDSIP_ECHECK(dim >= 0 && dim < static_cast<int64_t>(inTensor.desc.dims.size()),
                   "Slice: dim must be in [0, dims.size())", ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(step > 0, "Slice: step must be > 0", ErrorType::ACL_ERROR_INVALID_PARAM);
+    const int64_t dimSize = inTensor.desc.dims.at(dim);
+    ASDSIP_ECHECK(start >= 0 && start < end && end <= dimSize, "Slice: require 0 <= start < end <= dims[dim]",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     SVector<int64_t> outDims = inTensor.desc.dims;
-    outDims.at(dim) = end - start;
+    outDims.at(dim) = 1 + (end - start - 1) / step;
 
     outTensor.desc = {inTensor.desc.dtype, inTensor.desc.format, outDims, {}, 0};
 
@@ -50,25 +67,24 @@ AspbStatus Slice(const Tensor& inTensor, Tensor& outTensor, int64_t dim, int64_t
     auto ret = aclnnSliceGetWorkspaceSize(inAclTensor, dim, start, end, step, outAclTensor, &workspaceSize, &executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnSliceGetWorkspaceSize failed. ERROR: " << ret;
-        aclDestroyTensor(inAclTensor);
-        aclDestroyTensor(outAclTensor);
-        if (executor != nullptr) {
-            aclDestroyAclOpExecutor(executor);
-            executor = nullptr;
-        }
+        DestroySliceResources(inAclTensor, outAclTensor, executor);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+
+    if (workspaceSize > 0 && deviceBuffer == nullptr) {
+        ASDSIP_LOG(ERROR) << "Slice: deviceBuffer is null for non-zero workspaceSize " << workspaceSize;
+        DestroySliceResources(inAclTensor, outAclTensor, executor);
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
     ret = aclnnSlice(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnSlice failed. ERROR: " << ret;
-        aclDestroyTensor(inAclTensor);
-        aclDestroyTensor(outAclTensor);
+        DestroySliceResources(inAclTensor, outAclTensor, nullptr);
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    aclDestroyTensor(inAclTensor);
-    aclDestroyTensor(outAclTensor);
+    DestroySliceResources(inAclTensor, outAclTensor, nullptr);
     ASDSIP_LOG(INFO) << "Execute Slice success.";
     return ErrorType::ACL_SUCCESS;
 }
