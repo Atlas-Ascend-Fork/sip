@@ -142,6 +142,23 @@ AsdSip::AspbStatus asdConvolve(const aclTensor* signal, const aclTensor* kernel,
     ASDSIP_ECHECK(signalDtype == outDtype, "asdConvolve signal and output tensor dtype mismatch.",
                   ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
 
+    const aclDataType expectedKernelDtype = (signalDtype == aclDataType::ACL_COMPLEX64) ? aclDataType::ACL_FLOAT :
+                                                                                          aclDataType::ACL_FLOAT16;
+    ASDSIP_ECHECK(kernelDtype == expectedKernelDtype, "asdConvolve signal and kernel tensor dtype mismatch.",
+                  ErrorType::ACL_ERROR_UNSUPPORTED_DATA_TYPE);
+
+    CHECK_STATUS_WITH_ACL_RETURN(aclGetStorageShape(output, &storageDims, &storageDimsNum),
+                                 "asdConvolve: aclGetStorageShape");
+    if (storageDims == nullptr || storageDimsNum != DIMS_TWO || storageDims[0] != batchCount ||
+        storageDims[1] != signalLen) {
+        delete[] storageDims;
+        storageDims = nullptr;
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdConvolve output tensor shape does not match.";
+        return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
+    delete[] storageDims;
+    storageDims = nullptr;
+
     OpDesc opDesc;
     opDesc.opName = "ConvolveOperation";
     AsdSip::OpParam::Convolve param;
