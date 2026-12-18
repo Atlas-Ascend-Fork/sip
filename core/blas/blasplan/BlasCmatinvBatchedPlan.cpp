@@ -36,12 +36,21 @@ BlasCmatinvBatchedPlan::BlasCmatinvBatchedPlan(int64_t n) : BlasPlan(), n{n}
 
 AsdSip::AspbStatus BlasCmatinvBatchedPlan::CreateTensor()
 {
+    if (n <= 0 || n > static_cast<int64_t>(BASE_COMPLEX64_NUM)) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM) << "BlasCmatinvBatchedPlan invalid matrix size n: " << n;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
     uint32_t N = static_cast<uint32_t>(n);
     uint32_t alignedN = (N + (ELEMENT_NUM_PER_BLOCK - 1)) / ELEMENT_NUM_PER_BLOCK * ELEMENT_NUM_PER_BLOCK;
 
     uint32_t computeNumPerRepeat = BASE_COMPLEX64_NUM / (N * alignedN);
     computeNumPerRepeat = std::min(computeNumPerRepeat, MAX_COMPUTE_NUM);
     computeNumPerRepeat = computeNumPerRepeat / ELEMENT_NUM_PER_BLOCK * ELEMENT_NUM_PER_BLOCK;
+    if (computeNumPerRepeat == 0) {
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_INVALID_PARAM)
+            << "BlasCmatinvBatchedPlan n is too large for UB repeat buffer: " << n;
+        return ErrorType::ACL_ERROR_INVALID_PARAM;
+    }
 
     std::vector<float> uniBatchRealData(N * alignedN * computeNumPerRepeat, 0.0f);
     std::vector<float> uniMatRealData(N * alignedN, 0.0f);
