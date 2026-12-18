@@ -225,7 +225,8 @@ Status MallocTensorInDevice(Tensor& tensor)
 
 Status CopyOutTensorToHost(Tensor& tensor)
 {
-    if (tensor.hostData == nullptr) {
+    const bool allocated = (tensor.hostData == nullptr);
+    if (allocated) {
         tensor.hostData = malloc(tensor.dataSize);
         if (tensor.hostData == nullptr) {
             return Status::FailStatus(-1, "Host malloc outtensor failed.");
@@ -234,6 +235,10 @@ Status CopyOutTensorToHost(Tensor& tensor)
 
     int st = MkiRtMemCopy(tensor.hostData, tensor.dataSize, tensor.data, tensor.dataSize, MKIRT_MEMCOPY_DEVICE_TO_HOST);
     if (st != MKIRT_SUCCESS) {
+        if (allocated) {
+            free(tensor.hostData);
+            tensor.hostData = nullptr;
+        }
         ASDSIP_LOG(ERROR) << "MkiRtMemCopy";
         return Status::FailStatus(-1, "Memcpy outtensor device to host failed");
     }
