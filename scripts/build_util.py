@@ -142,8 +142,9 @@ def copy_ascendc_code(meta_info, env_cache_dir, target_version, output_path):
                 if not result:
                     logging.error("failed to parse file %s.", json_file)
                     sys.exit(1)
-                relative_to_path = os.path.join(operation, file)
-                to_path = os.path.join(output_operation_dir, file)
+                object_name = os.path.basename(code_file)
+                relative_to_path = os.path.join(operation, object_name)
+                to_path = os.path.join(output_operation_dir, object_name)
                 shutil.copyfile(code_file, to_path)
                 try:
                     compile_info_str = json.dumps(tactic_info["compileInfo"])
