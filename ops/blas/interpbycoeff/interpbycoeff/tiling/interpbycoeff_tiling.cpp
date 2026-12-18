@@ -54,7 +54,9 @@ bool InterpByCoeffTCubeTiling(uint8_t* tilingData, int32_t tilingKey)
 
     InterpByCoeffTilingData* tilingDataPtr = reinterpret_cast<AsdSip::InterpByCoeffTilingData*>(tilingData);
     int32_t matSizeM = tilingDataPtr->interpLength;
-    int32_t matSizeN = tilingDataPtr->totalSubcarrier * 2;
+    // 先扩位再乘（issue #859，对齐 !767 姊妹算子扩位口径）：totalSubcarrier 经入口上界守卫约束在
+    // INT32_MAX/2 内，此处 64 位中间值收窄回 int32 不会回绕
+    int32_t matSizeN = static_cast<int32_t>(static_cast<int64_t>(tilingDataPtr->totalSubcarrier) * 2);
     int32_t matSizeK = tilingDataPtr->rsNum * 2;
 
     if (tilingKey == 1) {
@@ -95,9 +97,12 @@ void ComputeTailBatchSplit(int32_t totalSubcarrier, int32_t cubeCoreNum, int32_t
     if (cubeCoreNum % tailBatch == 0) {
         blocksPerBatch = cubeCoreNum / tailBatch;
     } else {
-        blockLength = (totalSubcarrier * tailBatch + cubeCoreNum - 1) / cubeCoreNum;
+        // 先扩位再乘/加（issue #859）：totalSubcarrier * tailBatch 与 totalSubcarrier + blockLength - 1
+        // 在大 totalSubcarrier 输入下可超过 INT32_MAX，32 位有符号溢出为 UB 且结果错误
+        blockLength = static_cast<int32_t>((static_cast<int64_t>(totalSubcarrier) * tailBatch + cubeCoreNum - 1) /
+                                           cubeCoreNum);
         blockLength = blockLength > 0 ? blockLength : 1;
-        blocksPerBatch = (totalSubcarrier + blockLength - 1) / blockLength;
+        blocksPerBatch = static_cast<int32_t>((static_cast<int64_t>(totalSubcarrier) + blockLength - 1) / blockLength);
     }
     blockLength = (totalSubcarrier + blocksPerBatch - 1) / blocksPerBatch;
     if (blockLength > splitLength) {
@@ -133,6 +138,12 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
     ASDSIP_CHECK(ValidateInterpByCoeffParam(param),
                  "InterpByCoeffTiling invalid param: batch, rsNum, totalSubcarrier and interpLength must be > 0",
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    // totalSubcarrier 上限守卫（issue #859）：matSizeN = totalSubcarrier * 2 须在 int32_t 可表达域内
+    // （SetShape 为 int32 语义），同时消除大输入下 blockLength/blocksPerBatch 等中间分块运算的
+    // 有符号溢出 UB（入参校验仅有下界，无上限时 totalSubcarrier * tailBatch 可超过 INT32_MAX）
+    ASDSIP_CHECK(param.totalSubcarrier <= INT32_MAX / 2,
+                 "InterpByCoeffTiling invalid param: totalSubcarrier must be <= INT32_MAX/2",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int32_t tilingKey = 1; // Complex32
     int32_t repeatNum = REPEAT_32;
@@ -157,8 +168,11 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
         ComputeTailBatchSplit(param.totalSubcarrier, cubeCoreNum, tailBatch, splitLength, repeatNum, blocksPerBatch,
                               blockLength);
     }
-    int32_t usedCubeCoreNum = (batchPerCore == 0 && blocksPerBatch * tailBatch < cubeCoreNum) ?
-                                  blocksPerBatch * tailBatch :
+    // blocksPerBatch * tailBatch 先扩位再比较（issue #859，对齐 !767 修复的 blocksPerLine * tailLines
+    // 同款写法）：32 位乘法溢出回绕为负值会使条件误判，下发错误的 SetBlockDim
+    int64_t totalTailBlocks = static_cast<int64_t>(blocksPerBatch) * tailBatch;
+    int32_t usedCubeCoreNum = (batchPerCore == 0 && totalTailBlocks < cubeCoreNum) ?
+                                  static_cast<int32_t>(totalTailBlocks) :
                                   cubeCoreNum;
 
     // 值初始化整结构（issue #460，对齐已合入值初始化 CleanCode 口径）：reserved 保留
