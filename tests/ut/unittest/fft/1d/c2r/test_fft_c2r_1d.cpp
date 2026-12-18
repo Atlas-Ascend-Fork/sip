@@ -18,6 +18,7 @@
 #include "test_common.h"
 #include "mki/utils/status/status.h"
 #include "mki/utils/log/log.h"
+#include "mki/utils/platform/platform_info.h"
 #include "test_util/float_util.h"
 #include "test_util/util.cpp"
 #include "ops.h"
@@ -248,4 +249,15 @@ TEST(TestFftC2R1d, TestC2RInverseLargeScaleSparse)
     spectrum[bins + 176] = {big, big / 2};
     spectrum[bins + 528] = {big / 2, -big / 3};
     RunFftC2RTest(2, n, asdFftDirection::ASCEND_FFT_INVERSE, spectrum);
+}
+
+TEST(TestFftC2R1d, TestC2RArch35QuarterPeriod)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "This regression targets the Ascend 950 arch35 real FFT coefficient tables.";
+    }
+    constexpr int64_t n = 11264;
+    std::vector<std::complex<float>> input(n / 2 + 1);
+    input[n / 4] = {0x1p70f, 0.0f};
+    RunFftC2RTest(1, n, asdFftDirection::ASCEND_FFT_INVERSE, input);
 }

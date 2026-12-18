@@ -18,6 +18,7 @@
 #include "ops.h"
 #include "utils/ops_base.h"
 #include "fft_all_mix.h"
+#include "fftcore/fft_real_axis.h"
 #include "fft_c2r_arch35.h"
 
 #include "fftcore/fft_c2r_arch35_core.h"
@@ -214,8 +215,8 @@ AsdSip::FFTensor* BuildDftMatrixTensor(const std::vector<FftC2RPlanStage>& plan,
         for (int64_t u = 0; u < radix; u++) {
             for (int64_t v = 0; v < radix; v++) {
                 double angle = sign * K_2PI * u * v / radix;
-                host[offset + (2 * u) * radix + v] = static_cast<float>(cos(angle));
-                host[offset + (2 * u + 1) * radix + v] = static_cast<float>(sin(angle));
+                host[offset + (2 * u) * radix + v] = RealFftCos((u * v) % radix, radix, angle);
+                host[offset + (2 * u + 1) * radix + v] = RealFftSin((u * v) % radix, radix, angle);
             }
         }
         offset += 2 * radix * radix;
@@ -243,8 +244,8 @@ AsdSip::FFTensor* BuildTwMatrixTensor(const std::vector<FftC2RPlanStage>& plan, 
         for (int64_t k1 = 0; k1 < radix; k1++) {
             for (int64_t n2 = 0; n2 < M; n2++) {
                 double angle = sign * K_2PI * k1 * n2 / tempN;
-                host[offset + (2 * k1) * M + n2] = static_cast<float>(cos(angle));
-                host[offset + (2 * k1 + 1) * M + n2] = static_cast<float>(sin(angle));
+                host[offset + (2 * k1) * M + n2] = RealFftCos(k1 * n2, tempN, angle);
+                host[offset + (2 * k1 + 1) * M + n2] = RealFftSin(k1 * n2, tempN, angle);
             }
         }
         offset += 2 * radix * M;

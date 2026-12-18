@@ -18,6 +18,7 @@
 #include "test_common.h"
 #include "mki/utils/status/status.h"
 #include "mki/utils/log/log.h"
+#include "mki/utils/platform/platform_info.h"
 #include "test_util/float_util.h"
 #include "test_util/util.cpp"
 #include "ops.h"
@@ -40,7 +41,7 @@ std::string GetR2COutputDirectory()
 }
 
 void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD,
-                   const std::vector<float>& signal = {})
+                   const std::vector<float>& signal = {}, std::vector<std::complex<float>>* result = nullptr)
 {
     // suite 级一次性目录准备（替代原每用例 3 次 system，UT 提效）
     static std::string destPath = PrepareDataDirOnce(GetR2COutputDirectory(), "fft/1d/r2c", "r2c_data");
@@ -138,6 +139,10 @@ void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
                       ACL_MEMCPY_DEVICE_TO_HOST);
     ASSERT_EQ(ret, ::ACL_SUCCESS);
 
+    if (result != nullptr) {
+        auto data = static_cast<const std::complex<float>*>(outputTensor.hostData);
+        result->assign(data, data + batch * outSignal);
+    }
     std::string outFilename = GetElementDtype(outputTensor.desc.dtype) + "_output_.bin";
     SaveOutTensorToBin(outputTensor, destPath + "/r2c_data/" + outFilename);
 
@@ -227,3 +232,20 @@ TEST(TestFftR2C1d, TestR2CInverseRadix7Large) { RunFftR2CTest(1, 2401, asdFftDir
 TEST(TestFftR2C1d, TestR2CInverseRadix11And13) { RunFftR2CTest(2, 1573, asdFftDirection::ASCEND_FFT_INVERSE); }
 TEST(TestFftR2C1d, TestR2CInverseMixedLarge) { RunFftR2CTest(1, 2160, asdFftDirection::ASCEND_FFT_INVERSE); }
 TEST(TestFftR2C1d, TestR2CInverseRadix2Max) { RunFftR2CTest(1, 32768, asdFftDirection::ASCEND_FFT_INVERSE); }
+
+TEST(TestFftR2C1d, TestR2CArch35QuarterPeriod)
+{
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        GTEST_SKIP() << "This regression targets the Ascend 950 arch35 real FFT coefficient tables.";
+    }
+    constexpr int64_t n = 11264;
+    std::vector<float> input(n, 0.0f);
+    input[n / 4] = 0x1p70f;
+    std::vector<std::complex<float>> output;
+    RunFftR2CTest(1, n, asdFftDirection::ASCEND_FFT_FORWARD, input, &output);
+    ASSERT_EQ(output.size(), static_cast<size_t>(n / 2 + 1));
+    // Check the zero component independently of the much larger component.
+    for (size_t i = 0; i < output.size(); ++i) {
+        ASSERT_EQ(i % 2 == 0 ? output[i].imag() : output[i].real(), 0.0f) << i;
+    }
+}
