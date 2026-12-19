@@ -21,6 +21,7 @@ Workspace::Workspace(const Tensor& dataSegment)
 {
     dataPtr_ = dataSegment.data;
     dataSize_ = dataSegment.dataSize;
+    capacity_ = dataSegment.dataSize;
 }
 
 Workspace::Workspace(void* workSpace) { dataPtr_ = workSpace; }
