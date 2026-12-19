@@ -90,11 +90,11 @@ AsdSip::AspbStatus BlasCgemmPlan::CreateTensor()
                           ((planParam.n + PAD_NUM - 1) / PAD_NUM * PAD_NUM);
 
     int64_t ASize = ((planParam.transa == asdBlasOperation_t::ASDBLAS_OP_N) ?
-                         (lda_pad * (planParam.k + K0 - 1) / K0 * K0) :
-                         (lda_pad * (planParam.m + M0 - 1) / M0 * M0));
+                         (lda_pad * ((planParam.k + K0 - 1) / K0 * K0)) :
+                         (lda_pad * ((planParam.m + M0 - 1) / M0 * M0)));
     int64_t BSize = ((planParam.transb == asdBlasOperation_t::ASDBLAS_OP_N) ?
-                         (ldb_pad * (planParam.n + N0 - 1) / N0 * N0) :
-                         (ldb_pad * (planParam.k + K0 - 1) / K0 * K0));
+                         (ldb_pad * ((planParam.n + N0 - 1) / N0 * N0)) :
+                         (ldb_pad * ((planParam.k + K0 - 1) / K0 * K0)));
     int64_t CSize = planParam.ldc * planParam.n;
 
     AsdSip::AspbStatus status;
