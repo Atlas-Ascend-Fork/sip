@@ -237,13 +237,31 @@ static AspbStatus ProbeOpsFftBackend(int n, int batch, const std::vector<c64>& i
     return status;
 }
 
+// 统一释放主流程 ACL 运行时与设备上下文, 保证正常退出、SKIP 与异常早退均重置实际 deviceId
+struct AclDeviceScope {
+    int deviceId = 0;
+    bool aclInited = false;
+    bool deviceSet = false;
+    ~AclDeviceScope()
+    {
+        if (deviceSet) {
+            aclrtResetDevice(deviceId);
+        }
+        if (aclInited) {
+            aclFinalize();
+        }
+    }
+};
+
 int main(int argc, char** argv)
 {
     int n = argc > 1 ? std::atoi(argv[1]) : 8192;
     int batch = argc > 2 ? std::atoi(argv[2]) : 4;
     AbLog("[AB] C2C 1D FFT, n=%d batch=%d (910B: n=2^k 且 256<n<32768; 950: 混合基如 15000)\n", n, batch);
 
+    AclDeviceScope aclScope;
     AB_CHECK_MAIN(aclInit(nullptr) == ::ACL_SUCCESS, "aclInit");
+    aclScope.aclInited = true;
     // 优先从环境变量 ASDSIP_DEVICE_ID 获取实际 device id(build.sh 按 CI 映射卡注入), 未设置时默认 0
     int deviceId = 0;
     const char* envDeviceId = std::getenv("ASDSIP_DEVICE_ID");
@@ -251,6 +269,8 @@ int main(int argc, char** argv)
         deviceId = std::atoi(envDeviceId);
     }
     AB_CHECK_MAIN(aclrtSetDevice(deviceId) == ::ACL_SUCCESS, "aclrtSetDevice");
+    aclScope.deviceId = deviceId;
+    aclScope.deviceSet = true;
 
     std::mt19937 rng(12345);
     std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
@@ -282,8 +302,6 @@ int main(int argc, char** argv)
         if (probeStatus == ErrorType::ACL_ERROR_API_NOT_SUPPORT) {
             AbLog("[AB] SKIP: ops-fft backend unavailable (internal-only build), A/B compare skipped\n");
             unsetenv("SIP_FFT_BACKEND");
-            aclrtResetDevice(deviceId);
-            aclFinalize();
             return 0;
         }
         if (!RunOnce(n, batch, input, outOpsFft, warmup, loops, msOpsFft)) {
@@ -308,7 +326,5 @@ int main(int argc, char** argv)
           msOpsFft);
     AbLog("[AB] 判读: 能执行到本行即 ops-fft 已生效, 日志 'run via ops-fft kernel ... success' 为直调命中证据。\n");
 
-    aclrtResetDevice(0);
-    aclFinalize();
     return same ? 0 : 1;
 }
