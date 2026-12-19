@@ -37,7 +37,7 @@ print(torch.allclose(y, a))    # True
 | Item | Constraint |
 |---|---|
 | shape | `(*, N, N)`, arbitrary batch dimensions; the last two dimensions must be square |
-| dtype | `float32` / `float16` / `bfloat16` / `complex64` (`complex32` only for the CPU-construct-then-upload scenario) |
+| dtype | `float32` / `float16` / `bfloat16` / `complex64` (convert `complex32` to `complex64` on the CPU before transfer) |
 | N | Fast domain N≤256; N>256 automatically falls back to the torch LU blocked path |
 | batch | Fast domain B≤3000; larger batches are automatically chunked |
 | Memory layout | Contiguous tensors are optimal (non-contiguous inputs are automatically materialized, with copy overhead) |
@@ -46,15 +46,15 @@ print(torch.allclose(y, a))    # True
 
 ```text
 npu_inv(a):
-  complex64            → fused cgetri kernel (native complex path)
-  real, N<32           → Gauss-Jordan elimination kernel (smatinv_batched)
-  real, 32≤N≤256       → LU inversion chain (sgetri_batched)
-      N%16∈{0,8} and B≥2 (or N≤128) → per-core independent-matrix high-performance kernel (sgetri_p2_batched)
-      otherwise        → same as above; host-side pads to a multiple of 8 and still uses the high-performance kernel
-  real, N>256          → torch small-operator LU block fallback
+  N>256 (real or complex) → torch LU factorization and solve
+  complex64, N≤256        → complex matrix inversion
+  real, N<32              → Gauss-Jordan elimination (smatinv_batched)
+  real, 32≤N≤256          → LU inversion (sgetri_batched)
+      B=1 and N>128       → MIX with the original matrix size
+      B≥2 or N≤128        → P2 after padding to a multiple of 8 if needed
 ```
 
-Low-precision inputs (fp16/bf16) are internally computed in fp32 and converted back; padding is done automatically on the host side and is invisible to users.
+These are the default routes. `B` counts the matrices in the current batch or chunk. The implementation promotes fp16/bf16 inputs to fp32 for computation and converts the result back to the input dtype.
 
 ## 3. Forward Usage
 

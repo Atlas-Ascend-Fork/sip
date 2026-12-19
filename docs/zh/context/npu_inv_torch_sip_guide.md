@@ -36,7 +36,7 @@ print(torch.allclose(y, a))    # True
 | 项 | 约束 |
 |---|---|
 | shape | `(*, N, N)`，任意批维；最后一两维必须为方阵 |
-| dtype | `float32` / `float16` / `bfloat16` / `complex64`（`complex32` 仅 CPU 构造后上传场景） |
+| dtype | `float32` / `float16` / `bfloat16` / `complex64`（`complex32` 需先在 CPU 上转换为 `complex64`，再将张量传到 NPU） |
 | N | 快速域 N≤256；N>256 自动走 torch LU 分块保底路径 |
 | batch | 快速域 B≤3000；更大自动分块批处理 |
 | 内存布局 | 连续张量最优（非连续自动物化，有拷贝开销） |
@@ -45,15 +45,15 @@ print(torch.allclose(y, a))    # True
 
 ```text
 npu_inv(a):
-  complex64            → cgetri 融合 kernel（原生复数路径）
-  实数 N<32            → Gauss-Jordan 消元 kernel（smatinv_batched）
-  实数 32≤N≤256        → LU 求逆链（sgetri_batched）
-      N%16∈{0,8} 且 B≥2（或 N≤128） → 每核独立矩阵高性能 kernel（sgetri_p2_batched）
-      其余              → 同上，host 侧 pad 到 8 的倍数后仍走高性能 kernel
-  实数 N>256           → torch 小算子 LU 分块保底
+  N>256（实数或复数）  → torch LU 分解与求解
+  complex64，N≤256     → 复数求逆路径
+  实数 N<32            → Gauss-Jordan 消元（smatinv_batched）
+  实数 32≤N≤256        → LU 求逆（sgetri_batched）
+      B=1 且 N>128     → 保留原尺寸，走 MIX 路径
+      B≥2 或 N≤128     → 对齐到 8 的倍数后走 P2，已对齐时无需补齐
 ```
 
-低精度（fp16/bf16）内部以 fp32 计算后回转；pad 补齐由 host 侧自动完成，用户无感。
+以上为默认路由，`B` 指当前批次或分块中的矩阵数。fp16/bf16 输入在内部转为 fp32 计算，再转回原类型。
 
 ## 3. 前向用法
 

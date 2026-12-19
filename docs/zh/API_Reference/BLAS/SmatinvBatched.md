@@ -197,6 +197,8 @@ AspbStatus asdBlasSmatinvBatched(
 完整可执行工程（含编译脚本与残差校验）参见[example_smatinv_batched](../../../../example/A2/BLAS/smatinv_batched/README.md)。
 
 ```Cpp
+#include <cstdio>
+#include <cstdlib>
 #include <iostream>
 #include <vector>
 #include "asdsip.h"
@@ -215,6 +217,24 @@ using namespace AsdSip;
             std::cout << "Execute successfully." << std::endl;               \
         }                                                                    \
     } while (0)
+
+#define CHECK_RET(cond, return_expr) \
+    do {                             \
+        if (!(cond)) {               \
+            return_expr;             \
+        }                            \
+    } while (0)
+
+#define LOG_PRINT(...) std::printf(__VA_ARGS__)
+
+int64_t GetShapeSize(const std::vector<int64_t> &shape)
+{
+    int64_t size = 1;
+    for (auto dim : shape) {
+        size *= dim;
+    }
+    return size;
+}
 
 void printTensor(const float *tensorData, int64_t batchSize, int64_t rows, int64_t cols)
 {

@@ -58,12 +58,12 @@ AspbStatus asdBlasCgemv(
   asdBlasOperation_t          trans,
   const int64_t m,
   const int64_t n,
-  const std::complex<float> * alpha,
+  const std::complex<float> & alpha,
   aclTensor *                 A,
   const int64_t               lda,
   aclTensor *                 x,
   const int64_t               incx,
-  const std::complex<float> * beta,
+  const std::complex<float> & beta,
   aclTensor *                 y,
   const int64_t               incy)
 ```
@@ -175,12 +175,12 @@ AspbStatus asdBlasCgemv(
       <td><ul><li>Input/output matrix, corresponding to "y" in the formula.</li><li>Supported data type: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [m].</li></ul></td>
     </tr>
     <tr>
-      <td>beta (std::complex&lt;float&gt; *)</td>
+      <td>beta (const std::complex&lt;float&gt; &amp;)</td>
       <td>Input</td>
       <td>Corresponds to <code>beta</code> in the corresponding formula. A complex scalar used to multiply vector <code>y</code>.</td>
     </tr>
     <tr>
-      <td>alpha (std::complex&lt;float&gt; *)</td>
+      <td>alpha (const std::complex&lt;float&gt; &amp;)</td>
       <td>Input</td>
       <td>Corresponds to <code>alpha</code> in the corresponding formula. A complex scalar used to multiply the result of the matrix-vector multiplication.</td>
     </tr>
