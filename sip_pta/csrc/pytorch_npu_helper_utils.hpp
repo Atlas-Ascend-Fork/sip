@@ -93,11 +93,17 @@ extern thread_local int g_hashOffset;
 
 inline std::vector<std::string> split_str(std::string s, const std::string& del)
 {
-    std::string::size_type end = s.find(del);
     std::vector<std::string> path_list;
+    if (del.empty()) {
+        if (!s.empty()) {
+            path_list.push_back(s);
+        }
+        return path_list;
+    }
+    std::string::size_type end = s.find(del);
     while (end != std::string::npos) {
         path_list.push_back(s.substr(0, end));
-        s.erase(s.begin(), s.begin() + end + 1);
+        s.erase(s.begin(), s.begin() + end + del.size());
         end = s.find(del);
     }
     path_list.push_back(s);
@@ -194,11 +200,18 @@ inline std::vector<std::string> get_default_custom_lib_path()
     if (default_vendors_list.empty()) {
         return std::vector<std::string>();
     }
-    for (auto& it : default_vendors_list) {
-        it = real_path(vendors_path + "/" + it + "/op_api/lib/");
+    std::vector<std::string> resolved_list;
+    for (const auto& vendor : default_vendors_list) {
+        if (vendor.empty()) {
+            continue;
+        }
+        std::string resolved = real_path(vendors_path + "/" + vendor + "/op_api/lib/");
+        if (!resolved.empty()) {
+            resolved_list.push_back(resolved);
+        }
     }
 
-    return default_vendors_list;
+    return resolved_list;
 }
 
 const std::vector<std::string> g_custom_lib_path = get_custom_lib_path();
