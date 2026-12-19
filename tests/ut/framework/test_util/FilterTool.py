@@ -94,16 +94,12 @@ class BranchFilter:
 
     def FindAllMacros(self, codeLines):
         for line in codeLines:
-            line = line[0:-1]
-            regMacro = r"\s*#define\s*"
-            newLine = re.sub(regMacro, "", line)
-            if len(newLine) < len(line):
-                regSpace = r"\s*\\"
-                newLine = re.sub(regSpace, "", newLine)
-                regBraces = r"\(.*\)"
-                newLine = re.sub(regBraces, "", newLine)
-                self.DEBUG_LOG(newLine)
-                self.macroList.append(newLine)
+            match = re.match(r"^\s*#\s*define\s+([A-Za-z_]\w*)", line.rstrip("\r\n"))
+            if match:
+                macro_name = match.group(1)
+                if macro_name not in self.macroList:
+                    self.DEBUG_LOG(macro_name)
+                    self.macroList.append(macro_name)
 
     def FindAllCodeFiles(self, rootDir):
         codeFileList = []
@@ -222,7 +218,8 @@ class BranchFilter:
             fw.write(newInfoData)
 
     def Filter(self, inputFile, outFile, rootDir):
-        self.FindAllCodeFiles(rootDir)
+        for codeFile in self.FindAllCodeFiles(rootDir):
+            self.FindAllMacros(self.LoadFile(codeFile))
         infoLines = self.LoadFile(inputFile)
         self.MainLoopInfo(infoLines, outFile)
 
@@ -271,7 +268,6 @@ def main():
     args = parser.parse_args()
 
     obj = BranchFilter(args.debug)
-    obj.FindAllMacros(obj.LoadFile(args.infoFile))
     obj.Filter(args.infoFile, args.outFile, args.sourceDir)
 
 
