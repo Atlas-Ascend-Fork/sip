@@ -16,6 +16,9 @@
 namespace AsdSip {
 using namespace Mki;
 
+// Hybrid pass UB 窗口(字节):瓦片 fftN×nDim 浮点 + 预留 1040 浮点(的 twiddle 表);经 RunWithArgs override 下发
+constexpr uint64_t HYBRID_UB_WINDOW_BYTES = 216ULL * 1024ULL;
+
 AspbStatus FftC2CArch35GemmTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
     if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
@@ -100,6 +103,23 @@ AspbStatus FftC2CArch35NFusedTiling(const LaunchParam& launchParam, KernelInfo& 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
+// Hybrid 入参守卫(issue #860):radixListLen 下界、UB 瓦片预算与 rows 整除性,全部通过后回填派生维度。
+// 对齐同文件 NFused 路径口径:下界校验先于除法执行,radixListLen <= 0 或不整除时不再产生除零/静默截断
+AspbStatus FftC2CArch35HybridParamCheck(const OpParam::FftC2CArch35& param, int64_t& fftMLocal, int64_t& fftNLocal,
+                                        int64_t& nDimLocal)
+{
+    fftMLocal = param.fftN;               // 短维 L
+    fftNLocal = param.radixListLen;       // 长维(瓦片行数)
+    nDimLocal = (fftMLocal * 2 + 7) & ~7; // UB 行距 32B 对齐
+    ASDSIP_CHECK(fftNLocal >= 1, "hybrid tiling invalid: radixListLen must be >= 1",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_CHECK(static_cast<uint64_t>(fftNLocal) * nDimLocal * 4ULL + 1040ULL * 4ULL <= HYBRID_UB_WINDOW_BYTES,
+                 "hybrid UB tile budget exceeded", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_CHECK(param.batchSize % fftNLocal == 0, "hybrid tiling invalid: batchSize not divisible by radixListLen",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    return AsdSip::ErrorType::ACL_SUCCESS;
+}
+
 AspbStatus FftC2CArch35HybridTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
     if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
@@ -111,9 +131,12 @@ AspbStatus FftC2CArch35HybridTiling(const LaunchParam& launchParam, KernelInfo& 
                      return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
         // 参数打包(脚手架约定):fftN=2D fftM(短维 L),batchSize=rows,radixListLen=2D fftN(瓦片行数)
-        const int64_t fftMLocal = param.fftN;               // 短维 L
-        const int64_t fftNLocal = param.radixListLen;       // 长维(瓦片行数)
-        const int64_t nDimLocal = (fftMLocal * 2 + 7) & ~7; // UB 行距 32B 对齐
+        int64_t fftMLocal = 0;
+        int64_t fftNLocal = 0;
+        int64_t nDimLocal = 0;
+        ASDSIP_CHECK(
+            FftC2CArch35HybridParamCheck(param, fftMLocal, fftNLocal, nDimLocal) == AsdSip::ErrorType::ACL_SUCCESS,
+            "FftC2CArch35HybridTiling invalid param", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
         tilingDataPtr->batch = param.batchSize / fftNLocal; // rows → 矩阵数(内核按 [fftN,fftM] 矩阵寻址)
         tilingDataPtr->fftN = static_cast<int32_t>(fftNLocal);
         tilingDataPtr->fftM = static_cast<int32_t>(fftMLocal);
@@ -128,11 +151,7 @@ AspbStatus FftC2CArch35HybridTiling(const LaunchParam& launchParam, KernelInfo& 
         }
         tilingDataPtr->coreNum = maxCore;
         kernelInfo.SetBlockDim(maxCore);
-        // UB 窗口申报:瓦片 fftN×nDim 浮点 + 预留 1040 浮点(的 twiddle 表);经 RunWithArgs override 下发
-        constexpr uint64_t UB_WINDOW_BYTES = 216ULL * 1024ULL;
-        ASDSIP_CHECK(static_cast<uint64_t>(fftNLocal) * nDimLocal * 4ULL + 1040ULL * 4ULL <= UB_WINDOW_BYTES,
-                     "hybrid UB tile budget exceeded", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
-        kernelInfo.SetLocalMemorySize(static_cast<uint32_t>(UB_WINDOW_BYTES));
+        kernelInfo.SetLocalMemorySize(static_cast<uint32_t>(HYBRID_UB_WINDOW_BYTES));
     }
 
     return AsdSip::ErrorType::ACL_SUCCESS;

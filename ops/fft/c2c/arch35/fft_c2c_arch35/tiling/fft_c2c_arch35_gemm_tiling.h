@@ -61,6 +61,11 @@ AspbStatus FftC2CArch35TransTiling(const LaunchParam& launchParam, KernelInfo& k
 AspbStatus FftC2CArch35NFusedTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo);
 AspbStatus FftC2CArch35HybridTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo);
 
+// Hybrid 入参守卫:radixListLen 下界、UB 瓦片预算与 rows 整除性校验,通过后回填派生维度(fftMLocal/fftNLocal/nDimLocal)。
+// 独立成函数供 UT 在非 950 平台直测校验逻辑(校验本体不依赖平台,仅 tiling 入口受 ASCEND_950 门控)
+AspbStatus FftC2CArch35HybridParamCheck(const OpParam::FftC2CArch35& param, int64_t& fftMLocal, int64_t& fftNLocal,
+                                        int64_t& nDimLocal);
+
 } // namespace AsdSip
 
 #endif
