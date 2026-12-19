@@ -72,6 +72,7 @@ AsdSip::AspbStatus BlasSmatinvBatchedPlan::CreateTensor()
     uniMatReal.hostData = uniBatchRealData.data();
     uniMatReal.dataSize = N * alignedN * computeNumPerRepeat * sizeof(float);
     if (!MallocTensorInDevice(uniMatReal).Ok()) {
+        uniMatReal.hostData = nullptr;
         ASDSIP_LOG(ERROR) << "BlasSmatinvBatchedPlan uniMatReal malloc failed";
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
