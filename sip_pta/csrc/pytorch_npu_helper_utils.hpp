@@ -146,11 +146,17 @@ inline std::vector<std::string> get_custom_lib_path()
     if (custom_lib_path_list.empty()) {
         return std::vector<std::string>();
     }
-    for (auto& it : custom_lib_path_list) {
-        it = it + "/op_api/lib/";
+    // 与 get_default_custom_lib_path() 的 resolved_list 口径一致：跳过空分量（如配置值
+    // 含连续分隔符 "a::b" 或以分隔符结尾 "a:"），避免生成 "/op_api/lib/" 形式无效条目
+    std::vector<std::string> resolved_list;
+    for (const auto& it : custom_lib_path_list) {
+        if (it.empty()) {
+            continue;
+        }
+        resolved_list.push_back(it + "/op_api/lib/");
     }
 
-    return custom_lib_path_list;
+    return resolved_list;
 }
 
 inline std::vector<std::string> get_default_custom_lib_path()
