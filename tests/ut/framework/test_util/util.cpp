@@ -324,63 +324,67 @@ static Status OpTestHostTensor2DeviceTensor(Tensor& tensor)
     return Status::OkStatus();
 }
 
+// 随机张量种子基数（issue #306）：各张量按序号派生独立种子（2026 + tensorIdx），
+// 同一用例内多个随机输入张量的数据序列互不相同（issue #876）
+static constexpr uint32_t OP_TEST_RAND_SEED_BASE = 2026U;
+
+// 按 dtype 逐元素的 LCG 填充（issue #876 拆分：OpTestCreateHostRandTensor 仅保留
+// dtype 分发与分配，语义逐字等价——cast 归属与原分支逐一对应）
+template <typename T>
+static void OpTestFillHostRandData(T* tensorData, int64_t count, uint32_t& rngState, float lower, float upper)
+{
+    for (int64_t i = 0; i < count; i++) {
+        tensorData[i] = static_cast<T>(ut_random::Uniform(rngState, lower, upper));
+    }
+}
+
+static void OpTestFillHostRandComplex64(std::complex<float>* tensorData, int64_t count, uint32_t& rngState)
+{
+    for (int64_t i = 0; i < count; i++) {
+        tensorData[i] = {ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX),
+                         ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX)};
+    }
+}
+
 /**
  * @brief 随机生成tensor的hostdata值
  * @param tensorDesc tensor描述信息
+ * @param rngSeed LCG 初始种子，由调用方按张量序号从 OP_TEST_RAND_SEED_BASE 派生
  */
-static Tensor OpTestCreateHostRandTensor(const TensorDesc& tensorDesc)
+static Tensor OpTestCreateHostRandTensor(const TensorDesc& tensorDesc, uint32_t rngSeed)
 {
     Tensor tensor;
     tensor.desc = tensorDesc;
 
-    // 固定种子 + 工具链无关 LCG（issue #306）：跨编译器数据一致，失败可复现
-    uint32_t rngState = 2026U;
+    // 工具链无关 LCG（issue #306）：跨编译器数据一致，失败可复现
+    uint32_t rngState = rngSeed;
     if (tensorDesc.dtype == TENSOR_DTYPE_FLOAT) {
         tensor.dataSize = tensor.Numel() * sizeof(float);
         tensor.hostData = malloc(tensor.dataSize);
-        float* tensorData = static_cast<float*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel(); i++) {
-            tensorData[i] = static_cast<float>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX));
-        }
+        OpTestFillHostRandData(static_cast<float*>(tensor.hostData), tensor.Numel(), rngState, FLOAT_MIN, FLOAT_MAX);
     } else if (tensorDesc.dtype == TENSOR_DTYPE_COMPLEX64) {
         tensor.dataSize = tensor.Numel() * sizeof(float) * 2;
         tensor.hostData = malloc(tensor.dataSize);
-        std::complex<float>* tensorData = static_cast<std::complex<float>*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel(); i++) {
-            tensorData[i] = {static_cast<float>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX)),
-                             static_cast<float>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX))};
-        }
+        OpTestFillHostRandComplex64(static_cast<std::complex<float>*>(tensor.hostData), tensor.Numel(), rngState);
     } else if (tensorDesc.dtype == TENSOR_DTYPE_FLOAT16) {
         tensor.dataSize = tensor.Numel() * sizeof(fp16_t);
         tensor.hostData = malloc(tensor.dataSize);
-        fp16_t* tensorData = static_cast<fp16_t*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel(); i++) {
-            tensorData[i] = static_cast<fp16_t>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX));
-        }
+        OpTestFillHostRandData(static_cast<fp16_t*>(tensor.hostData), tensor.Numel(), rngState, FLOAT_MIN, FLOAT_MAX);
         ASDSIP_LOG(INFO) << "create fp16 call!";
     } else if (tensorDesc.dtype == TENSOR_DTYPE_INT32) {
         tensor.dataSize = tensor.Numel() * sizeof(int32_t);
         tensor.hostData = malloc(tensor.dataSize);
-        int32_t* tensorData = static_cast<int32_t*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel(); i++) {
-            tensorData[i] = static_cast<int32_t>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX));
-        }
+        OpTestFillHostRandData(static_cast<int32_t*>(tensor.hostData), tensor.Numel(), rngState, FLOAT_MIN, FLOAT_MAX);
         ASDSIP_LOG(INFO) << "create int32 call!";
     } else if (tensorDesc.dtype == TENSOR_DTYPE_INT16) {
         tensor.dataSize = tensor.Numel() * sizeof(int16_t);
         tensor.hostData = malloc(tensor.dataSize);
-        int16_t* tensorData = static_cast<int16_t*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel(); i++) {
-            tensorData[i] = static_cast<int16_t>(ut_random::Uniform(rngState, FLOAT_MIN, FLOAT_MAX));
-        }
+        OpTestFillHostRandData(static_cast<int16_t*>(tensor.hostData), tensor.Numel(), rngState, FLOAT_MIN, FLOAT_MAX);
         ASDSIP_LOG(INFO) << "create int16 call!";
     } else if (tensorDesc.dtype == TENSOR_DTYPE_COMPLEX32) {
         tensor.dataSize = tensor.Numel() * sizeof(fp16_t) * 2;
         tensor.hostData = malloc(tensor.dataSize);
-        fp16_t* tensorData = static_cast<fp16_t*>(tensor.hostData);
-        for (int64_t i = 0; i < tensor.Numel() * 2; i++) {
-            tensorData[i] = static_cast<fp16_t>(ut_random::Uniform(rngState, 0.0f, 1.0f));
-        }
+        OpTestFillHostRandData(static_cast<fp16_t*>(tensor.hostData), tensor.Numel() * 2, rngState, 0.0f, 1.0f);
     } else {
         std::stringstream ss;
         ss << "dtype not support in CreateHostRandTensor, dtype: " << tensorDesc.dtype << ", dims: " << tensorDesc.dims;
@@ -529,7 +533,7 @@ static Status OpTestMallocInTensors(const SVector<TensorDesc>& inTensorDescs, Te
     size_t tensorIdx = 0;
     for (auto tensorDesc : inTensorDescs) {
         Tensor tensor;
-        tensor = OpTestCreateHostRandTensor(tensorDesc);
+        tensor = OpTestCreateHostRandTensor(tensorDesc, OP_TEST_RAND_SEED_BASE + static_cast<uint32_t>(tensorIdx));
         Status status = OpTestHostTensor2DeviceTensor(tensor);
         if (!status.Ok()) {
             std::stringstream ss;
@@ -573,9 +577,10 @@ static Status toAclTensorForUT(const Tensor& inTensor, aclTensor** outTensor, Te
 
 static Status OpTestMallocInAclTensors(const SVector<TensorDesc>& inTensorDescs, aclTensorContext& tensorContext)
 {
+    size_t tensorIdx = 0;
     for (auto tensorDesc : inTensorDescs) {
         Tensor tensor;
-        tensor = OpTestCreateHostRandTensor(tensorDesc);
+        tensor = OpTestCreateHostRandTensor(tensorDesc, OP_TEST_RAND_SEED_BASE + static_cast<uint32_t>(tensorIdx));
         Status status = OpTestHostTensor2DeviceTensor(tensor);
         if (!status.Ok()) {
             ASDSIP_LOG(ERROR) << status.Message();
@@ -587,6 +592,7 @@ static Status OpTestMallocInAclTensors(const SVector<TensorDesc>& inTensorDescs,
 
         tensorContext.inTensors.push_back(tensor);
         tensorContext.aclInTensors.push_back(curr);
+        ++tensorIdx;
     }
     return Status::OkStatus();
 }

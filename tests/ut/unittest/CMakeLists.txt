@@ -57,6 +57,10 @@ add_library(test_src_fft_mixcache OBJECT ${TEST_SRC_FFT_MIXCACHE})
 add_library(test_src_fft_shift_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/fft/fftshift/test_fftshift_negative.cpp)
 
+# 测试框架随机张量工具自测（issue #876）：派生种子契约与多输入张量数据互异
+aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/framework TEST_SRC_FRAMEWORK)
+add_library(test_src_framework OBJECT ${TEST_SRC_FRAMEWORK})
+
 # swaplast2axes 维度连乘回绕负向用例（issue #369）
 add_library(test_src_swaplast2axes_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/base/swaplast2axes/test_swaplast2axes_negative.cpp)
@@ -263,6 +267,7 @@ add_executable(ops_unittest
     $<TARGET_OBJECTS:test_src_fft_istft>
     $<TARGET_OBJECTS:test_src_fft_mixcache>
     $<TARGET_OBJECTS:test_src_fft_shift_neg>
+$<TARGET_OBJECTS:test_src_framework>
     $<TARGET_OBJECTS:test_src_swaplast2axes_neg>
     $<TARGET_OBJECTS:test_src_ffttensorcache_neg>
     $<TARGET_OBJECTS:test_src_convolve_neg>
