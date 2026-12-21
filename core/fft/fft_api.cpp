@@ -54,11 +54,15 @@
 #include "utils/sip_lock.h"
 #include "utils/assert.h"
 #include "fft1d_optimized_selection.h"
+#include "fft2d_batch.h"
 #include "fft_c2c_factor_plan.h"
 #include "fft_mixed_selection.h"
 #include "fftcore/fft_mixed_common_core.h"
 #include "fftcore/fft_c2c_decompose_core.h"
 #include "fft_api.h"
+#ifdef ASDSIP_FFT2D_STRIPES
+#include "fft2d_stripes.h"
+#endif
 
 namespace AsdSip {
 using namespace Mki;
@@ -663,8 +667,10 @@ void addFFTTransposeStep(FFTPlan& plan, int axis0, int axis1, const SVector<int6
 }
 
 static std::unique_ptr<FftOperation> MakeDecomposedC2C(int n, int batch, bool forward);
+enum class AxisUse { General, FusedRow };
 static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdFftType type, bool forward,
-                                                          bool preferLongDecomposition = false);
+                                                          bool preferLongDecomposition = false,
+                                                          AxisUse use = AxisUse::General);
 static std::unique_ptr<FftOperation> MakeChildC2C(int n, int batch, bool forward);
 
 static std::unique_ptr<FftOperation> MakeDecomposedReal(int n, int rows, bool c2r, bool forward)
@@ -680,7 +686,8 @@ static std::unique_ptr<FftOperation> MakeDecomposedReal(int n, int rows, bool c2
     return op;
 }
 
-void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, bool preferLongDecomposition = false)
+void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, bool preferLongDecomposition = false,
+                 AxisUse use = AxisUse::General)
 {
     if (plan.fftSizes.size() <= static_cast<size_t>(dim) || plan.fftStrides.size() <= static_cast<size_t>(dim)) {
         throw std::runtime_error("Invalid dim.");
@@ -713,6 +720,15 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
                                                      -1;
     const bool realPlan = plan.fftType == asdFftType::ASCEND_FFT_R2C || plan.fftType == asdFftType::ASCEND_FFT_C2R;
     const bool axis2d = plan.fftSizes.size() == 2 && ascend950 && fftStride == 1 && !UseOpsFftKernelBackend();
+    if (axis2d && plan.fftType == asdFftType::ASCEND_FFT_C2C && fftType == asdFftType::ASCEND_FFT_C2C) {
+        // The transpose between passes makes each axis a batch of contiguous 1D transforms.
+        const int rows = static_cast<int>(batchSize);
+        plan.steps.push_back(PlanStep{MakeChildC2C(fftSize, rows, plan.isForward())});
+        const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
+        if (trace && std::strcmp(trace, "1") == 0)
+            std::cerr << "ASDSIP_1D_AXIS_FALLBACK dim=" << dim << " N=" << fftSize << " rows=" << rows << '\n';
+        return;
+    }
     const bool real2d = axis2d && realPlan;
     using RealRoute = fft1d::Real2dAxisRoute;
     const auto pass = static_cast<OpParam::MixedCommonPass>(mixedPass);
@@ -720,8 +736,7 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
                         (plan.fftType == asdFftType::ASCEND_FFT_R2C) == plan.isForward();
     const auto realRoute = real2d ? fft1d::SelectReal2dAxis(fftSize, batchSize, pass, !plan.isForward(), square) :
                                     RealRoute::Native;
-    const bool complex2dAxis = axis2d && mixedPass == 0 &&
-                               (plan.fftType == asdFftType::ASCEND_FFT_C2C || realRoute != RealRoute::Native);
+    const bool complex2dAxis = real2d && mixedPass == 0 && realRoute != RealRoute::Native;
     const bool regBaseAxis = complex2dAxis && fftSize >= 32 && fftSize <= 8192 && (fftSize & (fftSize - 1)) == 0;
     const bool realRegBase = mixedPass > 0 && realRoute == RealRoute::RegBase;
     const bool realMixedAxis = mixedPass > 0 && realRoute == RealRoute::Mixed;
@@ -729,8 +744,9 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
     const bool mixedInverse = mixedPass > 0 && fftSize <= 2 ? kind == fft1d::Kind::C2R : !plan.isForward();
     const bool allowCube = plan.fftType == asdFftType::ASCEND_FFT_C2C || complex2dAxis || realMixedAxis ||
                            (plan.fftSizes.size() == 1 && realPlan && OpParam::RealMixedLength(fftSize, true));
-    const OpParam::FftMixedCommon axisParam{fftSize,       batchSize, pass, mixedInverse,
-                                            complex2dAxis, allowCube, true, realMixedAxis};
+    OpParam::FftMixedCommon axisParam{fftSize,       batchSize, pass, mixedInverse,
+                                      complex2dAxis, allowCube, true, realMixedAxis};
+    axisParam.fused2dRow = use == AxisUse::FusedRow;
     if ((((complex2dAxis && !regBaseAxis) || realMixedAxis) && OpParam::ValidMixedCommon(axisParam)) ||
         (plan.fftSizes.size() == 1 && !UseOpsFftKernelBackend() &&
          fft1d::CommonMixedEligible(fftSize, batchSize, mixedPass, mixedInverse, ascend950, fftStride == 1,
@@ -824,7 +840,7 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
 inline void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize) { addFFTSteps(plan, dim, batchSize, plan.fftType); }
 
 static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdFftType type, bool forward,
-                                                          bool preferLongDecomposition)
+                                                          bool preferLongDecomposition, AxisUse use)
 {
     FFTPlan child;
     child.fftType = type;
@@ -832,7 +848,7 @@ static std::unique_ptr<FftOperation> MakeContiguous1DAxis(int n, int batch, asdF
     child.fftSizes = {n};
     child.fftStrides = {1};
     child.batchSize = batch;
-    addFFTSteps(child, 0, batch, type, preferLongDecomposition);
+    addFFTSteps(child, 0, batch, type, preferLongDecomposition, use);
     if (child.steps.size() != 1 || !child.steps.front().operation)
         throw std::runtime_error("Expected one operation for a contiguous FFT axis");
     return std::move(child.steps.front().operation);
@@ -883,6 +899,64 @@ void addFFT3DStep(FFTPlan& plan, int64_t fftSizeX, int64_t fftSizeY, int64_t fft
     plan.steps.push_back(PlanStep{std::move(operation)});
 }
 
+#ifdef ASDSIP_FFT2D_STRIPES
+// Build both axes together for native Ascend 950 complex64 matrices.
+static bool TryFused2D(FFTPlan& plan)
+{
+    if (UseOpsFftKernelBackend() || Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950)
+        return false;
+    const int aiv = Mki::PlatformInfo::Instance().GetCoreNum(Mki::CoreType::CORE_TYPE_VECTOR);
+    fft2d::StripePlan s;
+    if (!fft2d::PlanStripes(s, plan.fftSizes[0], plan.fftSizes[1], plan.batchSize, aiv))
+        return false;
+    const bool inverse = !plan.isForward();
+    using fft2d::Mode;
+    const auto add = [&](Mode stage) { plan.steps.push_back(PlanStep{fft2d::MakeStripe(stage, s, inverse)}); };
+    // Commit a complete pair of axes or let init2DSteps build its contiguous plan.
+    try {
+        if (s.column == Mode::AxisOnly) {
+            const int n = std::max(s.shape.h, s.shape.w);
+            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(n, s.shape.batch, ASCEND_FFT_C2C, !inverse)});
+            if (std::getenv("ASDSIP_FFT_PLAN_TRACE"))
+                std::cerr << "FFT2D_AXIS_ONLY n=" << n << " batch=" << s.shape.batch << "\n";
+            return true;
+        }
+        if (s.row == Mode::RowTranspose) {
+            add(s.row);
+            return true;
+        }
+        if (s.rowR) {
+            add(s.row);
+        } else {
+            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(s.shape.w, s.shape.batch * s.shape.h, ASCEND_FFT_C2C,
+                                                               !inverse, false, AxisUse::FusedRow)});
+        }
+        if (s.inner.tail) {
+            // The outer residue index becomes part of the batch of the inner transform.
+            auto inner = s;
+            inner.outer = s.columnR;
+            inner.shape.h /= s.columnR;
+            inner.shape.batch *= s.columnR;
+            inner.columnR = s.inner.tail;
+            inner.cube = s.inner;
+            plan.steps.push_back(PlanStep{fft2d::MakeStripe(Mode::CubeFinish, inner, inverse)});
+            add(Mode::CubeFinish);
+        } else if (s.column == Mode::Single || s.column == Mode::Columns) {
+            add(s.column);
+        } else {
+            if (s.shape.h != s.columnR)
+                add(s.column);
+            add(s.cube.tail ? Mode::CubeFinish : Mode::Finish);
+        }
+    } catch (const std::exception& error) {
+        ASDSIP_LOG(WARN) << "Cannot initialize fused 2D C2C, using contiguous axes: " << error.what();
+        plan.steps.clear();
+        return false;
+    }
+    return true;
+}
+#endif
+
 void init2DSteps(FFTPlan& plan)
 {
     int64_t batchSize = plan.batchSize;
@@ -932,6 +1006,13 @@ void init2DSteps(FFTPlan& plan)
             addFFTTransposeStep(plan, K_LAST_DIM, K_PENULTIMATE_DIM, dimsStepTwo);
             break;
         case asdFftType::ASCEND_FFT_C2C:
+#ifdef ASDSIP_FFT2D_STRIPES
+            if (TryFused2D(plan))
+                break;
+#else
+            if (const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE"); trace && std::strcmp(trace, "1") == 0)
+                std::cerr << "ASDSIP_FFT2D_STRIPES_DISABLED\n";
+#endif
             // Only the explicitly selected external ops-fft backend uses the
             // old fused entry. Native A5 always composes optimized contiguous axes.
             if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950 &&
@@ -1329,6 +1410,61 @@ AspbStatus asdFftDestroy(asdFftHandle handle)
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
+// Each group owns complete matrices. Its FFTs, transpose and optional fused
+// stages see only local indices, even when the public tensor spans >2^31 floats.
+class C2CGrouped2D final : public FftOperation {
+public:
+    C2CGrouped2D(const FFTPlan& plan, int64_t group) : batch_(plan.batchSize)
+    {
+        const auto prepare = [&](FFTPlan& part, int64_t count) {
+            part.fftType = plan.fftType;
+            part.direction = plan.direction;
+            part.fftSizes = plan.fftSizes;
+            part.fftStrides = plan.fftStrides;
+            part.batchSize = count;
+            init2DSteps(part);
+            if (!part.isInitialized() || part.steps.empty())
+                throw std::runtime_error("Cannot initialize 2D C2C group");
+            const size_t caches = shouldAllocTempCaches(part) ? computeTempCachesSize(part) : 0;
+            workspaceBytes_ = std::max(workspaceBytes_, caches + computeWorkspaceSize(part));
+        };
+        prepare(full_, group);
+        if (batch_ % group)
+            prepare(tail_, batch_ % group);
+        matrixBytes_ = static_cast<uint64_t>(plan.fftSizes[0]) * plan.fftSizes[1] * 2 * sizeof(float);
+    }
+
+    bool init() override { return full_.isInitialized(); }
+    size_t EstimateWorkspaceSize() override { return workspaceBytes_; }
+    void Run(Tensor& x, Tensor& y, void* stream, workspace::Workspace& work) override
+    {
+        Run(x.data, y.data, stream, work);
+    }
+    void Run(void* input, void* output, void* stream, workspace::Workspace& work) override;
+
+private:
+    FFTPlan full_, tail_;
+    int64_t batch_;
+    uint64_t matrixBytes_;
+    size_t workspaceBytes_ = 0;
+};
+
+static void InitGrouped2D(FFTPlan& plan)
+{
+    if (plan.fftType == ASCEND_FFT_C2C &&
+        Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950 && !UseOpsFftKernelBackend()) {
+        const int64_t group = fft2d::C2CGroupSize(plan.fftSizes[0], plan.fftSizes[1], plan.batchSize);
+        if (!group)
+            throw std::invalid_argument("2D C2C tensor or aligned matrix group exceeds addressable range");
+        if (group < plan.batchSize) {
+            plan.steps.push_back(PlanStep{std::make_unique<C2CGrouped2D>(plan, group)});
+            plan.markInitialized();
+            return;
+        }
+    }
+    init2DSteps(plan);
+}
+
 AspbStatus asdFftMakePlan2D(asdFftHandle handle, int64_t fftSizeX, int64_t fftSizeY, asdFftType fftType,
                             asdFftDirection direction, int32_t batchSize)
 {
@@ -1367,7 +1503,7 @@ AspbStatus asdFftMakePlan2D(asdFftHandle handle, int64_t fftSizeX, int64_t fftSi
 
     // 内部初始化路径可能抛出异常（如 950 不支持的分解），在 API 边界统一翻译为错误码（issue #131）
     try {
-        init2DSteps(plan);
+        InitGrouped2D(plan);
     } catch (const std::exception& e) {
         plan.steps.clear();
         ASDSIP_LOG(ERROR) << "asdFftMakePlan2D failed: " << e.what();
@@ -1530,6 +1666,42 @@ AspbStatus OpsFftBackendUnifyIntercept(const FFTPlan& plan)
     return ErrorType::ACL_SUCCESS;
 }
 
+static void RunFftSteps(FFTPlan& plan, void* input, void* output, void* stream, workspace::Workspace& work)
+{
+    if (plan.steps.size() == 1) {
+        plan.steps.front().operation->Run(input, output, stream, work);
+        return;
+    }
+    try {
+        const auto caches = allocInterCachesV2(plan, work);
+        for (size_t i = 0; i < plan.steps.size(); ++i) {
+            void* src = i == 0 ? input : caches[(i - 1) % 2];
+            void* dst = i + 1 == plan.steps.size() ? output : caches[i % 2];
+            plan.steps[i].operation->Run(src, dst, stream, work);
+        }
+    } catch (...) {
+        recycleInterCaches(plan, work);
+        throw;
+    }
+    recycleInterCaches(plan, work);
+}
+
+void C2CGrouped2D::Run(void* input, void* output, void* stream, workspace::Workspace& work)
+{
+    const auto x = reinterpret_cast<uintptr_t>(input);
+    const auto y = reinterpret_cast<uintptr_t>(output);
+    const uint64_t bytes = matrixBytes_ * batch_;
+    if (x % K_BLOCK_SIZE || y % K_BLOCK_SIZE || (x != y && (x < y ? y - x : x - y) < bytes))
+        throw std::invalid_argument("Grouped 2D C2C requires aligned disjoint buffers or exact aliasing");
+
+    // Launch in stream order so every group can reuse the same intermediate buffers.
+    for (int64_t first = 0; first < batch_; first += full_.batchSize) {
+        FFTPlan& part = batch_ - first < full_.batchSize ? tail_ : full_;
+        const uint64_t offset = first * matrixBytes_;
+        RunFftSteps(part, static_cast<uint8_t*>(input) + offset, static_cast<uint8_t*>(output) + offset, stream, work);
+    }
+}
+
 AspbStatus asdFftExecV2(FFTPlan& plan, const aclTensor* input, const aclTensor* output)
 {
     if (!plan.isInitialized()) {
@@ -1563,37 +1735,12 @@ AspbStatus asdFftExecV2(FFTPlan& plan, const aclTensor* input, const aclTensor* 
         return interceptStatus;
     }
 
-    if (plan.steps.size() == 1) {
-        // 核心在 Run 内做对齐/重叠校验并可能抛出异常，在 API 边界统一翻译为错误码，
-        // 避免异常穿透 C 接口（issue #160）
-        try {
-            plan.steps[0].operation->Run(inputData, outputData, plan.stream, wkspace);
-        } catch (const std::exception& e) {
-            ASDSIP_LOG(ERROR) << "asdFftExecV2 failed: " << e.what();
-            return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
-        }
-        return AsdSip::ErrorType::ACL_SUCCESS;
-    }
-    int ping = 0;
-    // 多步临时缓存分配纳入异常穿透防护（issue #486）：用户绑定小容量 workspace 触发
-    // allocate 越界时异常不得穿透 C 接口；成功路径与异常路径统一由回收容错保障
     try {
-        std::vector<void*> tmpCache = allocInterCachesV2(plan, wkspace);
-        for (int64_t i = 0; i < static_cast<int64_t>(plan.steps.size()); i++) {
-            void* tmpIn = i == 0 ? inputData : tmpCache[1 - ping];
-            void* tmpOut = i == static_cast<int64_t>(plan.steps.size()) - 1 ? outputData : tmpCache[ping];
-
-            plan.steps[i].operation->Run(tmpIn, tmpOut, plan.stream, wkspace);
-
-            ping = 1 - ping;
-        }
+        RunFftSteps(plan, inputData, outputData, plan.stream, wkspace);
     } catch (const std::exception& e) {
-        recycleInterCaches(plan, wkspace);
         ASDSIP_LOG(ERROR) << "asdFftExecV2 failed: " << e.what();
         return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
     }
-    recycleInterCaches(plan, wkspace);
-
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 

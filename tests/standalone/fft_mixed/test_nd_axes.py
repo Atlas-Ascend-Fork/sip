@@ -23,10 +23,17 @@ def cases(group):
     # Public real lengths, operation, sign, batch, and axes expected to reuse a standalone plan.
     if group == "c2c":
         yield (32, 64), "c2c", "forward", 2, ()
-        yield (3, 9009), "c2c", "forward", 2, (1,)
-        yield (9009, 3), "c2c", "inverse", 2, (0,)
+        # Multi-pass SIMD, with an odd column tail, paired vectors and full columns.
+        yield (1952, 95), "c2c", "forward", 1, ()
+        yield (32, 3904), "c2c", "inverse", 2, ()
+        yield (608, 512), "c2c", "forward", 1, ()
+        yield (97, 127), "c2c", "forward", 3, ()
+        yield (589, 96), "c2c", "inverse", 2, ()
+        yield (96, 96), "c2c", "inverse", 3, ()
+        yield (3, 9009), "c2c", "forward", 2, (0, 1)
+        yield (9009, 3), "c2c", "inverse", 2, (0, 1)
         yield (2, 3, 9009), "c2c", "forward", 1, (0, 1, 2)
-        yield (3, 9001), "c2c", "inverse", 1, (1,)
+        yield (3, 9001), "c2c", "inverse", 1, (0, 1)
     elif group == "dts-complex":
         yield (639, 639, 639), "c2c", "forward", 1, (0, 1, 2)
         yield (511, 511, 256), "c2c", "inverse", 1, (0, 1, 2)
@@ -52,7 +59,7 @@ def cases(group):
         yield (32, 64), "c2c", "forward", 2, ()
         yield (5, 7, 16), "r2c", "forward", 2, (0, 1, 2)
         yield (3, 5, 1020), "c2r", "forward", 2, (0, 1, 2)
-        yield (1, 499), "c2c", "inverse", 2, (1,)
+        yield (1, 499), "c2c", "inverse", 2, ()
         yield (257, 499), "c2c", "forward", 2, (0, 1)
         yield (257, 11, 263), "c2c", "inverse", 2, (0, 1, 2)
         yield (63, 63, 511), "c2c", "forward", 1, (0, 1, 2)
@@ -170,6 +177,16 @@ def run(bench, device, folder, shape, op, sign, batch, expected, log):
     proc.check_returncode()
     if op == "c2c" and ("SIMT-C2C" in proc.stdout or "DFT-C2C" in proc.stdout):
         raise ValueError("unexpected legacy C2C route")
+    if (
+        op == "c2c"
+        and len(shape) == 2
+        and "ASDSIP_FFT2D_STRIPES_DISABLED" in proc.stdout
+    ):
+        expected = (0, 1)
+    elif op == "c2c" and len(shape) == 2 and not expected:
+        marker = "FFT2D_AXIS_ONLY" if 1 in shape else "FFT2D_FUSION"
+        if marker not in proc.stdout:
+            raise ValueError(f"missing 2D C2C route {marker}")
     grid = shape if op == "c2c" else (*shape[:-1], shape[-1] // 2 + 1)
     axis_rows = [
         (axis, shape[axis], batch * math.prod(grid[:axis] + grid[axis + 1 :]))

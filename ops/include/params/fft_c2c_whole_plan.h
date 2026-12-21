@@ -45,17 +45,40 @@ inline bool CacheC2CWeights(const C2CWholePlan& plan, int blocks, uint64_t l1Byt
     const int weights = 8 * c.kBlocks * c.outBlocks * c.width * c.width;
     return uint64_t(inputs + weights) <= l1Bytes;
 }
+inline bool InverseFusedRow(const FftMixedCommon& p)
+{
+    return p.fused2dRow && p.inverse && p.pass == MixedCommonPass::Complex && p.cubeTailAllowed && !p.complex2dAxis;
+}
+
+// A single-block group no longer needs its pack after the UB-to-L1 copy.
+// When three slots do not fit, reuse the two return slots for packing.
+inline void PlanCubeGroupPipeline(C2CWholePlan& plan, int prefix, int stride)
+{
+    const auto& c = plan.cube;
+    if (!c.direct && c.kBlocks == 1 && c.outBlocks == 1 && prefix > c.lanes) {
+        const int room = MIXED_ARENA_FLOATS - 3 * stride;
+        const int slot = 4 * c.lanes * c.width;
+        plan.reusePack = !plan.vectorDc && 2 * slot <= room && room < 3 * slot;
+        plan.pipeline = 3 * slot <= room || plan.reusePack;
+    }
+}
+
 inline C2CWholePlan ChooseC2CTile(const FftMixedCommon& p, CubeTailPlan cube, int aiv, int aic)
 {
     C2CWholePlan plan{ChooseWholeLanes(p, cube)};
     auto& c = plan.cube;
-    if (!IndependentC2C(p) || !c.tail)
+    if (!c.tail || (!IndependentC2C(p) && !InverseFusedRow(p)))
         return plan;
+    const int prefix = int(p.n) / c.tail;
+    const int stride = (2 * int(p.n) + 511) / 512 * 512;
+    // The inverse keeps its own factorization, row layout and signed weights.
+    if (InverseFusedRow(p)) {
+        PlanCubeGroupPipeline(plan, prefix, stride);
+        return plan;
+    }
     // Ordered stores synchronize after the final group. A single row per AIV
     // can still alternate the two group return slots before that barrier.
     const bool ordered = CanOrderC2CStores(p, true, aiv, aic);
-    const int prefix = int(p.n) / c.tail;
-    const int stride = (2 * int(p.n) + 511) / 512 * 512;
     const int blocks = C2CAvailableBlocks(true, aiv, aic);
     // The direct kernel can already overlap successive rows. Only move DC to
     // Vector if there is no second row per AIV to overlap.
@@ -91,14 +114,7 @@ inline C2CWholePlan ChooseC2CTile(const FftMixedCommon& p, CubeTailPlan cube, in
             plan.vectorDc = true;
         }
     }
-    // After the UB-to-L1 copy a single-block group no longer needs its packed
-    // data. If three buffers do not fit, use each return slot for its own pack.
-    if (!c.direct && c.kBlocks == 1 && c.outBlocks == 1 && prefix > c.lanes) {
-        const int room = MIXED_ARENA_FLOATS - 3 * stride;
-        const int slot = 4 * c.lanes * c.width;
-        plan.reusePack = !plan.vectorDc && 2 * slot <= room && room < 3 * slot;
-        plan.pipeline = 3 * slot <= room || plan.reusePack;
-    }
+    PlanCubeGroupPipeline(plan, prefix, stride);
     return plan;
 }
 inline C2CWholePlan BuildWholeC2CPlan(const FftMixedCommon& p, CubeTailPlan cube, int aiv, int aic, uint64_t l1Bytes)

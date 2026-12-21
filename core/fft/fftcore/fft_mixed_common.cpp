@@ -159,7 +159,7 @@ bool FftMixedCommonCore::init()
     const uint64_t l1Bytes = !p.split.shards && IndependentC2C(p.param) && cube.kBlocks > 1 ?
                                  PlatformInfo::Instance().GetL1Size() :
                                  0;
-    if (!p.split.shards && IndependentC2C(p.param)) {
+    if (!p.split.shards && (IndependentC2C(p.param) || InverseFusedRow(p.param))) {
         // A single row has no neighbour. Otherwise the ordered kernel owns the boundary.
         if (p.paddedRows && (ordered || p.param.rows == 1)) {
             p.param.alignedComplexRows = false;

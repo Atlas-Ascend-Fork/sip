@@ -31,6 +31,7 @@ function(sip_configure_kernel_targets)
         endforeach()
     endif()
 
+    set_property(GLOBAL PROPERTY SIP_CANN_VERSION "${cann_version}")
     set(requested_targets "")
     set(effective_targets "")
     get_cmake_property(variables VARIABLES)

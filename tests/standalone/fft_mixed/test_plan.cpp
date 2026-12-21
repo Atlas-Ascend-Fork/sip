@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <vector>
 #include <cmath>
+#include "fft2d_batch.h"
 #include "fft_c2c_factor_plan.h"
 #include "fft_mixed_selection.h"
 #include "utils/include/utils/fft_common_func.h"
@@ -259,8 +260,33 @@ static void CheckRealGroups()
     require(!axis.prepare.Valid());
 }
 
+static void Check2DC2CGroups()
+{
+    using fft2d::C2CGroupSize;
+    require(C2CGroupSize(8192, 8192, 1) == 1);
+    require(C2CGroupSize(16384, 16384, 2) == 1);
+    require(C2CGroupSize(16384, 16384, INT32_MAX) == 1);
+    require(C2CGroupSize(8193, 8193, 3) == 3);
+    require(C2CGroupSize(8193, 8193, 4) == 0);
+    require(C2CGroupSize(128, 192, 16) == 16);
+    require(C2CGroupSize(1 << 27, 1 << 27, INT32_MAX) == 0);
+    for (int64_t h : {1, 7, 16, 97, 257, 8192}) {
+        for (int64_t w : {1, 2, 16, 255, 8113, 8192}) {
+            const int64_t n = C2CGroupSize(h, w, INT32_MAX);
+            require(n > 0 && n < INT32_MAX && n * h * w % 4 == 0);
+            require(n * h * OpParam::C2CAlignedRowFloats(w) <= INT32_MAX);
+            require(n * w * OpParam::C2CAlignedRowFloats(h) <= INT32_MAX);
+            require(C2CGroupSize(h, w, n) == n);
+            require(C2CGroupSize(w, h, 2 * n + 1) == n);
+        }
+    }
+    const int64_t group = C2CGroupSize(8192, 16, 8192);
+    require(group > 0 && group < 8192);
+}
+
 int main(int argc, char** argv)
 {
+    Check2DC2CGroups();
     CheckHermitianSplits();
     CheckForwardSplits();
     CheckRealGroups();

@@ -110,6 +110,21 @@ if(TARGET ascendc_cpp_fft_cube_tail_ascend950)
         set_source_files_properties("${obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
         target_sources(fft_core PRIVATE "${obj}")
     endforeach()
+    # Bisheng 9.2 fails to lower the fused vector loops. Use the existing
+    # contiguous 1D passes and transposes on older toolchains.
+    get_property(fft_cann_version GLOBAL PROPERTY SIP_CANN_VERSION)
+    if(fft_cann_version VERSION_GREATER_EQUAL "9.3.0")
+        set(stripes_obj "${CMAKE_CURRENT_BINARY_DIR}/fft2d_stripes.o")
+        add_custom_command(OUTPUT "${stripes_obj}"
+            COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC
+                    "-I${c2c_include_dir}" "-I${c2c_kernel_dir}"
+                    -c "${c2c_kernel_dir}/fft2d_stripes.asc" -o "${stripes_obj}"
+            DEPENDS "${c2c_kernel_dir}/fft2d_stripes.asc" ${c2c_headers}
+            VERBATIM)
+        set_source_files_properties("${stripes_obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+        target_sources(fft_core PRIVATE "${stripes_obj}")
+        target_compile_definitions(fft_core INTERFACE ASDSIP_FFT2D_STRIPES)
+    endif()
     target_compile_definitions(fft_core PRIVATE ASDSIP_C2C_ROW_SPLIT)
     # Bisheng-generated host launchers call the Ascend C profiling runtime.
     target_link_libraries(fft_core PUBLIC ascendc_runtime runtime profapi ascendcl)

@@ -32,13 +32,15 @@ struct FftMixedCommon {
     bool phasedRealOutput = false;
     // Standalone C2R host choice, made once before allocating the weight table.
     int32_t hermitianTail = -1;
+    // Only a contiguous row passed to the fused 2D column stages.
+    bool fused2dRow = false;
     bool operator==(const FftMixedCommon& p) const
     {
         return n == p.n && rows == p.rows && pass == p.pass && inverse == p.inverse &&
                complex2dAxis == p.complex2dAxis && cubeTailAllowed == p.cubeTailAllowed &&
                allowRealCubePipeline == p.allowRealCubePipeline && real2dAxis == p.real2dAxis &&
                alignedComplexRows == p.alignedComplexRows && alignedRealOutput == p.alignedRealOutput &&
-               phasedRealOutput == p.phasedRealOutput && hermitianTail == p.hermitianTail;
+               phasedRealOutput == p.phasedRealOutput && hermitianTail == p.hermitianTail && fused2dRow == p.fused2dRow;
     }
     std::string ToString() const
     {

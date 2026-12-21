@@ -11,6 +11,17 @@ On the Ascend 950 native backend, 2D and 3D plans reuse the standalone 1D planne
 for contiguous axes that their existing paths cannot handle. Each pass uses its
 actual row count, type and direction. Run
 `python3 test_nd_axes.py <fft_bench> <device> <output>` to check axis selection and accuracy.
+On Ascend 950 with CANN 9.3 or later, eligible native 2D C2C matrices use fused
+row and column stages. A singleton axis can be skipped. Other matrices and
+earlier toolchains use 1D plans with transposes. In both cases the plan groups
+complete matrices before deriving row counts, with 64-bit input and output offsets.
+The 32-bit indexing limit applies within each group, including padded row strides.
+If splitting cannot keep the next matrix group 32-byte aligned within this
+limit, plan creation fails. An individually aligned matrix larger than 2 GiB
+can run alone subject to its axis index checks.
+The public batch remains a positive int32. The input, output and largest group's
+workspace must fit in device memory. Use `--group c2c` for the dedicated 2D cases.
+
 Exact aliasing on the common core uses a temporary output and copy-back.
 Partially overlapping buffers are rejected.
 
