@@ -10,6 +10,8 @@
 #ifndef PYTORCH_NPU_HELPER_HPP_
 #define PYTORCH_NPU_HELPER_HPP_
 
+#include <atomic>
+#include <memory>
 #include <vector>
 #include "BlasMixCache.h"
 #include "FFTMixCache.h"
@@ -28,6 +30,56 @@ inline at::Tensor CopyTensorHostToDevice(const at::Tensor& cpu_tensor)
 inline at::Tensor CopyScalarToDevice(const c10::Scalar& cpu_scalar, at::ScalarType scalar_data_type)
 {
     return CopyTensorHostToDevice(scalar_to_tensor(cpu_scalar).to(scalar_data_type));
+}
+
+inline aclFormat GetTensorAclFormat(size_t dimNum)
+{
+    aclFormat format = ACL_FORMAT_ND;
+    switch (dimNum) {
+        case sip_pta::DIM_2:
+            format = ACL_FORMAT_NCL;
+            break;
+        case sip_pta::DIM_4:
+            format = ACL_FORMAT_NCHW;
+            break;
+        case sip_pta::DIM_5:
+            format = ACL_FORMAT_NCDHW;
+            break;
+        default:
+            format = ACL_FORMAT_ND;
+    }
+    return format;
+}
+
+inline aclTensor* ConvertWrappedNumberTensor(const at::Tensor& at_tensor, aclDataType acl_data_type,
+                                             const c10::SmallVector<int64_t, sip_pta::DIM_5>& storageDims,
+                                             aclFormat format)
+{
+    static const auto aclCreateTensor = GET_OP_API_FUNC(aclCreateTensor);
+    c10::Scalar expScalar = ConvertTensorToScalar(at_tensor);
+    // 局部张量在函数返回时析构释放设备存储，返回的 aclTensor* 持有悬垂指针
+    // 构成 use-after-free（issue #119）。一次算子执行可能连续转换多个标量，
+    // 单个 static 槽位会被后续调用覆盖；与 #120 一致，用 thread_local 容器
+    // 为每次调用持有独立张量（无覆盖/无别名/无线程竞态，覆盖 EXEC_FUNC 窗口）。
+    // thread_local 容器只增不清会随调用次数无界增长（issue #198）。
+    // 设置上限：超限时先清空旧持有项再写入。持有容器语义是"覆盖当前算子执行窗口"，
+    // 上限清空仅影响前序窗口中早已执行完成的引用，不引入悬垂风险。
+    constexpr size_t kScalarHolderLimit = 1024;
+    thread_local std::vector<at::Tensor> scalarTensorHolder;
+    if (scalarTensorHolder.size() >= kScalarHolderLimit) {
+        scalarTensorHolder.clear();
+    }
+    scalarTensorHolder.push_back(CopyScalarToDevice(expScalar, at_tensor.scalar_type()));
+    const at::Tensor& aclInput = scalarTensorHolder.back();
+    aclTensor* scalar_acl_tensor = aclCreateTensor(aclInput.sizes().data(), aclInput.sizes().size(), acl_data_type,
+                                                   aclInput.strides().data(), aclInput.storage_offset(), format,
+                                                   storageDims.data(), storageDims.size(),
+                                                   const_cast<void*>(aclInput.storage().data()));
+    // 空指针检查（issue #353）：aclCreateTensor 入参非法或内部资源异常时返回 nullptr，
+    // 原实现不判空即返回，空指针作为算子入参下传会掩盖真实报错原因甚至空指针解引用
+    TORCH_CHECK(scalar_acl_tensor != nullptr,
+                "aclCreateTensor failed for wrapped number, detail:", aclGetRecentErrMsg());
+    return scalar_acl_tensor;
 }
 
 inline aclTensor* ConvertType(const at::Tensor& at_tensor)
@@ -50,48 +102,10 @@ inline aclTensor* ConvertType(const at::Tensor& at_tensor)
     if (acl_data_type != ACL_STRING) {
         storageDims.push_back(at_tensor.storage().nbytes() / itemsize);
     }
-
-    const auto dimNum = at_tensor.sizes().size();
-    aclFormat format = ACL_FORMAT_ND;
-    switch (dimNum) {
-        case sip_pta::DIM_2:
-            format = ACL_FORMAT_NCL;
-            break;
-        case sip_pta::DIM_4:
-            format = ACL_FORMAT_NCHW;
-            break;
-        case sip_pta::DIM_5:
-            format = ACL_FORMAT_NCDHW;
-            break;
-        default:
-            format = ACL_FORMAT_ND;
-    }
+    const aclFormat format = GetTensorAclFormat(at_tensor.sizes().size());
 
     if (at_tensor.unsafeGetTensorImpl()->is_wrapped_number()) {
-        c10::Scalar expScalar = ConvertTensorToScalar(at_tensor);
-        // 局部张量在函数返回时析构释放设备存储，返回的 aclTensor* 持有悬垂指针
-        // 构成 use-after-free（issue #119）。一次算子执行可能连续转换多个标量，
-        // 单个 static 槽位会被后续调用覆盖；与 #120 一致，用 thread_local 容器
-        // 为每次调用持有独立张量（无覆盖/无别名/无线程竞态，覆盖 EXEC_FUNC 窗口）。
-        // thread_local 容器只增不清会随调用次数无界增长（issue #198）。
-        // 设置上限：超限时先清空旧持有项再写入。持有容器语义是"覆盖当前算子执行窗口"，
-        // 上限清空仅影响前序窗口中早已执行完成的引用，不引入悬垂风险。
-        constexpr size_t kScalarHolderLimit = 1024;
-        thread_local std::vector<at::Tensor> scalarTensorHolder;
-        if (scalarTensorHolder.size() >= kScalarHolderLimit) {
-            scalarTensorHolder.clear();
-        }
-        scalarTensorHolder.push_back(CopyScalarToDevice(expScalar, scalar_data_type));
-        const at::Tensor& aclInput = scalarTensorHolder.back();
-        aclTensor* scalar_acl_tensor = aclCreateTensor(aclInput.sizes().data(), aclInput.sizes().size(), acl_data_type,
-                                                       aclInput.strides().data(), aclInput.storage_offset(), format,
-                                                       storageDims.data(), storageDims.size(),
-                                                       const_cast<void*>(aclInput.storage().data()));
-        // 空指针检查（issue #353）：aclCreateTensor 入参非法或内部资源异常时返回 nullptr，
-        // 原实现不判空即返回，空指针作为算子入参下传会掩盖真实报错原因甚至空指针解引用
-        TORCH_CHECK(scalar_acl_tensor != nullptr,
-                    "aclCreateTensor failed for wrapped number, detail:", aclGetRecentErrMsg());
-        return scalar_acl_tensor;
+        return ConvertWrappedNumberTensor(at_tensor, acl_data_type, storageDims, format);
     }
 
     aclTensor* acl_tensor = aclCreateTensor(at_tensor.sizes().data(), at_tensor.sizes().size(), acl_data_type,
@@ -240,10 +254,28 @@ auto ConvertToOpApiFunc(const Tuple& params, void* opApiAddr)
     return ConvertToOpApiFunc(params, opApiAddr, std::make_index_sequence<size>{});
 }
 
-template <typename... Ts>
-constexpr auto ConvertTypes(Ts&... args)
+template <typename Tuple, size_t... I, typename... Ts>
+void AssignConverted(Tuple& t, std::index_sequence<I...>, Ts&... args)
 {
-    return std::make_tuple(ConvertType(args)...);
+    // 初始化列表保证自左向右求值：第 N 个参数转换抛异常时，前 N-1 个已创建的
+    // ACL 对象仍存于 t，由 ConvertTypes 的异常路径统一释放
+    (void)std::initializer_list<int>{(std::get<I>(t) = ConvertType(args), 0)...};
+}
+
+template <typename... Ts>
+auto ConvertTypes(Ts&... args)
+{
+    // 先按各参数转换结果类型构造默认值元组（ACL 指针为 nullptr，Release 幂等），
+    // 再逐个赋值；任一参数转换抛异常（dtype 不支持/itemsize 为 0/aclCreateTensor 失败）
+    // 时释放已转换项后重抛，避免同一表达式中前序已创建句柄泄漏（issue #870）
+    auto converted = std::tuple<decltype(ConvertType(args))...>{};
+    try {
+        AssignConverted(converted, std::index_sequence_for<Ts...>{}, args...);
+    } catch (...) {
+        ReleaseConvertTypes(converted);
+        throw;
+    }
+    return converted;
 }
 
 template <typename Function, typename Tuple, size_t... I>
@@ -391,37 +423,65 @@ inline aclTensor* CreateAclTensorFromAtTensor(const at::Tensor& at_tensor)
 uint64_t CalcHashId();
 
 // 通过so文件函数名调用
+// 释放时机约定（issue #870）：正常路径行为不变，converted_params 仍在 handler 内
+// call(...) 之后、TORCH_CHECK 之前释放（与原实现及 kaiser_window 的 RunOpApiV2 同口径）。
+// torch_npu OpCommand 在任务队列模式下 handler 可能在 Run() 返回后的消费线程上执行
+// （lambda 按值捕获 converted_params 正是为跨线程存活），宏作用域出口先行析构会使
+// handler 读取已销毁的 ACL 描述符构成 use-after-free，因此释放不能移出 handler。
+// 异常路径护栏：Run() 在执行 handler 前抛出时 handler 不运行、句柄无人释放，catch 中
+// 按 released 标志条件兜底释放。标志用 shared_ptr<atomic<bool>> 按值捕获：生命周期随
+// lambda 独立于宏作用域（异步模式下置位发生在消费线程、读取发生在调用线程，atomic
+// 避免数据竞争）；ReleaseConvertTypes 对 nullptr 幂等，标志同时防止 handler 已释放
+// （如 handler 内 TORCH_CHECK 抛出）后的二次释放。
 #define EXEC_FUNC_NAME(ops_api_name, ...)                                                               \
     do {                                                                                                \
         static const auto opApiFuncAddr = GetAsdSipApiFuncAddr(#ops_api_name);                          \
         TORCH_CHECK(opApiFuncAddr != nullptr, #ops_api_name, " not found.");                            \
         auto converted_params = ConvertTypes(__VA_ARGS__);                                              \
-        auto acl_call = [converted_params]() mutable -> int {                                           \
+        auto handler_released = std::make_shared<std::atomic<bool>>(false);                             \
+        auto acl_call = [converted_params, handler_released]() mutable -> int {                         \
             static auto opsFunc = ConvertToOpApiFunc(converted_params, opApiFuncAddr);                  \
             auto opsStats = call(opsFunc, converted_params);                                            \
             ReleaseConvertTypes(converted_params);                                                      \
+            handler_released->store(true, std::memory_order_release);                                   \
             TORCH_CHECK(opsStats == 0, "call " #ops_api_name " failed, detail:", aclGetRecentErrMsg()); \
             return opsStats;                                                                            \
         };                                                                                              \
         at_npu::native::OpCommand cmd;                                                                  \
         cmd.Name(#ops_api_name);                                                                        \
         cmd.SetCustomHandler(acl_call);                                                                 \
-        cmd.Run();                                                                                      \
+        try {                                                                                           \
+            cmd.Run();                                                                                  \
+        } catch (...) {                                                                                 \
+            if (!handler_released->load(std::memory_order_acquire)) {                                   \
+                ReleaseConvertTypes(converted_params);                                                  \
+            }                                                                                           \
+            throw;                                                                                      \
+        }                                                                                               \
     } while (false)
 
 #define EXEC_FUNC(ops_api, ...)                                                                    \
     do {                                                                                           \
         auto converted_params = ConvertTypes(__VA_ARGS__);                                         \
-        auto acl_call = [converted_params]() mutable -> int {                                      \
+        auto handler_released = std::make_shared<std::atomic<bool>>(false);                        \
+        auto acl_call = [converted_params, handler_released]() mutable -> int {                    \
             auto opsStats = call(ops_api, converted_params);                                       \
             ReleaseConvertTypes(converted_params);                                                 \
+            handler_released->store(true, std::memory_order_release);                              \
             TORCH_CHECK(opsStats == 0, "call " #ops_api " failed, detail:", aclGetRecentErrMsg()); \
             return opsStats;                                                                       \
         };                                                                                         \
         at_npu::native::OpCommand cmd;                                                             \
         cmd.Name(#ops_api);                                                                        \
         cmd.SetCustomHandler(acl_call);                                                            \
-        cmd.Run();                                                                                 \
+        try {                                                                                      \
+            cmd.Run();                                                                             \
+        } catch (...) {                                                                            \
+            if (!handler_released->load(std::memory_order_acquire)) {                              \
+                ReleaseConvertTypes(converted_params);                                             \
+            }                                                                                      \
+            throw;                                                                                 \
+        }                                                                                          \
     } while (false)
 
 #define EXEC_BLAS_FUNC(ops_api, makePlanFunc, planParam, ...)                                                     \
