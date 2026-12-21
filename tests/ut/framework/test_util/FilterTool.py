@@ -69,6 +69,8 @@ class BranchFilter:
         self.limit_ = 5
         self.macroList = []
         self.debugSwitch = int(debug)
+        self.currentFile = ""
+        self.staleWarnedFiles = set()
         self.dirDirtyWords = [
             "/llt/",
             "/ai/",
@@ -101,30 +103,36 @@ class BranchFilter:
                     self.DEBUG_LOG(macro_name)
                     self.macroList.append(macro_name)
 
+    def IsSkippedDir(self, path):
+        if path.find("/.git") != -1 or path.find("/build") != -1:
+            return True
+        for dirWord in self.dirDirtyWords:
+            if path.find(dirWord) != -1:
+                self.DEBUG_LOG("Pass dir : " + path)
+                return True
+        return False
+
+    def IsCollectedCodeFile(self, path):
+        if not (
+            path.endswith(".cpp")
+            or path.endswith(".cc")
+            or path.endswith(".c")
+            or path.endswith(".h")
+        ):
+            return False
+        return path.find("/test/") == -1
+
     def FindAllCodeFiles(self, rootDir):
         codeFileList = []
         self.DEBUG_LOG(rootDir)
         for lists in os.listdir(rootDir):
             path = os.path.join(rootDir, lists)
             if os.path.isdir(path):
-                if path.find("/.git") != -1 or path.find("/build") != -1:
-                    continue
-                for dirWord in self.dirDirtyWords:
-                    if path.find(dirWord) != -1:
-                        self.DEBUG_LOG("Pass dir : " + path)
-                        break
-                else:
+                if not self.IsSkippedDir(path):
                     codeFileList += self.FindAllCodeFiles(path)
-            else:
-                if (
-                    path.endswith(".cpp")
-                    or path.endswith(".cc")
-                    or path.endswith(".c")
-                    or path.endswith(".h")
-                ):
-                    if path.find("/test/") == -1:
-                        codeFileList.append(path)
-                        self.DEBUG_LOG("Add code file : " + path)
+            elif self.IsCollectedCodeFile(path):
+                codeFileList.append(path)
+                self.DEBUG_LOG("Add code file : " + path)
         return codeFileList
 
     def GetBranchInfo(self, infoLine):
@@ -135,6 +143,17 @@ class BranchFilter:
     def BranchInfoFilterMacros(self, infoLine, cppLines):
         infoParts = re.split(r"[,:]", infoLine)
         cppLineNumber = int(infoParts[1])
+
+        # 陈旧 info 数据中的行号可能超出当前源文件行数（源文件被编辑/删减），
+        # 按非宏分支跳过该 BRDA 记录，而非让整轮过滤中断
+        if cppLineNumber < 1 or cppLineNumber > len(cppLines):
+            if self.currentFile not in self.staleWarnedFiles:
+                self.staleWarnedFiles.add(self.currentFile)
+                print(
+                    "[WARN] BRDA line number out of range for stale info data, skip: "
+                    + self.currentFile
+                )
+            return False
 
         # load cpp file and find macro in it
         cppLine = cppLines[cppLineNumber - 1]
@@ -187,7 +206,24 @@ class BranchFilter:
         load the cpp file and delete some branches in info file
         """
         fileAbsPath = line.rstrip("\r\n")[3:]
-        cppLines = self.LoadFile(fileAbsPath)
+        try:
+            cppLines = self.LoadFile(fileAbsPath)
+        except OSError:
+            # 陈旧 info 数据可能指向已移动/删除的源文件：跳过整条 SF 记录继续处理，
+            # 而非让整轮过滤中断
+            print(
+                "[WARN] source file missing for stale info data, skip record: "
+                + fileAbsPath
+            )
+            while (
+                self.iter_ < len(infoLines)
+                and infoLines[self.iter_][0:13] != "end_of_record"
+            ):
+                self.iter_ += 1
+            if self.iter_ < len(infoLines):
+                self.iter_ += 1
+            return newInfoData
+        self.currentFile = fileAbsPath
 
         while (
             self.iter_ < len(infoLines)

@@ -69,6 +69,61 @@ class FilterToolMacroTests(unittest.TestCase):
         self.assertIn("BRDA:2,0,1,0\n", result)
         self.assertNotIn("BRDA:3,1,0,1\n", result)
 
+    def test_filter_skips_record_of_missing_source_file_and_completes(self):
+        src_dir = self.root / "src"
+        src_dir.mkdir()
+        header = src_dir / "macros.h"
+        header.write_text("#define CHECK_OK(x) if (!(x)) return -1\n", encoding="utf-8")
+
+        cpp_file = src_dir / "demo.cpp"
+        cpp_file.write_text(
+            "int run(int v) {\n    CHECK_OK(v);\n    return 0;\n}\n",
+            encoding="utf-8",
+        )
+
+        in_info = self.root / "in.info"
+        out_info = self.root / "out.info"
+        in_info.write_text(
+            f"SF:{cpp_file}\nBRDA:2,0,0,1\nend_of_record\n"
+            f"SF:{self.root / 'deleted.cpp'}\nBRDA:1,0,0,1\nend_of_record\n",
+            encoding="utf-8",
+        )
+
+        bf = FILTER_TOOL.BranchFilter(0)
+        bf.Filter(str(in_info), str(out_info), str(src_dir))
+
+        result = out_info.read_text(encoding="utf-8")
+        self.assertIn("BRDA:2,0,0,1\n", result)
+        self.assertNotIn("deleted.cpp", result)
+        self.assertNotIn("BRDA:1,0,0,1\n", result)
+
+    def test_filter_tolerates_brda_line_number_beyond_current_file(self):
+        src_dir = self.root / "src"
+        src_dir.mkdir()
+        header = src_dir / "macros.h"
+        header.write_text("#define CHECK_OK(x) if (!(x)) return -1\n", encoding="utf-8")
+
+        cpp_file = src_dir / "short.cpp"
+        cpp_file.write_text(
+            "int run(int v) {\n    return 0;\n}\n",
+            encoding="utf-8",
+        )
+
+        in_info = self.root / "in.info"
+        out_info = self.root / "out.info"
+        in_info.write_text(
+            f"SF:{cpp_file}\nBRDA:99,0,0,1\nBRDA:2,0,0,1\nend_of_record\n",
+            encoding="utf-8",
+        )
+
+        bf = FILTER_TOOL.BranchFilter(0)
+        bf.Filter(str(in_info), str(out_info), str(src_dir))
+
+        result = out_info.read_text(encoding="utf-8")
+        self.assertIn(f"SF:{cpp_file}\n", result)
+        self.assertNotIn("BRDA:99,0,0,1\n", result)
+        self.assertNotIn("BRDA:2,0,0,1\n", result)
+
 
 if __name__ == "__main__":
     unittest.main()
