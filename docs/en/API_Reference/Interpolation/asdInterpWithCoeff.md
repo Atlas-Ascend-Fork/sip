@@ -26,7 +26,7 @@
 
   where `A` is `coefficient` (shape [batch, 14-nRs, nRs]), `B` is `x` (shape [batch, nRs, totalSubcarrier]), and `result` is `y` (shape [batch, 14-nRs, totalSubcarrier]); the sum runs over the reference-signal dimension `nRs`, that is, each output element is the weighted sum of a `coefficient` row vector and an `x` column vector.
 
-  Example:
+  Example: Two of the 14 positions contain reference signals (`nRs = 2`). The operator interpolates the signal values at the remaining 12 positions.
 
   The input `A` (`coefficient`, [1, 12, 2]) is:\
 [ [ 1+1i, 1+1i ],\
@@ -139,7 +139,7 @@ AspbStatus asdInterpWithCoeff(
 
 ## Constraints
 
-None
+`x`, `coefficient`, and `y` must all use the same data type, either `COMPLEX32` or `COMPLEX64`.
 
 ## Calling Example
 

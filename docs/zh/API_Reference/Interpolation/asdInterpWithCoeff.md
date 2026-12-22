@@ -39,7 +39,7 @@ asdInterpWithCoeff：支持向量插值操作，主要用于数据符号的信�
 
   其中$A$为coefficient（shape [batch, 14-nRs, nRs]），$B$为x（shape [batch, nRs, totalSubcarrier]），$result$为y（shape [batch, 14-nRs, totalSubcarrier]）；求和沿参考信号维$nRs$进行，即每个输出元素为coefficient行向量与x列向量的加权求和。
 
-  示例：
+  示例：在14个信号位置中，2个位置有参考信号（nRs=2），其余12个位置的信号值通过插值得到。
 
   输入“A”（coefficient，[1, 12, 2]）为：\
 [ [ 1+1i, 1+1i ],\
@@ -152,7 +152,7 @@ AspbStatus asdInterpWithCoeff(
 
 ## 约束说明
 
-无
+`x`、`coefficient`和`output`须同为COMPLEX32或同为COMPLEX64。
 
 ## 调用示例
 

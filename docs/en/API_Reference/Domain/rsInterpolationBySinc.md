@@ -26,18 +26,18 @@
   Example:\
 The input `inputTensor` is:\
  [ 1 + i , 2 + i ]\
-The logical coefficient table below is the unpacked mathematical view for (interpNum = 2, quantNum = 2); it is not the `sincTab` tensor passed to the API:\
+This two-point example uses a 3-by-2 coefficient table. Neither the table nor the example parameter values (`interpNum = 2`, `quantNum = 2`) can be used directly in an API call.\
   [   [ 1 , 0 ],  [ 0.5 , 0.5 ],   [ 0 , 1 ]  ]\
 The original `pos` is:\
   [ 0.2 , 1.6 ] \
 Converted to input `posFloor` as: floor(Pos)\
   [ 0 , 1 ] \
-Converted to input `posToTabIndex` as: round((Pos -posFloor) *quantNum)\
+Compute the row index `posToTabIndex` as `round((Pos - posFloor) * quantNum)`.\
   [ 0 , 1 ] \
-The logical table has three rows and two coefficients per row. The API input `sincTab` must instead use the packed layout described in the parameter table and calling example, containing `4 * ((quantNum + 1) * 2) * (interpNum * 2 + 8)` FLOAT32 values (288 values for this example). Since pos[0] = 0.2, `inputTensor[0]` and the next element `inputTensor[1]` (a total of 2 elements) are taken, and a dot product is computed with logical table row `posToTabIndex[0]` to obtain `outputTensor[0]`. Subsequent elements are computed in sequence.\
+Select the coefficient row indexed by `posToTabIndex` and take two consecutive samples starting at index `posFloor`. If `posFloor` points to the last sample, use that sample twice. The dot product of the two samples and the selected coefficients gives the interpolated value.\
   pos[0] = 0.2 → outputTensor[0] = [1 + i , 2 + i] · [ 1 , 0 ] = 1 + i \
   pos[1] = 1.6 → outputTensor[1] = [2 + i , 2 + i] · [ 0.5 , 0.5 ] = 2 + i\
-After the `rsInterpolationBySinc` operator is called, the output `outputTensor` is:\
+The resulting `outputTensor` is:\
   [ 1 + i , 2 + i ]
 
 ## Function Prototype
@@ -125,7 +125,7 @@ AspbStatus rsInterpolationBySinc(
     <tr>
       <td>posToTabIndex (aclTensor *)</td>
       <td>Input</td>
-      <td><ul><li>The row number of the corresponding interpolation coefficient matrix, computed from the interpolation point coordinates using round((Pos -posFloor) *quantNum). Valid indices range from 0 to quantNum, inclusive. The device writes NaN to both output components for an invalid index. The call remains asynchronous.</li><li>Supported data type: <code>INT16_T</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, length].</li></ul></td>
+      <td><ul><li>The row index in the coefficient table is computed as <code>round((Pos - posFloor) * quantNum)</code>. Valid indices range from 0 to quantNum, inclusive. The device writes NaN to both output components for an invalid index. The call remains asynchronous.</li><li>Supported data type: <code>INT16</code>.</li><li>Data format: <code>ND</code>.</li><li>shape: [batch, length].</li></ul></td>
     </tr>
     <tr>
       <td>outputTensor (aclTensor *)</td>
@@ -172,8 +172,9 @@ rsInterpolationBySinc:
 - `interpNum` only supports 16 in the current version. The kernel uses a fixed tab packing layout bound to interpNum=16; other values are rejected with an error.
 - `quantNum` only supports 32 in the current version. The kernel uses a fixed tab packing layout bound to quantNum=32; other values are rejected with an error.
 - `interpLength` must be a positive multiple of 16 (the kernel computes in fixed blocks of 16); other values are rejected with an error.
+- For each index `p` in `posFloor`, interpolation uses 16 samples at indices `p - 7` through `p + 8`. Use the first sample for indices below 0 and the last sample for indices greater than or equal to `signalLength`.
 - `inputTensor`, `posFloor`, and `posToTabIndex` have the same number of batches in dimension 0. The length of `outputTensor` is consistent with that of `posFloor` and `posToTabIndex`.
-- `sincTab`: To convert complex dot products into real dot products and make the operation more NPU-friendly, preprocessing is required. The table must be expanded to [ ((quantNum+1) × 2) × (interpNum × 2 + 8) × 4]. For the specific algorithm, refer to the preprocessing content in "Calling Example".
+- Pack `sincTab` as shown in the calling example. With the supported parameter values, the packed table contains `4 * ((32 + 1) * 2) * (16 * 2 + 8) = 10560` FLOAT32 elements.
 
 ## Calling Example
 

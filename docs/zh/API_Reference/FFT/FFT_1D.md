@@ -205,6 +205,7 @@ AspbStatus asdFftExecC2CSeparated(
       <td>input（ aclTensor *）</td>
       <td>输入</td>
       <td><ul><li>对应公式中的'x'。</li><li>数据类型支持COMPLEX64。</li><li>数据格式支持ND。</li>
+      <li>每组输入中，第一个元素（下标0）的虚部必须为0。当fftSize为偶数时，最后一个元素（下标fftSize/2）的虚部也必须为0。</li>
       <li>对横向FFT，输入的shape为（batchSize ，fftSize / 2 + 1）。</li><li>对纵向FFT，输入的shape为（fftSize / 2 + 1，batchSize）。</li></ul></td>
     </tr>
     <tr>

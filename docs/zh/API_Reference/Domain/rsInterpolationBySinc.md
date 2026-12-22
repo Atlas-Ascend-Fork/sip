@@ -39,18 +39,18 @@ rsInterpolationBySinc：实现带batch的一维复数向量插值计算，返回
   示例：\
 输入“inputTensor”为：\
  [ 1 + i , 2 + i ]\
-以下为逻辑系数表（interpNum = 2， quantNum = 2），仅展示解包后的数学系数，并非接口实际传入的“sincTab”张量：\
+本例用以下3行2列的逻辑系数表演示两点插值。示例参数（`interpNum = 2`、`quantNum = 2`）和该表均不能直接用于接口调用。\
   [   [ 1 , 0 ],  [ 0.5 , 0.5 ],   [ 0 , 1 ]  ]\
 原始“pos”为：\
   [ 0.2 , 1.6 ] \
 转为输入“posFloor”为： floor(Pos)\
   [ 0 , 1 ] \
-转为输入“posToTabIndex”为：round((Pos -posFloor) *quantNum)\
+按以下公式计算系数表的行号`posToTabIndex`：`round((Pos - posFloor) * quantNum)`。\
   [ 0 , 1 ] \
-其中，该逻辑系数表为3行×2列。实际传入的“sincTab”需按参数说明和调用示例中的NPU预处理布局组织，包含4* ((quantNum + 1) *2)* (interpNum * 2 + 8)个FLOAT32元素（本例共288个）。由于pos[0] = 0.2，取inputTensor[0]及后面一个元素inputTensor[1]共2个元素，与逻辑系数表第posToTabIndex[0]行进行向量点乘，得到outputTensor[0]，依次计算后续元素。\
+根据`posToTabIndex`选取一行系数，再从下标`posFloor`开始取两个连续样本。若`posFloor`指向最后一个样本，则两次都取该样本。将这两个样本与所选的两个系数做点积，得到插值结果。\
   pos[0] = 0.2 → outputTensor[0] = [1 + i , 2 + i] · [ 1 , 0 ] = 1 + i \
   pos[1] = 1.6 → outputTensor[1] = [2 + i , 2 + i] · [ 0.5 , 0.5 ] = 2 + i\
-调用“rsInterpolationBySinc”算子后，输出“outputTensor”为：\
+本例的输出为：\
   [ 1 + i , 2 + i ]
 
 ## 函数原型
@@ -185,8 +185,9 @@ rsInterpolationBySinc：
 - interpNum当前版本仅支持16。内核sincTab打包布局与interpNum=16绑定，其他取值返回错误。
 - quantNum当前版本仅支持32。内核sincTab打包布局与quantNum=32绑定，其他取值返回错误。
 - interpLength必须为正的16的倍数（内核按固定块长16分块计算），其他取值返回错误。
+- 设`p`为`posFloor`中的一个值，计算对应插值结果时取下标从`p - 7`到`p + 8`的16个样本。下标小于0时取首个样本，下标大于等于`signalLength`时取最后一个样本。
 - inputTensor、posFloor、posToTabIndex第0维是相同的batch数，outputTensor长度和posFloor、posToTabIndex一致。
-- sincTab：为了将复数点乘转化为实数点乘以及更亲和NPU，需要进行预处理，扩充成[ ((quantNum+1) *2) * (interpNum*2+8) * 4] ，具体算法参考“调用示例”中的预处理内容。
+- `sincTab`的预处理方法见“调用示例”。在当前配置下，预处理后的系数表包含`4 * ((32 + 1) * 2) * (16 * 2 + 8) = 10560`个FLOAT32元素。
 
 ## 调用示例
 

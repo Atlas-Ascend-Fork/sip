@@ -192,6 +192,7 @@ AspbStatus asdFftExecC2CSeparated(
       <td>input (aclTensor *)</td>
       <td>Input</td>
       <td><ul><li>Corresponds to "x" in the formula.</li><li>Supported data types: <code>COMPLEX64</code>.</li><li>Data format: <code>ND</code>.</li>
+      <li>In each input sequence, the first element (index 0) must have a zero imaginary part. If <code>fftSize</code> is even, the last element (index <code>fftSize/2</code>) must also have a zero imaginary part.</li>
       <li>For horizontal FFT, the input shape is (batchSize, fftSize / 2 + 1).</li><li>For vertical FFT, the input shape is (fftSize / 2 + 1, batchSize).</li></ul></td>
     </tr>
     <tr>

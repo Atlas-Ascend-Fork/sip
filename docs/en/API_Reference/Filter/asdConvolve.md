@@ -143,7 +143,10 @@ AspbStatus asdConvolveGetWorkspaceSize(
 
 ## Constraints
 
-`signal`, `kernel`, and `output` must be contiguous in memory. Non-contiguous tensor views are not supported.
+- `signal`, `kernel`, and `output` must be contiguous in memory. Non-contiguous tensor views are not supported.
+- The signal length `n` ranges from 1 to 1073741823. The kernel length `k` ranges from 1 to 33. It can be odd or even and may exceed `n`.
+- In `ASD_CONVOLVE_SAME` mode, the signal is padded with `floor(k/2)` zeros on the left and `k - 1 - floor(k/2)` zeros on the right. For example, when `k = 4`, the padding is two zeros on the left and one on the right. The reversed kernel slides from left to right over the padded signal. At each position, the dot product of the kernel and the `k` samples it covers gives one output value.
+- `signal` and `output` must have the same data type. Use a `FLOAT16` kernel for `COMPLEX32` and a `FLOAT32` kernel for `COMPLEX64`.
 
 ## Calling Example
 

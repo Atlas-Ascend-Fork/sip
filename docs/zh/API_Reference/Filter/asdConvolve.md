@@ -156,7 +156,10 @@ AspbStatus asdConvolveGetWorkspaceSize(
 
 ## 约束说明
 
-`signal`、`kernel` 和 `output` 均须连续存储。`asdConvolve` 不支持非连续 Tensor 视图。
+- `signal`、`kernel`和`output`均须连续存储，不支持非连续Tensor视图。
+- 信号长度n的取值范围为1至1073741823，卷积核长度k的取值范围为1至33。k可以是奇数或偶数，也可以大于n。
+- 在`ASD_CONVOLVE_SAME`模式下，输入信号左侧补`floor(k/2)`个零，右侧补`k - 1 - floor(k/2)`个零。例如，卷积核长度为4时，左侧补2个零，右侧补1个零。翻转后的卷积核沿补零后的信号从左向右滑动，在每个位置与所覆盖的k个样本做点积，得到一个输出值。
+- `signal`和`output`的数据类型必须一致。若两者均为COMPLEX32，则`kernel`须为FLOAT16。若两者均为COMPLEX64，则`kernel`须为FLOAT32。
 
 ## 调用示例
 
