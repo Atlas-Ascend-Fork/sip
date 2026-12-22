@@ -103,18 +103,24 @@ AspbStatus FftC2CArch35NFusedTiling(const LaunchParam& launchParam, KernelInfo& 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
 
-// Hybrid 入参守卫(issue #860):radixListLen 下界、UB 瓦片预算与 rows 整除性,全部通过后回填派生维度。
-// 对齐同文件 NFused 路径口径:下界校验先于除法执行,radixListLen <= 0 或不整除时不再产生除零/静默截断
+// Hybrid 入参守卫(issue #860/#882)：radixListLen/fftM/batchSize 下界、UB 瓦片预算与 rows 整除性,
+// 全部通过后回填派生维度。对齐同文件 NFused 路径口径:下界校验先于除法执行,radixListLen <= 0 或
+// 不整除时不再产生除零/静默截断；fftM <= 0 时 nDim 退化为 0 会使 UB 预算恒通过,负 batchSize 可被
+// 整除时会使负 rows 下发,二者均在 UB 预算/整除校验前拦截
 AspbStatus FftC2CArch35HybridParamCheck(const OpParam::FftC2CArch35& param, int64_t& fftMLocal, int64_t& fftNLocal,
                                         int64_t& nDimLocal)
 {
     fftMLocal = param.fftN;               // 短维 L
     fftNLocal = param.radixListLen;       // 长维(瓦片行数)
     nDimLocal = (fftMLocal * 2 + 7) & ~7; // UB 行距 32B 对齐
+    ASDSIP_CHECK(fftMLocal >= 1, "hybrid tiling invalid: fftM must be >= 1",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_CHECK(fftNLocal >= 1, "hybrid tiling invalid: radixListLen must be >= 1",
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_CHECK(static_cast<uint64_t>(fftNLocal) * nDimLocal * 4ULL + 1040ULL * 4ULL <= HYBRID_UB_WINDOW_BYTES,
                  "hybrid UB tile budget exceeded", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_CHECK(param.batchSize >= 1, "hybrid tiling invalid: batchSize must be >= 1",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     ASDSIP_CHECK(param.batchSize % fftNLocal == 0, "hybrid tiling invalid: batchSize not divisible by radixListLen",
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     return AsdSip::ErrorType::ACL_SUCCESS;

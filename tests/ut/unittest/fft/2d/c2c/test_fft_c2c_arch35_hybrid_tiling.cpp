@@ -103,6 +103,28 @@ TEST(TestFftC2CArch35HybridTilingGuard, UbTileBudgetBoundaryAccepted)
     EXPECT_EQ(nDimLocal, 16);
 }
 
+// fftM（短维 L）下界（issue #882）：fftM ∈ {-3,-1,0} 时 nDim 退化为 0，UB 预算表达式退化为常量恒通过，
+// 无效 tiling（fftM<=0/nDim=0）原会以 maxCore 下发；修复后下界校验在预算校验前拦截
+TEST(TestFftC2CArch35HybridTilingGuard, FftMNonPositiveRejected)
+{
+    int64_t fftMLocal = 0;
+    int64_t fftNLocal = 0;
+    int64_t nDimLocal = 0;
+    EXPECT_EQ(RunParamCheck(0, 1000, 500, fftMLocal, fftNLocal, nDimLocal), INVALID_PARAM);
+    EXPECT_EQ(RunParamCheck(-1, 1000, 500, fftMLocal, fftNLocal, nDimLocal), INVALID_PARAM);
+    EXPECT_EQ(RunParamCheck(-3, 1000, 500, fftMLocal, fftNLocal, nDimLocal), INVALID_PARAM);
+}
+
+// batchSize 符号下界（issue #882）：负 batch 恰被 radixListLen 整除时原会通过整除校验并以负 rows 下发；
+// 修复后符号校验在整除校验前拦截
+TEST(TestFftC2CArch35HybridTilingGuard, BatchSizeNegativeRejected)
+{
+    int64_t fftMLocal = 0;
+    int64_t fftNLocal = 0;
+    int64_t nDimLocal = 0;
+    EXPECT_EQ(RunParamCheck(50, -1000, 500, fftMLocal, fftNLocal, nDimLocal), INVALID_PARAM);
+}
+
 // tiling 入口直调：950 上走全链路（batch 按整除语义落位、派生字段正确）；非 950 平台入口不生效（门控），
 // 直调恒成功（回归保护，口径同 test_fft_c2c_2d.cpp #352 平台分支）
 TEST(TestFftC2CArch35HybridTilingGuard, EntryTilingGateBehavior)
