@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <cmath>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -47,7 +46,7 @@ void RunSsyrTest(asdBlasFillMode_t uplo, const std::string& uploStr)
     // 数据准备统一走 PrepareDataDirOnce：mkdir/cp/chmod 一次执行 + dest 按 shard 隔离，
     // 消除双 shard 并发对同一 dest 的 cp/chmod 竞争假失败（issue #417）
     static std::string destPath = PrepareDataDirOnce(GetSsyrOutputDirectory(), "blas/ssyr", "ssyr_data");
-    ASSERT_TRUE(std::filesystem::exists(destPath + "/ssyr_data")) << "data prep command failed, dest: " << destPath;
+    ASSERT_TRUE(PathExists(destPath + "/ssyr_data")) << "data prep command failed, dest: " << destPath;
 
     int deviceId = 0;
     int64_t n = 6;

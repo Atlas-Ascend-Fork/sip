@@ -29,93 +29,42 @@ log_subline() { echo "----------------------------------------------------------
 
 function get_valid_pr_dir()
 {
-    log_info "Getting PR changed file list..."
-
-    # CI（arm_pre_smoke）会把 PR 变更清单下载到仓库根目录 pr_filelist.txt。选例只以该
-    # 清单为准：旧实现对比 origin/<当前分支> 与工作区，开发者已提交并推送 PR 分支、
-    # 工作区干净时两者指向同一提交，diff 恒为空，即使 PR 相对目标分支改动了算子也会
-    # 被误判为无改动而静默漏测（issue #334）。
-    # 清单不存在/不可读/为空时回退全量测试，避免静默跳过；仅 Markdown 变更保留跳过行为。
-    local list_file="$CODE_ROOT/pr_filelist.txt"
-    local file_list=""
-
-    if [ ! -e "$list_file" ]; then
-        log_warn "PR file list not found: $list_file, fall back to full smoke test"
-        VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-        return
-    fi
-
-    if [ ! -r "$list_file" ]; then
-        log_warn "PR file list not readable: $list_file, fall back to full smoke test"
-        VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-        return
-    fi
-
-    # 剥离 CI 产出清单可能携带的行尾 CR 后逐行解析，空行跳过
-    if ! file_list=$(tr -d '\r' < "$list_file"); then
-        log_warn "Cannot read PR file list; running all example categories"
-        VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-        return
-    fi
-    if [ -z "$(printf '%s' "$file_list" | tr -d '[:space:]')" ]; then
-        log_warn "PR file list is empty: $list_file, fall back to full smoke test"
-        VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-        return
-    fi
-
-    log_info "Using PR file list: $list_file"
-    echo "$file_list"
-
-    VALID_TEST_DIRS=()
-    local changed_path
-
-    while IFS= read -r changed_path; do
-        [ -z "$changed_path" ] && continue
-        if [[ "$changed_path" =~ ^[AMDRCTU][[:space:]]+(.+)$ ]]; then
-            changed_path=${BASH_REMATCH[1]}
-        fi
-        if [[ "$changed_path" == *[[:space:]]* ]]; then
-            log_warn "Ambiguous PR file list entry; running all example categories"
-            VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-            return
-        fi
-
-        case "${changed_path,,}" in
-            *.md)
-                continue
-                ;;
-            *interpbycoeff*|*interp_with_coeff*)
-                VALID_TEST_DIRS+=("interpolation")
-                ;;
-            *interpolation*)
-                VALID_TEST_DIRS+=("domain")
-                ;;
-            *blas*)
-                VALID_TEST_DIRS+=("blas")
-                ;;
-            *fft*)
-                VALID_TEST_DIRS+=("fft")
-                ;;
-            *base*)
-                VALID_TEST_DIRS+=("base")
-                ;;
-            *filter*)
-                VALID_TEST_DIRS+=("filter")
-                ;;
-            *)
-                log_info "Unknown file type: $changed_path"
-                VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
-                return
-                ;;
-        esac
-    done <<< "$file_list"
-
-    if [ ${#VALID_TEST_DIRS[@]} -eq 0 ]; then
-        log_info "Only documentation changed, skipping tests"
-        VALID_TEST_DIRS=()
+    log_info "Selecting examples with the shared operator manifest"
+    EXAMPLE_MODE="full"
+    VALID_TEST_FILES=()
+    local mode_output=""
+    local files_output=""
+    if ! mode_output=$(python3 "$CODE_ROOT/tests/common/pr_test_selection.py" \
+        --file-list "$CODE_ROOT/pr_filelist.txt" --field example_mode) || \
+       ! files_output=$(python3 "$CODE_ROOT/tests/common/pr_test_selection.py" \
+        --file-list "$CODE_ROOT/pr_filelist.txt" --field examples); then
+        log_warn "Selection failed; falling back to all examples"
     else
-        VALID_TEST_DIRS=($(printf "%s\n" "${VALID_TEST_DIRS[@]}" | sort -u))
-        log_info "Test directories: ${VALID_TEST_DIRS[*]}"
+        EXAMPLE_MODE="$mode_output"
+        if [ "$EXAMPLE_MODE" = "targeted" ]; then
+            local relative
+            while IFS= read -r relative; do
+                [ -n "$relative" ] || continue
+                if [[ "$relative" != A2/*.cpp ]] || [ ! -f "$EXAMPLE_DIR/$relative" ]; then
+                    log_warn "Invalid selected example: $relative; falling back to all examples"
+                    EXAMPLE_MODE="full"
+                    VALID_TEST_FILES=()
+                    break
+                fi
+                VALID_TEST_FILES+=("$EXAMPLE_DIR/$relative")
+            done <<< "$files_output"
+            if [ "$EXAMPLE_MODE" = "targeted" ] && [ ${#VALID_TEST_FILES[@]} -eq 0 ]; then
+                log_warn "Targeted selection produced no examples; falling back to all examples"
+                EXAMPLE_MODE="full"
+            fi
+        fi
+    fi
+    if [ "$EXAMPLE_MODE" = "documents" ]; then
+        log_info "Only documentation changed; device examples are skipped explicitly"
+        return 0
+    fi
+    if [ "$EXAMPLE_MODE" = "full" ]; then
+        mapfile -t VALID_TEST_FILES < <(find "$EXAMPLE_DIR/A2" -type f -name 'example_*.cpp' | sort)
     fi
 }
 
@@ -123,16 +72,15 @@ function fn_example_prepare()
 {
     [ -d "$EXAMPLE_DIR" ] || { log_fail "Example dir not found: $EXAMPLE_DIR"; return 1; }
 
-    source "$OUTPUT_DIR/set_env.sh"
-
-    [ -n "$ASDSIP_HOME_PATH" ] || { log_fail "ASDSIP_HOME_PATH is not set"; exit 1; }
-
-    if [ ! -d "$ASDSIP_HOME_PATH" ]; then
-        new_path="${ASDSIP_HOME_PATH%latest/}"
-        [ -d "$new_path" ] || { log_fail "ASDSIP_HOME_PATH not exist: $ASDSIP_HOME_PATH"; exit 1; }
-        export ASDSIP_HOME_PATH="$new_path"
+    # Test builds intentionally skip release packaging. Use their installed output/
+    # directly; packaged environments can still provide an explicit ASDSIP_HOME_PATH.
+    if [ -z "$ASDSIP_HOME_PATH" ]; then
+        export ASDSIP_HOME_PATH="$OUTPUT_DIR"
     fi
-
+    [ -f "$ASDSIP_HOME_PATH/lib/libasdsip.so" ] || {
+        log_fail "SIP shared library not found under: $ASDSIP_HOME_PATH"
+        return 1
+    }
     export LD_LIBRARY_PATH="$ASDSIP_HOME_PATH/lib:$LD_LIBRARY_PATH"
 
     EX_TMP_DIR="$EXAMPLE_DIR/tmp_example_bin_$(date +%Y%m%d_%H%M%S)"
@@ -156,7 +104,7 @@ function fn_example_test_one()
     g++ $cpp \
         -I$ASCEND_HOME_PATH/include/aclnn \
         -I$ASCEND_HOME_PATH/include \
-        -L$ASCEND_HOME_PATH/lib64 -lascendcl -lopapi -lnnopbase \
+        -L$ASCEND_HOME_PATH/lib64 -lascendcl -lopapi -lnnopbase -lunified_dlog \
         -I$ASDSIP_HOME_PATH/include \
         -L$ASDSIP_HOME_PATH/lib -lmki \
         -lasdsip -lasdsip_core -lasdsip_host \
@@ -195,53 +143,27 @@ function fn_example_cleanup()
 
 function fn_example_test()
 {
-    if [ ${#VALID_TEST_DIRS[@]} -eq 0 ]; then
-        log_info "No example categories selected, skipping example tests"
+    if [ "$EXAMPLE_MODE" = "documents" ]; then
         return 0
     fi
 
-    fn_example_prepare || return
+    fn_example_prepare || return 1
 
     log_line
-    echo "                            EXAMPLE TEST"
+    echo "                            EXAMPLE COMPATIBILITY TEST"
     log_line
     echo "Code root       : $CODE_ROOT"
-    echo "Search directory: ${EXAMPLE_DIR#$CODE_ROOT/}"
+    echo "Selection mode  : $EXAMPLE_MODE"
     echo "Temp directory  : ${EX_TMP_DIR#$CODE_ROOT/}"
     log_subline
 
-    # Find example files
-    example_files=()
-    for cat in "${VALID_TEST_DIRS[@]}"; do
-        # Find matching directory (case insensitive)
-        found_dir=""
-        for dir in "$EXAMPLE_DIR/A2"/*; do
-            [ -d "$dir" ] || continue
-            dirname="${dir##*/}"
-            [ "${dirname,,}" = "${cat,,}" ] && {
-                found_dir="$dir"
-                break
-            }
-        done
-
-        [ -z "$found_dir" ] && continue
-
-        # Find all example_*.cpp files in directory
-        while IFS= read -r -d '' file; do
-            example_files+=("$file")
-        done < <(find "$found_dir" -type f -name "example_*.cpp" -print0 2>/dev/null)
-    done
-
+    example_files=("${VALID_TEST_FILES[@]}")
     [ ${#example_files[@]} -eq 0 ] && {
-        log_fail "No example_*.cpp files found in: ${VALID_TEST_DIRS[*]}"
+        log_fail "No example_*.cpp files selected; refusing a zero-test pass"
         return 1
     }
 
-    # Print summary
-    printf "Found %d example file(s) in:\n" ${#example_files[@]}
-    printf "  - %s\n" "${VALID_TEST_DIRS[@]}"
-    log_subline
-    echo "Files found:"
+    printf "Found %d example file(s):\n" ${#example_files[@]}
     for i in "${!example_files[@]}"; do
         rel_path=${example_files[$i]#$EXAMPLE_DIR/}
         printf "  %3d. %s\n" $((i+1)) "$rel_path"
@@ -289,7 +211,8 @@ function fn_main()
 
     case "${arg1}" in
     "default")
-        VALID_TEST_DIRS=("base" "blas" "fft" "domain" "filter" "interpolation")
+        EXAMPLE_MODE="full"
+        mapfile -t VALID_TEST_FILES < <(find "$EXAMPLE_DIR/A2" -type f -name 'example_*.cpp' | sort)
         fn_example_test
         ;;
     "example_test")

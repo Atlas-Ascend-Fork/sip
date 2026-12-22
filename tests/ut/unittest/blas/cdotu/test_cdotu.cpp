@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <cmath>
 #include <complex>
 #include "test_common.h"
@@ -39,19 +38,10 @@ std::string GetCdotuOutputDirectory()
 
 TEST(TestBlasCdotu, TestCdotuCase0)
 {
-    std::string originPath = GetCdotuOutputDirectory() + "/tests/ut/unittest/blas/cdotu/cdotu_data";
-    std::string destPath = GetCdotuOutputDirectory() + "/build/tests/ut/unittest/blas/cdotu";
-    std::string mkdir_cmd = "mkdir -p " + ShellQuote(destPath);
-    std::string copy_cmd = "cp -rf " + ShellQuote(originPath) + " " + ShellQuote(destPath);
-    std::string chmod_cmd = "chmod -R 755 " + ShellQuote(destPath + "/cdotu_data/");
-    int mkdir_rc = system(mkdir_cmd.c_str());
-    ASSERT_EQ(mkdir_rc, 0) << "data prep command failed: " << mkdir_cmd;
-
-    int copy_rc = system(copy_cmd.c_str());
-    ASSERT_EQ(copy_rc, 0) << "data prep command failed: " << copy_cmd;
-
-    int chmod_rc = system(chmod_cmd.c_str());
-    ASSERT_EQ(chmod_rc, 0) << "data prep command failed: " << chmod_cmd;
+    // 数据目录走 PrepareDataDirOnce：分片并行时按 shard 隔离，避免双 shard 同时
+    // cp/写产物互踩使 compare 偶发失败。与 sdot/cdotc 同口径。
+    std::string destPath = PrepareDataDirOnce(GetCdotuOutputDirectory(), "blas/cdotu", "cdotu_data");
+    ASSERT_FALSE(destPath.empty()) << "data prep command failed";
 
     int deviceId = 0;
     int64_t n = 6;

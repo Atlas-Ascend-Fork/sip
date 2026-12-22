@@ -11,6 +11,8 @@
 #ifndef ASCEND_UNIT_TEST_COMMON_H
 #define ASCEND_UNIT_TEST_COMMON_H
 
+#include <sys/stat.h>
+
 #include <cmath>
 #include <complex>
 #include <cstdio>
@@ -133,6 +135,17 @@ static inline std::string ShellQuote(const std::string& s)
     }
     result += "'";
     return result;
+}
+
+/**
+ * @brief 判断路径是否存在。CI presmoke 作业使用 devtoolset-7（GCC 7.3），其标准库
+ *        不提供 <filesystem>（GCC 8 起才有），因此统一用 POSIX stat 探测，
+ *        语义等价 std::filesystem::exists，且不引入额外链接依赖。
+ */
+static inline bool PathExists(const std::string& path)
+{
+    struct stat info {};
+    return !path.empty() && stat(path.c_str(), &info) == 0;
 }
 
 /**

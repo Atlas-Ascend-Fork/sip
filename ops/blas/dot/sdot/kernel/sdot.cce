@@ -32,10 +32,9 @@ __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_gm2ub(
     uint8_t rightPaddingNum = (8 - len % 8) % 8;
     uint32_t srcGap = 0;
     uint32_t dstGap = 0;
-    gm_to_ub_align<ArchType::ASCEND_V220, float>(
-        dst, src,
-        0,  // sid
-        nBurst, lenBurst, leftPaddingNum, rightPaddingNum, srcGap, dstGap);
+    // 归约会读到对齐补位，搬运时显式补零，避免沿用前序 kernel 的填充值。
+    AscendC::DataCopyPad(dst, src, AscendC::DataCopyExtParams(nBurst, lenBurst, srcGap, dstGap, 0),
+                         AscendC::DataCopyPadExtParams<float>(true, leftPaddingNum, rightPaddingNum, 0.0f));
 }
 
 __aicore__ __inline__ __attribute__((always_inline)) void copy_vec_ub2gm(

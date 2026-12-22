@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <cmath>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -42,16 +41,9 @@ std::string GetConjOutputDirectory()
 
 TEST(TestOpConj, TestConjCase0)
 {
-    // 获取加速库所在路径 + 算子文件拼接
-    std::string originPath = GetConjOutputDirectory() + "/tests/ut/unittest/base/conj/conj_data";
-    std::string destPath = GetConjOutputDirectory() + "/build/tests/ut/unittest/base/conj";
-    std::string copy_cmd = "cp -rf " + ShellQuote(originPath) + " " + ShellQuote(destPath);
-    std::string chmod_cmd = "chmod -R 755 " + ShellQuote(destPath + "/conj_data/");
-    int copy_rc = system(copy_cmd.c_str());
-    ASSERT_EQ(copy_rc, 0) << "data prep command failed: " << copy_cmd;
-
-    int chmod_rc = system(chmod_cmd.c_str());
-    ASSERT_EQ(chmod_rc, 0) << "data prep command failed: " << chmod_cmd;
+    // Independent ST builds do not have the legacy UT data destination yet.
+    std::string destPath = PrepareDataDirOnce(GetConjOutputDirectory(), "base/conj", "conj_data");
+    ASSERT_FALSE(destPath.empty());
 
     Status status;
     int64_t m = 4;

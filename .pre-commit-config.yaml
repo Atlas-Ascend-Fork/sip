@@ -77,13 +77,13 @@ repos:
 
   - repo: local
     hooks:
-      - id: comparison-cli-host-regressions
-        name: Comparison CLI Host regressions
-        entry: python tests/host/run_comparison_host_regressions.py
+      - id: sip-host-regressions
+        name: SIP Host UT and test-framework regressions
+        entry: python tests/host/run_host_ut.py
         language: python
         additional_dependencies:
           - numpy
           - pytest
         pass_filenames: false
         files: >-
-          ^(\.pre-commit-config\.yaml|tests/(host/(run_comparison_host_regressions|test_comparison_(file_lists|array_counts))\.py|ut/unittest/.*/compare_data\.py))$
+          ^(\.pre-commit-config\.yaml|build\.sh|scripts/build_test\.sh|tests/(common/|host/|st/.*\.py$|test_build_util_opkey\.py$|ut/.*\.py$)).*$

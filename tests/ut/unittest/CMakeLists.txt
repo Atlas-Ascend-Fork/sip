@@ -10,6 +10,7 @@
 
 add_subdirectory($ENV{CODE_ROOT}/3rdparty/googletest-1.14.0 googletest EXCLUDE_FROM_ALL)
 add_subdirectory(base)
+add_subdirectory($ENV{CODE_ROOT}/tests/st ${CMAKE_CURRENT_BINARY_DIR}/st)
 
 include_directories(${CMAKE_CURRENT_LIST_DIR} $ENV{CODE_ROOT}/3rdparty/googletest/include
     $ENV{ASCEND_HOME_PATH}/include
@@ -258,8 +259,8 @@ add_library(test_src_dedispersion_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_negative.cpp)
 
 add_executable(ops_unittest
-# ${CMAKE_CURRENT_LIST_DIR}/custom_main.cpp
     $<TARGET_OBJECTS:test_src>
+    $<TARGET_OBJECTS:sip_precision_sources>
     $<TARGET_OBJECTS:test_src_asd_mul>
     $<TARGET_OBJECTS:test_src_kaiser_window>
     $<TARGET_OBJECTS:test_src_fft_c2c_2d>

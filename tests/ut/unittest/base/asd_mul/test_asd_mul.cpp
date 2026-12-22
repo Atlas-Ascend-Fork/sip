@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <cmath>
 #include <complex>
 #include "test_common.h"
@@ -47,7 +46,7 @@ TEST(TestOpAsdMul, TestAsdMulComplex64Case0)
     // 数据准备统一走 PrepareDataDirOnce：mkdir/cp/chmod 一次执行 + dest 按 shard 隔离，
     // 消除双 shard 并发对同一 dest 的 cp 竞争假失败（issue #417）
     static std::string destPath = PrepareDataDirOnce(GetAsdMulOutputDirectory(), "base/asd_mul", "asd_mul_data");
-    ASSERT_TRUE(std::filesystem::exists(destPath + "/asd_mul_data")) << "data prep command failed, dest: " << destPath;
+    ASSERT_TRUE(PathExists(destPath + "/asd_mul_data")) << "data prep command failed, dest: " << destPath;
 
     Status status;
     int64_t n = 16;
@@ -142,7 +141,7 @@ TEST(TestOpAsdMul, TestAsdMulComplex32Case0)
     // 数据准备统一走 PrepareDataDirOnce：mkdir/cp/chmod 一次执行 + dest 按 shard 隔离，
     // 消除双 shard 并发对同一 dest 的 cp 竞争假失败（issue #417）
     static std::string destPath = PrepareDataDirOnce(GetAsdMulOutputDirectory(), "base/asd_mul", "asd_mul_data");
-    ASSERT_TRUE(std::filesystem::exists(destPath + "/asd_mul_data")) << "data prep command failed, dest: " << destPath;
+    ASSERT_TRUE(PathExists(destPath + "/asd_mul_data")) << "data prep command failed, dest: " << destPath;
 
     Status status;
     int64_t n = 16;

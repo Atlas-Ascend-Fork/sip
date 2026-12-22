@@ -8,7 +8,6 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 #include <gtest/gtest.h>
-#include <filesystem>
 #include <cmath>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -38,19 +37,12 @@ std::string GetSdotOutputDirectory()
 
 TEST(TestBlasSdot, TestSdotCase0)
 {
-    std::string originPath = GetSdotOutputDirectory() + "/tests/ut/unittest/blas/sdot/sdot_data";
-    std::string destPath = GetSdotOutputDirectory() + "/build/tests/ut/unittest/blas/sdot";
-    std::string mkdir_cmd = "mkdir -p " + ShellQuote(destPath);
-    std::string copy_cmd = "cp -rf " + ShellQuote(originPath) + " " + ShellQuote(destPath);
-    std::string chmod_cmd = "chmod -R 755 " + ShellQuote(destPath + "/sdot_data/");
-    int mkdir_rc = system(mkdir_cmd.c_str());
-    ASSERT_EQ(mkdir_rc, 0) << "data prep command failed: " << mkdir_cmd;
-
-    int copy_rc = system(copy_cmd.c_str());
-    ASSERT_EQ(copy_rc, 0) << "data prep command failed: " << copy_cmd;
-
-    int chmod_rc = system(chmod_cmd.c_str());
-    ASSERT_EQ(chmod_rc, 0) << "data prep command failed: " << chmod_cmd;
+    // 数据目录走 PrepareDataDirOnce：分片并行（GTEST_SHARD_INDEX）时按 shard 隔离目录，
+    // 避免两个 shard 进程同时 cp/写 golden 与 output bin 互踩产物使 compare 偶发失败
+    // （CI presmoke 实测 res=256, compare_data.py 读到混合数据）。与 conj/asd_mul 等
+    // 其余用例同口径。
+    std::string destPath = PrepareDataDirOnce(GetSdotOutputDirectory(), "blas/sdot", "sdot_data");
+    ASSERT_FALSE(destPath.empty()) << "data prep command failed";
 
     int deviceId = 0;
     int64_t n = 7;

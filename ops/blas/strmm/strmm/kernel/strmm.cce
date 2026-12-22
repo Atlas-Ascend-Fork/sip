@@ -28,8 +28,7 @@ using namespace fp32;
 // AIV→AIC 同步 flag id（issue #721）：掩码传递完成后通知 AIC 从 workspace 读取掩码后的矩阵；
 // id 0/1 已被 AIC→AIV 的分块 ping-pong 同步占用，取 2 避免冲突
 constexpr int32_t STRMM_AIV2AIC_FLAG_ID = 2;
-// 掩码搬运单块粒度（float 数）：零块与 UB staging 共用窗口；252*64=16128，vmuls 单次
-// repeatTimes 上限 255，16128/64=252 合规
+// 掩码搬运单块为 252 * 64 个 float，Duplicate 的 repeatTimes 上限为 255。
 constexpr int32_t STRMM_MASK_CHUNK_FLOATS = 16128;
 
 #if __DAV_C220_VEC__
@@ -60,9 +59,8 @@ __aicore__ __inline__ void strmm_mask_tri(__gm__ float *__restrict__ gm_tri, __g
     AscendC::GlobalTensor<float> ws_gm;
     ws_gm.SetGlobalBuffer(ws);
 
-    // 零块一次性清零（V 管道写，MTE3 回写前经 V→MTE3 同步）
-    vmuls((__ubuf__ float *)ub_zero.GetPhyAddr(), (__ubuf__ float *)ub_zero.GetPhyAddr(), 0.0f,
-          STRMM_MASK_CHUNK_FLOATS / 64, 1, 1, 8, 8);
+    // 直接写零，避免未初始化 UB 中的 NaN/Inf 乘零后经三角掩码污染乘累加结果。
+    AscendC::Duplicate<float, false>(ub_zero, 0.0f, 64, STRMM_MASK_CHUNK_FLOATS / 64, 1, 8);
     PIPE_BARRIER(V);
     SET_FLAG(V, MTE3, EVENT_ID0);
     WAIT_FLAG(V, MTE3, EVENT_ID0);

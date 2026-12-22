@@ -10,5 +10,9 @@
 
 file(GLOB_RECURSE TEST_UTIL_SOURCE_FILES "${CMAKE_CURRENT_LIST_DIR}/test_util/*.cpp")
 add_library(asdsip_test_util ${TEST_UTIL_SOURCE_FILES})
-target_include_directories(asdsip_test_util PUBLIC ${CMAKE_CURRENT_LIST_DIR})
+target_include_directories(asdsip_test_util PUBLIC
+    ${CMAKE_CURRENT_LIST_DIR}
+    $ENV{CODE_ROOT}/3rdparty/mki/include
+    ${PROJECT_SOURCE_DIR}/ops/include
+)
 target_link_libraries(asdsip_test_util PUBLIC asdsip asdsip_core)

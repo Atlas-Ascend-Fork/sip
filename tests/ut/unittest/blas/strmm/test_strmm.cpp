@@ -177,6 +177,12 @@ void StrmmGolden(bool sideLeft, bool uploUpper, bool transA, int64_t m, int64_t 
 
 void RunStrmmPositiveCase(bool sideLeft, bool uploUpper, bool transA, int64_t m, int64_t n)
 {
+    // strmm 三角掩码 scratch 经 AIV->AIC 跨核传递, 对显存页隔离敏感: 设备保持模式下
+    // 前序用例释放的脏页可能被本用例 workspace/输出复用, m>128 跨 tile 用例读到未初始
+    // 化数据输出 nan (CI 实测 269 例中偶发 1 例)。开始前强制基线双重复位 (Mki+ACL,
+    // OpTestResetBeforeCase), 本用例内分配均来自全新显存池; 结束时 OpTestMarkResetOnEnd
+    // 同样复位, 保护紧随其后的下一个用例。与 dot 族同口径, 代价 6 例约 20s。
+    OpTestResetBeforeCase(0);
     MkiRtStream stream = OpTestInit(0);
 
     asdBlasSideMode_t side = sideLeft ? asdBlasSideMode_t::ASDBLAS_SIDE_LEFT : asdBlasSideMode_t::ASDBLAS_SIDE_RIGHT;
@@ -243,6 +249,13 @@ void RunStrmmPositiveCase(bool sideLeft, bool uploUpper, bool transA, int64_t m,
     aclrtFree(bAddr);
     aclrtFree(cAddr);
 
+    // strmm 三角掩码经框架 scratch workspace 做 AIV→AIC 跨核传递(掩码矩阵随 m/n 变化,
+    // RunAsdOpsV2 按 tiling scratch 精确分配), 设备保持模式下该 workspace 与输出 tensor
+    // 偶发复用前序用例释放的脏页, m>128 跨 tile 边界用例读到未初始化数据使 C 出现 nan
+    // (CI 269 例仅 TriUpperLeftMultiTileM130 失败, 与 dot 族 CI run#396 的 workspace
+    // 脏页 nan 同源)。按 dot 族同口径回退基线复位恢复显存页隔离,
+    // 代价 6 例约 20s (见 test_util/util.cpp OpTestMarkResetOnEnd)。
+    OpTestMarkResetOnEnd();
     TensorContext context;
     OpTestEnd(0, context, stream);
 }

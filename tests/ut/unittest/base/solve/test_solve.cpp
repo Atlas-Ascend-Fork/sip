@@ -25,62 +25,74 @@ using namespace AsdSip;
 using namespace Mki;
 
 namespace {
+// 单矩阵 LU 消元与回代(从 HostSolveGolden 内层逐字搬移, 语义不变)
+// aw/bw/x 为全 batch 缓冲, mi/bOffset 定位当前矩阵与共享 B 段
+void SolveOneMatrixGauss(std::vector<float>& aw, const std::vector<float>& bw, std::vector<float>& x, uint32_t mi,
+                         uint32_t bOffset, uint32_t n, uint32_t nrhs)
+{
+    float* A = aw.data() + mi * n * n;
+    // B batch 广播: 各矩阵共享 B[0], 消元会原地改写 → 每矩阵先拷贝自己的 B 段
+    std::vector<float> bSeg(bw.begin() + static_cast<int64_t>(bOffset) * n * nrhs,
+                            bw.begin() + (static_cast<int64_t>(bOffset) + 1) * n * nrhs);
+    float* B = bSeg.data();
+    float* X = x.data() + mi * n * nrhs;
+    for (uint32_t k = 0; k < n; k++) {
+        uint32_t p = k;
+        float best = std::fabs(A[k * n + k]);
+        for (uint32_t r = k + 1; r < n; r++) {
+            float v = std::fabs(A[r * n + k]);
+            if (v > best) {
+                best = v;
+                p = r;
+            }
+        }
+        if (p != k) {
+            for (uint32_t c = 0; c < n; c++) {
+                std::swap(A[k * n + c], A[p * n + c]);
+            }
+            for (uint32_t c = 0; c < nrhs; c++) {
+                std::swap(B[k * nrhs + c], B[p * nrhs + c]);
+            }
+        }
+        for (uint32_t r = k + 1; r < n; r++) {
+            float f = A[r * n + k] / A[k * n + k];
+            if (f == 0.0f) {
+                continue;
+            }
+            for (uint32_t c = k; c < n; c++) {
+                A[r * n + c] -= f * A[k * n + c];
+            }
+            for (uint32_t c = 0; c < nrhs; c++) {
+                B[r * nrhs + c] -= f * B[k * nrhs + c];
+            }
+        }
+    }
+    for (int32_t k = static_cast<int32_t>(n) - 1; k >= 0; k--) {
+        for (uint32_t c = 0; c < nrhs; c++) {
+            float s = B[k * nrhs + c];
+            for (uint32_t j = k + 1; j < n; j++) {
+                s -= A[k * n + j] * X[j * nrhs + c];
+            }
+            X[k * nrhs + c] = s / A[k * n + k];
+        }
+    }
+}
+
 // host fp32 高斯消元(带部分主元) golden: 解 A·X = B(与 sip_pta/交付套件同 fp32 标杆)
-// bMats: B 的实际 batch(广播形态为 1, 各矩阵共享 B[0])
+// bMats: B 的实际 batch(广播形态为 1, 各矩阵共享 B[0]); 调用方恒传 >=1, 0 为非法入参
 void HostSolveGolden(const std::vector<float>& a, const std::vector<float>& b, uint32_t n, uint32_t nrhs,
                      uint32_t bMats, std::vector<float>& x)
 {
+    // G.EXP.22 契约守卫: bMats 直接作 % 除数, 0 值非法, 先行返回不进入消元
+    if (bMats == 0) {
+        return;
+    }
     uint32_t m = a.size() / (n * n);
     x.assign(m * n * nrhs, 0.0f);
     std::vector<float> aw(a);
     std::vector<float> bw(b);
     for (uint32_t mi = 0; mi < m; mi++) {
-        float* A = aw.data() + mi * n * n;
-        // B batch 广播: 各矩阵共享 B[0], 消元会原地改写 → 每矩阵先拷贝自己的 B 段
-        std::vector<float> bSeg(bw.begin() + static_cast<int64_t>(mi % bMats) * n * nrhs,
-                                bw.begin() + (static_cast<int64_t>(mi % bMats) + 1) * n * nrhs);
-        float* B = bSeg.data();
-        float* X = x.data() + mi * n * nrhs;
-        for (uint32_t k = 0; k < n; k++) {
-            uint32_t p = k;
-            float best = std::fabs(A[k * n + k]);
-            for (uint32_t r = k + 1; r < n; r++) {
-                float v = std::fabs(A[r * n + k]);
-                if (v > best) {
-                    best = v;
-                    p = r;
-                }
-            }
-            if (p != k) {
-                for (uint32_t c = 0; c < n; c++) {
-                    std::swap(A[k * n + c], A[p * n + c]);
-                }
-                for (uint32_t c = 0; c < nrhs; c++) {
-                    std::swap(B[k * nrhs + c], B[p * nrhs + c]);
-                }
-            }
-            for (uint32_t r = k + 1; r < n; r++) {
-                float f = A[r * n + k] / A[k * n + k];
-                if (f == 0.0f) {
-                    continue;
-                }
-                for (uint32_t c = k; c < n; c++) {
-                    A[r * n + c] -= f * A[k * n + c];
-                }
-                for (uint32_t c = 0; c < nrhs; c++) {
-                    B[r * nrhs + c] -= f * B[k * nrhs + c];
-                }
-            }
-        }
-        for (int32_t k = static_cast<int32_t>(n) - 1; k >= 0; k--) {
-            for (uint32_t c = 0; c < nrhs; c++) {
-                float s = B[k * nrhs + c];
-                for (uint32_t j = k + 1; j < n; j++) {
-                    s -= A[k * n + j] * X[j * nrhs + c];
-                }
-                X[k * nrhs + c] = s / A[k * n + k];
-            }
-        }
+        SolveOneMatrixGauss(aw, bw, x, mi, mi % bMats, n, nrhs);
     }
 }
 
@@ -161,20 +173,12 @@ struct SolveTestGuard {
     }
 };
 
-void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
+// 从 RunSolveCase 拆出的输入数据构造: 随机填充 + 对角增强(逐字搬移, 语义不变)
+void FillSolveHostData(std::vector<float>& aHost, std::vector<float>& bHost, uint32_t batch, uint32_t n, size_t aElems,
+                       size_t bElems)
 {
-    const uint32_t batch = cs.batch;
-    const uint32_t n = cs.n;
-    const uint32_t nrhs = cs.nrhs;
-    const uint32_t bBatch = cs.bBcast ? 1U : batch; // B 广播形态仅 1 矩阵, kernel 共享 B[0]
-    const size_t aElems = static_cast<size_t>(batch) * n * n;
-    const size_t bElems = static_cast<size_t>(bBatch) * n * nrhs;
-    const size_t xElems = static_cast<size_t>(batch) * n * nrhs; // X 输出恒为满 batch
-
     std::mt19937 rng(42);
     std::normal_distribution<double> norm(0.0, 1.0);
-    std::vector<float> aHost(aElems);
-    std::vector<float> bHost(bElems);
     for (size_t i = 0; i < aElems; i++) {
         aHost[i] = static_cast<float>(norm(rng));
     }
@@ -186,6 +190,86 @@ void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
     for (size_t i = 0; i < bElems; i++) {
         bHost[i] = static_cast<float>(norm(rng));
     }
+}
+
+// 从 RunSolveCase 拆出的精度核对(逐字搬移, 语义不变)
+void CheckSolveAccuracy(const CaseDesc& cs, const std::vector<float>& aHost, const std::vector<float>& bHost,
+                        std::vector<float>& xHost, uint32_t n, uint32_t nrhs, uint32_t bBatch, size_t xElems,
+                        void* xDev, aclrtStream aclStream)
+{
+    // G.EXP.22 契约守卫: xElems 恒为 batch*n*nrhs >= 1, 0 值非法, 先行返回不做核对
+    if (xElems == 0) {
+        return;
+    }
+    ASSERT_EQ(
+        aclrtMemcpy(xHost.data(), xElems * sizeof(float), xDev, xElems * sizeof(float), ACL_MEMCPY_DEVICE_TO_HOST),
+        ::ACL_SUCCESS);
+    std::vector<float> golden;
+    HostSolveGolden(aHost, bHost, n, nrhs, bBatch, golden);
+
+    double sumRel = 0.0;
+    double maxRel = 0.0;
+    double rms = 0.0;
+    for (auto v : golden) {
+        rms += static_cast<double>(v) * v;
+    }
+    rms = std::sqrt(rms / golden.size());
+    double worstAbs = 0.0;
+    double worstGold = 0.0;
+    double worstDev = 0.0;
+    for (size_t i = 0; i < xElems; i++) {
+        double d = static_cast<double>(xHost[i]);
+        double g = static_cast<double>(golden[i]);
+        // 分母地板 3e-3·rms: |g| 低于该水位时相对误差已由分母噪声主导
+        // (大N多列块 case 实测 worst 元素 |g|/rms≈8e-4 且 absErr/rms 仅 1.2e-4, 健康但
+        //  MARE 被近零 golden 放大 —— 与 §5.4 n64×512 判据修正同类现象)
+        double rel = std::fabs(d - g) / std::max(std::fabs(g), 3e-3 * rms);
+        sumRel += rel;
+        if (rel > maxRel) {
+            maxRel = rel;
+            worstAbs = std::fabs(d - g);
+            worstGold = g;
+            worstDev = d;
+        }
+    }
+    double mere = sumRel / xElems;
+    std::cout << "[solve][acc] " << cs.name << ": MERE=" << mere << " MARE=" << maxRel << " worst: dev=" << worstDev
+              << " gold=" << worstGold << " absErr=" << worstAbs << " absErr/rms=" << worstAbs / rms << std::endl;
+    EXPECT_LT(mere, cs.mereLimit);
+    EXPECT_LT(maxRel, 1e-1);
+}
+
+// 从 RunSolveCase 拆出的性能测量(逐字搬移, 语义不变)
+void MeasureSolvePerf(const CaseDesc& cs, aclTensor* aclA, aclTensor* aclB, aclTensor* aclX, aclrtStream aclStream,
+                      MkiRtStream stream)
+{
+    for (int i = 0; i < 10; i++) {
+        ASSERT_EQ(solve(aclA, aclB, aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
+    }
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
+    auto t0 = std::chrono::steady_clock::now();
+    constexpr int iters = 200;
+    for (int i = 0; i < iters; i++) {
+        ASSERT_EQ(solve(aclA, aclB, aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
+    }
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
+    double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / iters;
+    std::cout << "[solve][perf] " << cs.name << ": pipelined = " << us << " us/call" << std::endl;
+}
+
+void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
+{
+    const uint32_t batch = cs.batch;
+    const uint32_t n = cs.n;
+    const uint32_t nrhs = cs.nrhs;
+    const uint32_t bBatch = cs.bBcast ? 1U : batch; // B 广播形态仅 1 矩阵, kernel 共享 B[0]
+    const size_t aElems = static_cast<size_t>(batch) * n * n;
+    const size_t bElems = static_cast<size_t>(bBatch) * n * nrhs;
+    const size_t xElems = static_cast<size_t>(batch) * n * nrhs; // X 输出恒为满 batch
+
+    std::vector<float> aHost(aElems);
+    std::vector<float> bHost(bElems);
+    FillSolveHostData(aHost, bHost, batch, n, aElems, bElems);
 
     std::vector<float> xHost(xElems, 0.0f);
     std::vector<int64_t> aShape = {static_cast<int64_t>(batch), static_cast<int64_t>(n), static_cast<int64_t>(n)};
@@ -206,60 +290,20 @@ void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
     ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
 
     if (checkAccuracy) {
-        ASSERT_EQ(aclrtMemcpy(xHost.data(), xElems * sizeof(float), guard.xDev, xElems * sizeof(float),
-                              ACL_MEMCPY_DEVICE_TO_HOST),
-                  ::ACL_SUCCESS);
-        std::vector<float> golden;
-        HostSolveGolden(aHost, bHost, n, nrhs, bBatch, golden);
-
-        double sumRel = 0.0;
-        double maxRel = 0.0;
-        double rms = 0.0;
-        for (auto v : golden) {
-            rms += static_cast<double>(v) * v;
-        }
-        rms = std::sqrt(rms / golden.size());
-        double worstAbs = 0.0;
-        double worstGold = 0.0;
-        double worstDev = 0.0;
-        for (size_t i = 0; i < xElems; i++) {
-            double d = static_cast<double>(xHost[i]);
-            double g = static_cast<double>(golden[i]);
-            // 分母地板 3e-3·rms: |g| 低于该水位时相对误差已由分母噪声主导
-            // (大N多列块 case 实测 worst 元素 |g|/rms≈8e-4 且 absErr/rms 仅 1.2e-4, 健康但
-            //  MARE 被近零 golden 放大 —— 与 §5.4 n64×512 判据修正同类现象)
-            double rel = std::fabs(d - g) / std::max(std::fabs(g), 3e-3 * rms);
-            sumRel += rel;
-            if (rel > maxRel) {
-                maxRel = rel;
-                worstAbs = std::fabs(d - g);
-                worstGold = g;
-                worstDev = d;
-            }
-        }
-        double mere = sumRel / xElems;
-        std::cout << "[solve][acc] " << cs.name << ": MERE=" << mere << " MARE=" << maxRel << " worst: dev=" << worstDev
-                  << " gold=" << worstGold << " absErr=" << worstAbs << " absErr/rms=" << worstAbs / rms << std::endl;
-        EXPECT_LT(mere, cs.mereLimit);
-        EXPECT_LT(maxRel, 1e-1);
+        CheckSolveAccuracy(cs, aHost, bHost, xHost, n, nrhs, bBatch, xElems, guard.xDev, aclStream);
     }
 
     if (measurePerf) {
-        for (int i = 0; i < 10; i++) {
-            ASSERT_EQ(solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
-        }
-        ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
-        auto t0 = std::chrono::steady_clock::now();
-        constexpr int iters = 200;
-        for (int i = 0; i < iters; i++) {
-            ASSERT_EQ(solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
-        }
-        ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
-        double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / iters;
-        std::cout << "[solve][perf] " << cs.name << ": pipelined = " << us << " us/call" << std::endl;
+        MeasureSolvePerf(cs, guard.aclA, guard.aclB, guard.aclX, aclStream, stream);
     }
 }
 } // namespace
+
+TEST(TestOpSolve, SolveAccuracyBasic)
+{
+    const CaseDesc cs{"ST_small_[2,3,3]x[2,3,2]", 2, 3, 2, 1e-4, false};
+    RunSolveCase(cs, true, false);
+}
 
 TEST(TestOpSolve, SolveAccuracyAllShapes)
 {

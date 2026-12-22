@@ -330,7 +330,10 @@ function fn_compile_and_pack()
     fi
     make install
     fn_collect_ops_fft_artifacts
-    fn_make_run_package
+    # Test jobs consume output/ directly; constructing a release .run archive is redundant.
+    if [ "$TEST_TYPE" != "UT" ] && [ "$TEST_TYPE" != "ST" ]; then
+        fn_make_run_package
+    fi
 }
 
 function fn_install_lcov()
@@ -559,6 +562,8 @@ function fn_build_device_probe()
     [ -d "${CACHE_DIR}" ] || mkdir -p "${CACHE_DIR}"
     [ -x "${CACHE_DIR}/dev_probe" ] && return 0
     cat > "${CACHE_DIR}/dev_probe.cpp.tmp" <<'PEOF'
+#include <dlfcn.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include "acl/acl.h"
@@ -582,6 +587,14 @@ int main(int argc, char** argv)
         aclError ret = aclrtSetDevice(id);
         printf("probe: set(%d)=%d\n", id, (int)ret);
         if (ret == 0) {
+            // 容器内 npu-smi 与 ACL 设备号可能不一致(UT 作业 npu-smi -i 0 报 215),
+            // 运行时 SoC 名称是容器内最可靠的芯片来源, 一并打印供架构门控回退使用。
+            // 经 dlsym 宽松解析: 老版本 CANN 无该导出时仍按 unknown 打印, 不影响探针。
+            typedef const char* (*GetSocNameFn)();
+            GetSocNameFn get_soc_name =
+                reinterpret_cast<GetSocNameFn>(dlsym(RTLD_DEFAULT, "aclrtGetSocName"));
+            const char* soc = (get_soc_name != nullptr) ? get_soc_name() : nullptr;
+            printf("probe: soc(%d)=%s\n", id, (soc != nullptr && soc[0] != '\0') ? soc : "unknown");
             printf("probe: ok=%d\n", id);
             (void)aclrtResetDevice(id);
             ++found;
@@ -594,7 +607,7 @@ PEOF
     if [ ! -x "${CACHE_DIR}/dev_probe" ] || ! cmp -s "${CACHE_DIR}/dev_probe.cpp.tmp" "${CACHE_DIR}/dev_probe.cpp"; then
         mv -f "${CACHE_DIR}/dev_probe.cpp.tmp" "${CACHE_DIR}/dev_probe.cpp"
         g++ "${CACHE_DIR}/dev_probe.cpp" -I"${ASCEND_HOME_PATH}/include" \
-            -L"${ASCEND_HOME_PATH}/lib64" -lascendcl -o "${CACHE_DIR}/dev_probe" 2>/dev/null || return 1
+            -L"${ASCEND_HOME_PATH}/lib64" -lascendcl -ldl -o "${CACHE_DIR}/dev_probe" 2>/dev/null || return 1
     else
         rm -f "${CACHE_DIR}/dev_probe.cpp.tmp"
     fi
@@ -630,6 +643,15 @@ function fn_probe_device_ids()
     probe_log=$(env -u ASCEND_RT_VISIBLE_DEVICES "${CACHE_DIR}/dev_probe" "${cands[@]}" 2>&1) || true
     echo "device probe: ${probe_log//$'\n'/; }"
     DEVICE_IDS=($(echo "${probe_log}" | sed -n 's/^probe: ok=//p'))
+    if [ ${#DEVICE_IDS[@]} -ge 1 ]; then
+        # 导出首个可用卡的运行时 SoC 名称, 供 detect_arch 在 npu-smi 不可达时回退
+        local soc_name=""
+        soc_name=$(echo "${probe_log}" | sed -n "s/^probe: soc(${DEVICE_IDS[0]})=//p" | head -1)
+        if [ -n "${soc_name}" ] && [ "${soc_name}" != "unknown" ]; then
+            export ASDSIP_SOC_VERSION="${soc_name}"
+            echo "device soc version: ${soc_name}"
+        fi
+    fi
     if [ ${#DEVICE_IDS[@]} -eq 0 ]; then
         PROBE_STATUS="failed"
         # 带运行时日志(打印到 stdout)重跑一次探针, 捕获设备打开失败的底层真实报错
@@ -684,116 +706,47 @@ function fn_run_unittest_proc()
 
 function fn_ut_compute_filter()
 {
-    # 按变更过滤 UT (CI 提效): llt_action 已把 PR 变更文件清单下载到仓根 pr_filelist.txt。
-    # 两级匹配策略 (fail-closed, 宁多跑不漏测):
-    #   1) 算子级: 取路径中算子目录段(如 ops/blas/dot/sdot/... 的 sdot), 对
-    #      --gtest_list_tests 套件名做包含匹配, 全部算子 token 均有套件命中才过滤执行;
-    #   2) 域级回退: 算子级未全命中时, 若全部变更同属一个域(如 blas/fft/base)且该域
-    #      token 有套件命中, 跑该域全部套件;
-    #   3) 以上任一不满足(改动含公共路径/跨域/未知目录/套件表为空)一律回退全量 UT。
-    # UT_FILTER_MODE=full 强制全量。
+    # UT/ST/Example 共用同一份显式声明，禁止按套件名称子串猜测影响范围。
+    # 选择器对公共路径、未知路径和歧义清单 fail-closed，失败时保持空 filter 跑全量。
     UT_GTEST_FILTER=""
-    local list_file="${CODE_ROOT}/pr_filelist.txt"
-    local ut_bin="${OUTPUT_DIR}/bin/ops_unittest"
-    [ -f "${list_file}" ] || return 0
-    [ -x "${ut_bin}" ] || return 0
+    UT_SKIP_DEVICE_TESTS=0
     if [ "${UT_FILTER_MODE:-auto}" = "full" ]; then
+        export UT_FORCE_FULL=1
         return 0
     fi
-
-    # 收集变更路径; 返回非 0 表示存在公共路径改动, 必须全量
-    local raw path domains=() ops_tokens=() rel seg level1 level2
-    while IFS= read -r raw || [ -n "${raw}" ]; do
-        path=$(printf '%s' "${raw}" | awk '{print $NF}')
-        [ -n "${path}" ] || continue
-        case "${path}" in
-            ops/*)
-                rel="${path#ops/}"; level1="ops" ;;
-            tests/ut/unittest/*)
-                rel="${path#tests/ut/unittest/}"; level1="ut" ;;
-            *) echo "ut-filter: ${path} 不在算子/UT 目录内, 回退全量 UT"; return 0 ;;
-        esac
-        # level2 = 域 (blas/fft/base/filter/interp...), level3+ 才含算子段
-        level2=$(printf '%s' "${rel}" | cut -d/ -f1)
-        domains+=("${level2}")
-        if [ "${level1}" = "ut" ]; then
-            # ut 侧: <domain>/<op>/... 与 ops 侧同构; 域下即算子段
-            seg=$(printf '%s' "${rel}" | cut -d/ -f2)
-            case "${seg}" in
-                ""|*.*) seg="" ;;
-            esac
-            [ -n "${seg}" ] && ops_tokens+=("${seg}")
-        else
-            seg=$(printf '%s' "${rel}" | cut -d/ -f2)
-            case "${seg}" in
-                ""|*.*) seg="" ;;
-            esac
-            [ -n "${seg}" ] && ops_tokens+=("${seg}")
-        fi
-    done < "${list_file}"
-    [ ${#domains[@]} -ge 1 ] || return 0
-
-    # 跨域或域为空段 → 全量
-    local uniq_domains
-    uniq_domains=$(printf '%s\n' "${domains[@]}" | sort -u | tr '\n' ' ')
-    local ndom
-    ndom=$(printf '%s\n' "${domains[@]}" | sort -u | wc -l)
-    if [ ${ndom} -ne 1 ]; then
-        echo "ut-filter: 变更跨域(${uniq_domains}), 回退全量 UT"
+    export UT_FORCE_FULL=0
+    local mode=""
+    mode=$(python3 "$CODE_ROOT/tests/common/pr_test_selection.py" \
+        --file-list "$CODE_ROOT/pr_filelist.txt" --field mode) || mode="full"
+    if [ "$mode" = "documents" ]; then
+        UT_SKIP_DEVICE_TESTS=1
         return 0
     fi
-    local domain="${domains[0]}"
-    [ ${#ops_tokens[@]} -ge 1 ] || { echo "ut-filter: 无算子段, 回退全量 UT"; return 0; }
-
-    local suites
-    suites=$(env LD_LIBRARY_PATH="${OUTPUT_DIR}/lib:${LD_LIBRARY_PATH:-}" \
-        "${ut_bin}" --gtest_list_tests 2>/dev/null | grep -E '^[A-Za-z_][A-Za-z0-9_]*\.' | sed 's/[[:space:]].*//')
-    [ -n "${suites}" ] || { echo "ut-filter: 套件列表为空, 回退全量 UT"; return 0; }
-
-    # 收录去重辅助: 已在 matched 中的套件不再追加
-    local matched="" c s ls hit
-    collect_hits() {
-        hit=0
-        for s in ${suites}; do
-            ls=$(printf '%s' "${s}" | tr '[:upper:]' '[:lower:]')
-            case "${ls}" in
-                *"$1"*)
-                    hit=1
-                    case "${matched}" in
-                        *"::${s%%.}.*::"*) ;;
-                        *) matched="${matched}${s%%.}.*::" ;;
-                    esac
-                    ;;
-            esac
-        done
-    }
-
-    # 第一级: 算子 token 精确命中(去重算子 token)
-    local uniq_ops
-    uniq_ops=$(printf '%s\n' "${ops_tokens[@]}" | sort -u)
-    local all_op_hit=1
-    while IFS= read -r c; do
-        [ -n "${c}" ] || continue
-        collect_hits "${c}"
-        [ ${hit} -eq 1 ] || { all_op_hit=0; break; }
-    done <<< "${uniq_ops}"
-
-    if [ ${all_op_hit} -eq 1 ] && [ -n "${matched}" ]; then
-        UT_GTEST_FILTER="${matched%::}"
+    local selected=""
+    if selected=$(python3 "$CODE_ROOT/tests/common/pr_test_selection.py" \
+        --file-list "$CODE_ROOT/pr_filelist.txt" --field ut_filter); then
+        UT_GTEST_FILTER="${selected}"
         export UT_GTEST_FILTER
-        echo "ut-filter: 算子级过滤生效: ${UT_GTEST_FILTER}"
-        return 0
+        echo "ut-filter: ${UT_GTEST_FILTER:-full test set}"
+        # plan_ut.py performs GTest-native filtered discovery and exact XML reconciliation.
+    else
+        echo "ut-filter: selection failed, fall back to full UT" >&2
+        UT_GTEST_FILTER=""
     fi
+}
 
-    # 第二级: 域级回退(仅当同域)
-    collect_hits "${domain}"
-    if [ ${hit} -eq 1 ] && [ -n "${matched}" ]; then
-        UT_GTEST_FILTER="${matched%::}"
-        export UT_GTEST_FILTER
-        echo "ut-filter: 域级过滤生效(${domain}): ${UT_GTEST_FILTER}"
-        return 0
+function fn_ut_finish_reports()
+{
+    local run_status="$1"
+    shift
+    python3 "$CODE_ROOT/tests/ut/merge_reports.py" \
+        --expected ut_expected_tests.txt --output test_detail.xml "$@" || return 1
+    cp test_detail.xml unittest_result.xml
+    if [ "${run_status}" -ne 0 ]; then
+        echo "UT process failed; see shard logs and test_detail.xml" >&2
+        return 1
     fi
-    echo "ut-filter: 算子/域 token 均无套件命中(${uniq_ops}), 回退全量 UT"
+    echo "UT PASSED: every discovered test executed exactly once without failure/error/skip"
 }
 
 function fn_run_unittest()
@@ -801,6 +754,9 @@ function fn_run_unittest()
     echo " CURRENT DIRECTORY: $(pwd)"
     echo " UT CURRENT_DIR=${CURRENT_DIR}"
     echo " UT OUTPUT_DIR=${OUTPUT_DIR}"
+
+    # Never leave an older successful report after a failed or unexecuted new run.
+    rm -f test_detail.xml unittest_result.xml
 
     export LD_LIBRARY_PATH=$OUTPUT_DIR/lib/:$LD_LIBRARY_PATH
 
@@ -810,12 +766,44 @@ function fn_run_unittest()
     # 全局环境在 RUN_ALL_TESTS 结束时统一复位一次; 153 例累计可省约 8 分钟。
     # 默认开启, ASDSIP_UT_KEEP_DEVICE=0 关闭。
     export ASDSIP_UT_KEEP_DEVICE="${ASDSIP_UT_KEEP_DEVICE:-1}"
+    # Match ST: run ISTFT instead of accepting its legacy environment-based GTEST_SKIP.
+    export ASDSIP_ISTFT_UT_ENABLE=1
 
     fn_ut_compute_filter
-    local filter_args=()
-    if [ -n "${UT_GTEST_FILTER}" ]; then
-        filter_args=(--gtest_filter="${UT_GTEST_FILTER}")
+    if [ "${UT_SKIP_DEVICE_TESTS}" = "1" ]; then
+        echo "UT: documentation-only change; device tests skipped explicitly"
+        return 0
     fi
+    local filter_args=()
+    local ut_ids=()
+    if [ ${#DEVICE_IDS[@]} -ge 1 ]; then
+        ut_ids=("${DEVICE_IDS[@]}")
+    fi
+    local detection_device="${ASDSIP_DEVICE_ID:-0}"
+    if [ ${#ut_ids[@]} -ge 1 ]; then
+        detection_device="${ut_ids[0]}"
+    fi
+    local ut_arch=""
+    ut_arch=$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from run_st import detect_arch; print(detect_arch(int(sys.argv[2])))' \
+        "$CODE_ROOT/tests/st" "${detection_device}") || {
+        echo "UT architecture detection failed; refusing an unguarded device run" >&2
+        return 1
+    }
+    local plan_args=(--file-list "$CODE_ROOT/pr_filelist.txt")
+    python3 "$CODE_ROOT/tests/ut/plan_ut.py" \
+        --binary "$OUTPUT_DIR/bin/ops_unittest" \
+        "${plan_args[@]}" \
+        --arch "${ut_arch}" \
+        --expected ut_expected_tests.txt \
+        --report ut_selection.json || return 1
+    if [ ! -s ut_expected_tests.txt ]; then
+        echo "UT: every selected suite is explicit architecture skip on ${ut_arch}; no device test executed"
+        cp ut_selection.json unittest_selection.json
+        return 0
+    fi
+    local ut_execution_filter=""
+    ut_execution_filter=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["filter"])' ut_selection.json)
+    filter_args=(--gtest_filter="${ut_execution_filter}")
 
     # UT 分片并行（CI 提效：完整构建+UT 总时长要求 < 20min，串行 UT 约 460s 起）。
     # gtest 原生分片（GTEST_TOTAL_SHARDS/GTEST_SHARD_INDEX）把用例集切成 N 份，
@@ -828,16 +816,17 @@ function fn_run_unittest()
     # DEVICE_IDS(不设置 ASCEND_RT_VISIBLE_DEVICES——老版本 CANN 设置该变量时设备
     # 打开存在缺陷; 若环境预置该变量已在解析阶段剥离), 并导出 ASDSIP_DEVICE_ID。
     # 探针全失败时解析阶段已快速失败; UT 分片按实测可用集合摊卡(i%K)。
-    local ut_ids=()
-    if [ ${#DEVICE_IDS[@]} -ge 1 ]; then
-        ut_ids=("${DEVICE_IDS[@]}")
-    fi
-
     local shards="${UT_SHARDS:-2}"
-    if [ "${shards}" -le 1 ] 2>/dev/null; then
-        fn_run_unittest_proc "${ut_ids[0]}" \
-            $OUTPUT_DIR/bin/ops_unittest --gtest_output=xml:test_detail.xml "${filter_args[@]}"
-        cp test_detail.xml unittest_result.xml
+    if ! [[ "${shards}" =~ ^[1-9][0-9]*$ ]]; then
+        echo "UT_SHARDS must be a positive integer: ${shards}" >&2
+        return 1
+    fi
+    if [ "${shards}" -eq 1 ]; then
+        local serial_ret=0
+        env -u GTEST_TOTAL_SHARDS -u GTEST_SHARD_INDEX \
+            fn_run_unittest_proc "${ut_ids[0]}" \
+            $OUTPUT_DIR/bin/ops_unittest --gtest_output=xml:test_detail_shard_0.xml "${filter_args[@]}" || serial_ret=$?
+        fn_ut_finish_reports "${serial_ret}" test_detail_shard_0.xml
         return
     fi
     if [ ${#ut_ids[@]} -ge 2 ]; then
@@ -867,54 +856,20 @@ function fn_run_unittest()
         wait ${pid} || fail=1
     done
 
-    # 汇总各分片结果：任一分片失败则整体失败；合并退出码与报告
+    # 汇总各分片结果：任一分片失败则整体失败；禁止复跑覆盖首次失败。
+    local shard_xml=()
     for idx in $(seq 0 $((shards - 1))); do
         echo "---- UT shard ${idx} tail ----"
         tail -n 8 ut_shard_${idx}.log || true
+        shard_xml+=("test_detail_shard_${idx}.xml")
     done
-    if [ ${fail} -ne 0 ]; then
-        # 并行模式共享单 NPU，个别压力用例可能偶发数据错乱：
-        # 失败时串行复跑一次确认，复跑通过则视为环境偶发（结果以串行为准）
-        echo "parallel run failed, retrying serially for confirmation..."
-        fn_run_unittest_proc "${ut_ids[0]}" \
-            $OUTPUT_DIR/bin/ops_unittest --gtest_output=xml:test_detail.xml "${filter_args[@]}"
-        ret=$?
-        cp test_detail.xml unittest_result.xml
-        exit ${ret}
+    if [ "${fail}" -ne 0 ]; then
+        # gtest stdout 的 [  FAILED  ] 行给出失败用例身份，避免 CI 只见计数不见用例
+        for idx in $(seq 0 $((shards - 1))); do
+            grep -E "\[  FAILED  \]|\[  FAILED  \] [0-9]+ test" ut_shard_${idx}.log || true
+        done
     fi
-    # 合并各分片 XML 为一份完整报告（此前仅拷贝 shard_0，导致总用例数
-    # 少了一半、只显示 ~71/143 个）。用例总数为各分片之和。
-    python3 - ${shards} <<'PYEOF'
-import sys
-import xml.etree.ElementTree as ET
-
-shards = int(sys.argv[1])
-merged = None
-total = failed = 0
-for idx in range(shards):
-    path = f"test_detail_shard_{idx}.xml"
-    root = ET.parse(path).getroot()
-    total += int(root.get("tests", 0))
-    failed += int(root.get("failures", 0)) + int(root.get("errors", 0))
-    if merged is None:
-        merged = root
-        continue
-    for ts in root.findall("testsuite"):
-        merged.append(ts)
-merged.set("tests", str(total))
-merged.set("failures", str(sum(int(ts.get("failures", 0)) for ts in merged.findall("testsuite"))))
-merged.set("errors", str(sum(int(ts.get("errors", 0)) for ts in merged.findall("testsuite"))))
-merged.set("time", str(round(sum(float(ts.get("time", 0)) for ts in merged.findall("testsuite")), 3)))
-ET.ElementTree(merged).write("test_detail.xml", encoding="utf-8", xml_declaration=True)
-print(f"merged UT report: {total} tests from {shards} shards, failures={merged.get('failures')}")
-PYEOF
-    [ $? -eq 0 ] || fail=1
-    if [ ${fail} -ne 0 ]; then
-        echo "UT report merge failed"
-        exit 1
-    fi
-    echo "UT PASSED (${shards} shards, $(grep -oE 'tests="[0-9]+"' test_detail.xml | tail -1) total)"
-    cp test_detail.xml unittest_result.xml
+    fn_ut_finish_reports "${fail}" "${shard_xml[@]}"
 }
 
 function fn_build()
@@ -951,8 +906,16 @@ function fn_build()
     cd $CODE_ROOT/
     echo  "current commid id of ascendSipBoost: $(git rev-parse HEAD)"
 
-    rm -rf build output
-    [[ ! -d build ]] && mkdir build
+    # Release builds remain clean by default. Test builds can safely reuse CMake objects;
+    # SIP_CLEAN_BUILD=1 forces a pristine build when changing toolchain or CANN versions.
+    local reuse="${SIP_REUSE_BUILD:-1}"
+    if [ "$TEST_TYPE" != "UT" ] && [ "$TEST_TYPE" != "ST" ]; then
+        reuse=0
+    fi
+    if [ "${SIP_CLEAN_BUILD:-0}" = "1" ] || [ "${reuse}" != "1" ] || [ ! -f build/CMakeCache.txt ]; then
+        rm -rf build output
+    fi
+    mkdir -p build
     cd build
 
     echo "COMPILE_OPTIONS:$COMPILE_OPTIONS"
@@ -1126,13 +1089,34 @@ function fn_main()
             fn_build
             fn_build_coverage
             ;;
-        "smoke_pr")
+        "st")
+            export NEED_COMPILE_RT="TRUE"
+            export TEST_TYPE="ST"
+            fn_build_googletest
             fn_build
+            python3 "$CODE_ROOT/tests/st/run_st.py" ${ASDSIP_DEVICE_ID:+--device-id "$ASDSIP_DEVICE_ID"}
+            ;;
+        "smoke_pr")
+            python3 "$CODE_ROOT/tests/host/run_host_ut.py"
+            export NEED_COMPILE_RT="TRUE"
+            export TEST_TYPE="UT"
+            fn_build_googletest
+            fn_build
+            fn_run_unittest
             bash $CODE_ROOT/scripts/build_test.sh example_test
+            python3 "$CODE_ROOT/tests/st/run_st.py" ${ASDSIP_DEVICE_ID:+--device-id "$ASDSIP_DEVICE_ID"}
             ;;
         "smoke_all")
+            # Full presmoke uses the same gates as PR smoke, without narrowing by a PR file list.
+            python3 "$CODE_ROOT/tests/host/run_host_ut.py"
+            export NEED_COMPILE_RT="TRUE"
+            export TEST_TYPE="UT"
+            export UT_FILTER_MODE="full"
+            fn_build_googletest
             fn_build
+            fn_run_unittest
             bash $CODE_ROOT/scripts/build_test.sh default
+            python3 "$CODE_ROOT/tests/st/run_st.py" ${ASDSIP_DEVICE_ID:+--device-id "$ASDSIP_DEVICE_ID"}
             ;;
         --clean)
             [[ -d "$OUTPUT_DIR" ]] && rm -rf "$OUTPUT_DIR"

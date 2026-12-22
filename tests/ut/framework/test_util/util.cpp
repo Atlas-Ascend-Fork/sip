@@ -269,6 +269,34 @@ static void OpTestCleanup(aclTensorContext& tensorContext)
     tensorContext.outTensors.clear();
 }
 
+static void OpTestResetDeviceFull(int deviceId)
+{
+    deviceId = OpTestGetDeviceId(deviceId);
+    LOG_PRINT("[OpTestEnd] baseline-equivalent full reset device %d\n", deviceId);
+    int ret = MkiRtDeviceResetCurrent(deviceId);
+    ASDSIP_LOG_IF(ret != 0, ERROR) << "MkiRtDeviceResetCurrent fail";
+    // 基线(ASDSIP_UT_KEEP_DEVICE=0)语义是同时复位 Mki 层与 ACL 层: aclrtResetDevice 销毁
+    // ACL 上下文并归还显存池, 下一用例重新分配时不再复用本用例释放的脏页。
+    // 仅复位 Mki 层时 ACL 显存池跨用例保留, 页隔离并未恢复, strmm m>128 跨 tile
+    // 用例仍会读到脏页 nan (CI 269 例 failures=1)。与 aclTensorContext 版对齐。
+    ret = aclrtResetDevice(deviceId);
+    ASDSIP_LOG_IF(ret != 0, ERROR) << "aclrtResetDevice fail";
+}
+
+/**
+ * @brief 供对显存页隔离敏感的用例 (strmm 三角掩码 workspace 跨核传递等) 在
+ *        OpTestInit 前显式调用: 强制在本用例开始前执行基线等价的双重复位,
+ *        本用例内所有分配均来自全新 ACL 显存池, 不复用前序用例释放的页。
+ *        设备保持模式下使用; 非保持模式下设备本来就是每例复位, 直接返回。
+ */
+static void OpTestResetBeforeCase(int deviceId)
+{
+    if (!UtKeepDeviceEnabled()) {
+        return;
+    }
+    OpTestResetDeviceFull(deviceId);
+}
+
 static void OpTestEnd(int deviceId, TensorContext& tensorContext, MkiRtStream& stream)
 {
     deviceId = OpTestGetDeviceId(deviceId);
@@ -278,9 +306,7 @@ static void OpTestEnd(int deviceId, TensorContext& tensorContext, MkiRtStream& s
         return;
     }
     utResetOnEndMarked = false;
-    LOG_PRINT("[OpTestEnd] dot-family fallback: MkiRtDeviceResetCurrent device %d\n", deviceId);
-    int ret = MkiRtDeviceResetCurrent(deviceId);
-    ASDSIP_LOG_IF(ret != 0, ERROR) << "MkiRtDeviceResetCurrent fail";
+    OpTestResetDeviceFull(deviceId);
 }
 
 static void OpTestEnd(int deviceId, aclTensorContext& tensorContext, MkiRtStream& stream)

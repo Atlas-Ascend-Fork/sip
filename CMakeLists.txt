@@ -57,7 +57,7 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wall -Wextra")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-deprecated-copy")
 message(STATUS "CMAKE_CXX_FLAGS:${CMAKE_CXX_FLAGS}")
 
-if("$ENV{TEST_TYPE}" STREQUAL "UT")
+if("$ENV{TEST_TYPE}" STREQUAL "UT" OR "$ENV{TEST_TYPE}" STREQUAL "ST")
     add_definitions(-DUNITTEST)
 endif()
 
@@ -98,7 +98,6 @@ if("$ENV{NEED_COMPILE_RT}" STREQUAL "TRUE")
         set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fprofile-arcs -ftest-coverage -Wno-error")
         set(CMAKE_CXX_OUTPUT_EXTENSION_REPLACE 1)
     endif()
-    add_subdirectory(tests)
 # else()
 #     add_subdirectory(example)
 endif()
@@ -106,6 +105,12 @@ endif()
 add_subdirectory(imported_libs)
 add_subdirectory(ops)
 add_subdirectory(core)
+
+# Tests link the libraries produced by this build. Define those targets first so
+# CMake emits target paths and build dependencies instead of unresolved -l flags.
+if("$ENV{NEED_COMPILE_RT}" STREQUAL "TRUE")
+    add_subdirectory(tests)
+endif()
 
 install(FILES ${MKI_PACKAGE_DIR}/lib/libmki_static.a DESTINATION lib)
 install(FILES ${MKI_PACKAGE_DIR}/lib/libmki.so DESTINATION lib)

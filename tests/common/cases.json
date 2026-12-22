@@ -1,0 +1,329 @@
+{
+  "version": 1,
+  "description": "Explicit source-to-operator and precision-test declarations. Every public operator must have one small numerical ST test; zero matches or missing compiled tests are errors. Architecture skips are explicit and never counted as passed precision tests.",
+  "default_requires_arch": ["arch22"],
+  "ut_arch_cases": {
+    "TestFftPlanNegative.ExecC2CSeparatedLegalShapeExecutes": ["arch22"],
+    "TestFftPlanNegative.ExecC2CSeparatedPlan3DLegalShapeExecutes": ["arch22"],
+    "TestFftShift.TestShiftEvenEven": ["arch35"],
+    "TestFftShiftNegative.TestShiftTensorDimOverflowRejected": ["arch35"],
+    "TestIfftShift.TestShiftScaleOddOdd": ["arch35"],
+    "TestIfftShiftNegative.TestIfftShiftRequiredInOverflowRejected": ["arch35"],
+    "TestKaiserWindowValues.LargeBetaResolvesCenterNeighbors": ["arch35"],
+    "TestOpAsdMul.Complex64Cancellation": ["arch35"],
+    "TestFftC2R1d.TestC2RArch35QuarterPeriod": ["arch35"],
+    "TestFftC2C1d.QuarterTurnPreservesOrthogonalComponent": ["arch35"],
+    "TestFftC2C1d.MixedCommonExactPhaseOrthogonalComponent": ["arch35"],
+    "TestFftR2C1d.TestR2CArch35QuarterPeriod": ["arch35"]
+  },
+  "operators": {
+    "conj": {
+      "paths": ["ops/base/conj", "core/base/conj.cpp", "tests/ut/unittest/base/conj"],
+      "ut_suites": ["TestOpConj"],
+      "st_test": "TestOpConj.TestConjCase0",
+      "examples": []
+    },
+    "kaiser_window": {
+      "paths": ["ops/base/kaiser_window", "core/base/kaiser_window.cpp", "tests/ut/unittest/base/kaiser_window"],
+      "ut_suites": ["TestKaiserWindowValues"],
+      "st_test": "TestKaiserWindowValues.PeriodicBeta12",
+      "examples": []
+    },
+    "mul": {
+      "paths": ["ops/base/mul", "core/base/complex_mul.cpp", "tests/ut/unittest/base/asd_mul"],
+      "ut_suites": ["TestOpAsdMul"],
+      "st_test": "TestOpAsdMul.TestAsdMulComplex64Case0",
+      "examples": ["A2/BASE/asd_mul/example_mul_complex64.cpp", "A2/BASE/asd_mul/example_mul_complex32.cpp"]
+    },
+    "solve": {
+      "paths": ["ops/base/solve", "core/base/solve.cpp", "tests/ut/unittest/base/solve"],
+      "ut_suites": ["TestOpSolve"],
+      "st_test": "TestOpSolve.SolveAccuracyBasic",
+      "examples": ["A2/BASE/solve/example_solve.cpp"]
+    },
+    "swap_last2_axes": {
+      "paths": ["ops/base/swaplast2axes", "core/base/swaplast2axes.cpp", "tests/ut/unittest/base/swaplast2axes"],
+      "ut_suites": ["TestSwapLast2AxesPositive", "TestSwapLast2AxesNegative"],
+      "st_test": "TestSwapLast2AxesPositive.PermutesComplexSlices",
+      "examples": ["A2/BASE/swap_last2_axes/example_swap_last2_axes.cpp"]
+    },
+    "sasum": {
+      "paths": ["ops/blas/asum", "core/blas/asum.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasAsumPositive"],
+      "st_test": "TestBlasAsumPositive.SasumGolden",
+      "examples": ["A2/BLAS/asum/example_sasum.cpp"]
+    },
+    "scasum": {
+      "paths": ["ops/blas/asum", "core/blas/asum.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasAsumPositive"],
+      "st_test": "TestBlasAsumPositive.ScasumGolden",
+      "examples": ["A2/BLAS/asum/example_scasum.cpp"]
+    },
+    "sscal": {
+      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCalPositive"],
+      "st_test": "TestBlasCalPositive.SscalGolden",
+      "examples": ["A2/BLAS/cal/example_sscal.cpp"]
+    },
+    "csscal": {
+      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCalPositive"],
+      "st_test": "TestBlasCalPositive.CsscalGolden",
+      "examples": ["A2/BLAS/cal/example_csscal.cpp"]
+    },
+    "cscal": {
+      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp", "tests/ut/unittest/blas/cscal"],
+      "ut_suites": ["TestBlasCalPositive", "TestBlasCscalTail"],
+      "st_test": "TestBlasCscalTail.TailCount5Golden",
+      "examples": ["A2/BLAS/cal/example_cscal.cpp"]
+    },
+    "caxpy": {
+      "paths": ["ops/blas/caxpy", "core/blas/caxpy.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCaxpyPositive"],
+      "st_test": "TestBlasCaxpyPositive.CaxpyGolden",
+      "examples": ["A2/BLAS/caxpy/example_caxpy.cpp"]
+    },
+    "cgemm": {
+      "paths": ["ops/blas/cgemm", "core/blas/cgemm.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCgemmPositive"],
+      "st_test": "TestBlasCgemmPositive.CgemmGolden",
+      "examples": ["A2/BLAS/cgemm/example_cgemm.cpp"]
+    },
+    "cgemm_batched": {
+      "paths": ["ops/blas/cgemm_batched", "core/blas/gemm_batched.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCgemmBatchedPositive"],
+      "st_test": "TestBlasCgemmBatchedPositive.CgemmBatchedGolden",
+      "examples": ["A2/BLAS/cgemm_batched/example_cgemm_batched.cpp"]
+    },
+    "hcgemm_batched": {
+      "paths": ["ops/blas/hcgemm_batched", "core/blas/gemm_batched.cpp", "tests/st/test_half_blas_st.cpp"],
+      "ut_suites": ["TestBlasHcgemmBatchedPositive"],
+      "st_test": "TestBlasHcgemmBatchedPositive.HcgemmBatchedGolden",
+      "examples": ["A2/BLAS/hcgemm_batched/example_hcgemm_batched.cpp"]
+    },
+    "cgemv": {
+      "paths": ["ops/blas/cgemv", "core/blas/cgemv.cpp", "tests/ut/unittest/blas/cgemv"],
+      "ut_suites": ["TestBlasCgemvTrans"],
+      "st_test": "TestBlasCgemvTrans.OpNGreaterThan64Golden",
+      "examples": ["A2/BLAS/cgemv/example_cgemv.cpp"]
+    },
+    "cgemv_batched": {
+      "paths": ["ops/blas/cgemv_batched", "core/blas/cgemv_batched.cpp", "tests/ut/unittest/blas/cgemv_batched"],
+      "ut_suites": ["TestBlasCgemvBatchedTrans"],
+      "st_test": "TestBlasCgemvBatchedTrans.NonTransM12N6",
+      "examples": ["A2/BLAS/cgemv_batched/example_cgemv_batched.cpp"]
+    },
+    "hcgemv_batched": {
+      "paths": ["core/blas/cgemv_batched.cpp", "tests/st/test_half_blas_st.cpp"],
+      "ut_suites": ["TestBlasHcgemvBatchedPositive"],
+      "st_test": "TestBlasHcgemvBatchedPositive.HcgemvBatchedGolden",
+      "examples": ["A2/BLAS/hcgemv_batched/example_hcgemv_batched.cpp"]
+    },
+    "cgerc": {
+      "paths": ["ops/blas/cgerc", "core/blas/cgerc.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCgercPositive"],
+      "st_test": "TestBlasCgercPositive.CgercGolden",
+      "examples": ["A2/BLAS/cgerc/example_cgerc.cpp"]
+    },
+    "cmatinv_batched": {
+      "paths": ["ops/blas/cmatinv_batched", "ops/blas/cgetri_batched", "core/blas/cmatinv_batched.cpp", "tests/ut/unittest/blas/cmatinv_batched"],
+      "ut_suites": ["TestBlasCmatinvBatchedPositive", "TestBlasCmatinvBatchedNegative"],
+      "st_test": "TestBlasCmatinvBatchedPositive.InverseResidual",
+      "examples": []
+    },
+    "colwise_mul": {
+      "paths": ["ops/blas/colwise_mul", "core/blas/colwise_mul.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasColwiseMulPositive"],
+      "st_test": "TestBlasColwiseMulPositive.ColwiseMulGolden",
+      "examples": ["A2/BLAS/colwise_mul/example_colwise_mul.cpp"]
+    },
+    "complex_mat_dot": {
+      "paths": ["ops/blas/complex_mat_dot", "core/blas/complex_mat_dot.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasComplexMatDotPositive"],
+      "st_test": "TestBlasComplexMatDotPositive.ComplexMatDotGolden",
+      "examples": ["A2/BLAS/complex_mat_dot/example_complex_mat_dot.cpp"]
+    },
+    "scopy": {
+      "paths": ["ops/blas/copy", "core/blas/copy.cpp", "tests/ut/unittest/blas/scopy"],
+      "ut_suites": ["TestBlasScopy"],
+      "st_test": "TestBlasScopy.TestScopyCase0",
+      "examples": ["A2/BLAS/copy/example_scopy.cpp"]
+    },
+    "ccopy": {
+      "paths": ["ops/blas/copy", "core/blas/copy.cpp", "tests/ut/unittest/blas/ccopy"],
+      "ut_suites": ["TestBlasCcopy"],
+      "st_test": "TestBlasCcopy.TestCcopyCase0",
+      "examples": ["A2/BLAS/copy/example_ccopy.cpp"]
+    },
+    "ctrmv": {
+      "paths": ["ops/blas/ctrmv", "core/blas/ctrmv.cpp", "tests/ut/unittest/blas/ctrmv"],
+      "ut_suites": ["TestBlasCtrmvPositive", "TestBlasCtrmvEnumGuard", "TestBlasCtrmvPlanGuard"],
+      "st_test": "TestBlasCtrmvPositive.TriangularGolden",
+      "examples": ["A2/BLAS/ctrmv/example_ctrmv.cpp"]
+    },
+    "sdot": {
+      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/sdot"],
+      "ut_suites": ["TestBlasSdot"],
+      "st_test": "TestBlasSdot.TestSdotCase0",
+      "examples": ["A2/BLAS/dot/example_sdot.cpp"]
+    },
+    "cdotu": {
+      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/cdotu"],
+      "ut_suites": ["TestBlasCdotu"],
+      "st_test": "TestBlasCdotu.TestCdotuCase0",
+      "examples": ["A2/BLAS/dot/example_cdotu.cpp"]
+    },
+    "cdotc": {
+      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/cdotc"],
+      "ut_suites": ["TestBlasCdotc"],
+      "st_test": "TestBlasCdotc.TestCdotcCase0",
+      "examples": ["A2/BLAS/dot/example_cdotc.cpp"]
+    },
+    "isamax": {
+      "paths": ["ops/blas/iamax", "core/blas/iamax.cpp", "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"],
+      "ut_suites": ["TestBlasIamaxFunc"],
+      "st_test": "TestBlasIamaxFunc.IsamaxArgmaxBasic",
+      "examples": ["A2/BLAS/iamax/example_isamax.cpp"]
+    },
+    "icamax": {
+      "paths": ["ops/blas/iamax", "core/blas/iamax.cpp", "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"],
+      "ut_suites": ["TestBlasIamaxFunc"],
+      "st_test": "TestBlasIamaxFunc.IcamaxArgmaxBasic",
+      "examples": ["A2/BLAS/iamax/example_icamax.cpp"]
+    },
+    "snrm2": {
+      "paths": ["ops/blas/nrm2", "core/blas/nrm2.cpp", "tests/ut/unittest/blas/snrm2"],
+      "ut_suites": ["TestBlasSnrm2"],
+      "st_test": "TestBlasSnrm2.TestSnrm2Case0",
+      "examples": ["A2/BLAS/nrm2/example_snrm2.cpp"]
+    },
+    "scnrm2": {
+      "paths": ["ops/blas/nrm2", "core/blas/nrm2.cpp", "tests/ut/unittest/blas/scnrm2"],
+      "ut_suites": ["TestBlasScnrm2"],
+      "st_test": "TestBlasScnrm2.TestScnrm2Case0",
+      "examples": ["A2/BLAS/nrm2/example_scnrm2.cpp"]
+    },
+    "csrot": {
+      "paths": ["ops/blas/rot", "core/blas/rot.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasCsrotPositive"],
+      "st_test": "TestBlasCsrotPositive.CsrotGolden",
+      "examples": ["A2/BLAS/csrot/example_csrot.cpp"]
+    },
+    "smatinv_batched": {
+      "paths": ["ops/blas/smatinv_batched", "ops/blas/sgetri_batched", "core/blas/smatinv_batched.cpp", "tests/ut/unittest/blas/smatinv_batched"],
+      "ut_suites": ["TestBlasSmatinvBatchedPositive", "TestBlasSmatinvBatchedNegative"],
+      "st_test": "TestBlasSmatinvBatchedPositive.InverseF32RandomN64",
+      "examples": ["A2/BLAS/smatinv_batched/example_smatinv_batched.cpp"]
+    },
+    "ssyr": {
+      "paths": ["ops/blas/ssyr", "core/blas/ssyr.cpp", "tests/ut/unittest/blas/ssyr"],
+      "ut_suites": ["TestBlasSsyr"],
+      "st_test": "TestBlasSsyr.TestSsyrLower",
+      "examples": ["A2/BLAS/ssyr/example_ssyr.cpp"]
+    },
+    "ssyr2": {
+      "paths": ["ops/blas/ssyr2", "core/blas/ssyr2.cpp", "tests/ut/unittest/blas/ssyr2"],
+      "ut_suites": ["TestBlasSsyr2"],
+      "st_test": "TestBlasSsyr2.TestSsyr2Lower",
+      "examples": ["A2/BLAS/ssyr2/example_ssyr2.cpp"]
+    },
+    "strmm": {
+      "paths": ["ops/blas/strmm", "core/blas/strmm.cpp", "tests/ut/unittest/blas/strmm"],
+      "ut_suites": ["TestBlasStrmmPositive", "TestBlasStrmmNegative"],
+      "st_test": "TestBlasStrmmPositive.TriUpperLeftPollutedLowerTriangle",
+      "examples": ["A2/BLAS/strmm/example_strmm.cpp"]
+    },
+    "strmv": {
+      "paths": ["ops/blas/strmv", "core/blas/strmv.cpp", "tests/ut/unittest/blas/strmv"],
+      "ut_suites": ["TestBlasStrmvPositive", "TestBlasStrmvNegative", "TestBlasStrmvEnumGuard", "TestBlasStrmvPlanGuard", "TestBlasStrmvShapeGuard"],
+      "st_test": "TestBlasStrmvPositive.TriangularGolden",
+      "examples": ["A2/BLAS/strmv/example_strmv.cpp"]
+    },
+    "sswap": {
+      "paths": ["ops/blas/swap", "core/blas/swap.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasSwapPositive"],
+      "st_test": "TestBlasSwapPositive.SswapGolden",
+      "examples": ["A2/BLAS/swap/example_sswap.cpp"]
+    },
+    "cswap": {
+      "paths": ["ops/blas/swap", "core/blas/swap.cpp", "tests/st/test_blas_st.cpp"],
+      "ut_suites": ["TestBlasSwapPositive"],
+      "st_test": "TestBlasSwapPositive.CswapGolden",
+      "examples": ["A2/BLAS/swap/example_cswap.cpp"]
+    },
+    "dedispersion": {
+      "paths": ["ops/contrib/dedispersion", "core/contrib/dedispersion.cpp", "tests/ut/unittest/contrib/dedispersion"],
+      "ut_suites": ["TestDedispersionPositive", "TestDedispersionDmNonFinite"],
+      "st_test": "TestDedispersionPositive.MatchesHostDelayAndSum",
+      "examples": ["A2/Domain/rsDedispersion/example_rsDedispersion.cpp"]
+    },
+    "interpolation_by_sinc": {
+      "paths": ["ops/blas/interpolation", "core/blas/interpolation.cpp", "tests/ut/unittest/blas/interpolation/test_interpolation.cpp"],
+      "ut_suites": ["TestRsInterpolationBySinc", "TestRsInterpolationBySincGuard"],
+      "st_test": "TestRsInterpolationBySinc.CubeMatchesComplexReference",
+      "examples": ["A2/Domain/rsInterpolationBySinc/example_rsInterpolationBySinc.cpp"]
+    },
+    "interp_with_coeff": {
+      "paths": ["ops/blas/interpbycoeff", "core/interpolation/asdInterpWithCoeff.cpp", "tests/ut/unittest/blas/interpolation/test_interpbycoeff.cpp"],
+      "ut_suites": ["TestAsdInterpWithCoeff", "TestAsdInterpWithCoeffGuard"],
+      "st_test": "TestAsdInterpWithCoeff.NonZeroInputMatchesHostGolden",
+      "examples": ["A2/Interpolation/asd_interp_with_coeff/example_asd_interp_with_coeff.cpp"]
+    },
+    "convolve": {
+      "paths": ["ops/filter/convolve", "core/filter/convolve.cpp", "tests/ut/unittest/filter/convolve"],
+      "ut_suites": ["TestConvolvePositive", "TestConvolveKernelDimGuard"],
+      "st_test": "TestConvolvePositive.ComplexGolden",
+      "examples": ["A2/Filter/asd_convolve/example_asd_convolve_complex32.cpp", "A2/Filter/asd_convolve/example_asd_convolve_complex64.cpp"]
+    },
+    "fft_c2c_1d": {
+      "paths": ["ops/fft/c2c", "ops/fft/transpose", "core/fft", "tests/ut/unittest/fft/1d/c2c"],
+      "ut_suites": ["TestFftC2C1d", "TestFftPlanNegative"],
+      "st_test": "TestFftC2C1d.TestC2CForwardRadix2Dft",
+      "examples": ["A2/FFT/1d/example_acl_fft_c2c_1d.cpp"]
+    },
+    "fft_c2c_2d": {
+      "paths": ["ops/fft/c2c2d", "core/fft", "tests/ut/unittest/fft/2d/c2c"],
+      "ut_suites": ["TestFftC2C2d", "TestFftPlanNegative"],
+      "st_test": "TestFftC2C2d.TestC2C2DForwardSquare64",
+      "examples": ["A2/FFT/2d/example_acl_fft_c2c_2d.cpp"]
+    },
+    "fft_c2c_3d": {
+      "paths": ["ops/fft/c2c3d", "core/fft", "tests/ut/unittest/fft/3d/c2c"],
+      "ut_suites": ["TestFftC2C3d", "TestFftPlanNegative"],
+      "st_test": "TestFftC2C3d.TestC2C3DForwardCube8",
+      "examples": ["A2/FFT/3d/example_acl_fft_c2c_3d.cpp", "A2/FFT/3d/example_acl_fft_c2c_3d_sep.cpp"]
+    },
+    "fft_c2r": {
+      "paths": ["ops/fft/c2r", "ops/fft/real", "core/fft", "tests/ut/unittest/fft/1d/c2r"],
+      "ut_suites": ["TestFftC2R1d", "TestFftPlanNegative"],
+      "st_test": "TestFftC2R1d.TestC2RForwardRadix2",
+      "examples": ["A2/FFT/1d/example_acl_fft_c2r_1d.cpp", "A2/FFT/2d/example_acl_fft_c2r_2d.cpp", "A2/FFT/3d/example_acl_fft_c2r_3d.cpp"]
+    },
+    "fft_r2c": {
+      "paths": ["ops/fft/r2c", "ops/fft/real", "core/fft", "tests/ut/unittest/fft/1d/r2c"],
+      "ut_suites": ["TestFftR2C1d", "TestFftPlanNegative"],
+      "st_test": "TestFftR2C1d.TestR2CForwardRadix2",
+      "examples": ["A2/FFT/1d/example_acl_fft_r2c_1d.cpp", "A2/FFT/2d/example_acl_fft_r2c_2d.cpp", "A2/FFT/3d/example_acl_fft_r2c_3d.cpp"]
+    },
+    "fft_istft": {
+      "paths": ["core/fft", "tests/ut/unittest/fft/istft"],
+      "ut_suites": ["TestFftIstft"],
+      "st_test": "TestFftIstft.TestIstftBatch2N64Hop16",
+      "examples": []
+    },
+    "fft_shift": {
+      "paths": ["ops/fft/fftshift", "core/fft", "tests/ut/unittest/fft/fftshift"],
+      "ut_suites": ["TestFftShift", "TestFftShiftNegative"],
+      "requires_arch": ["arch35"],
+      "st_test": "TestFftShift.TestShiftEvenEven",
+      "examples": []
+    },
+    "ifft_shift": {
+      "paths": ["ops/fft/ifftshift", "core/fft", "tests/ut/unittest/fft/ifftshift"],
+      "ut_suites": ["TestIfftShift", "TestIfftShiftNegative"],
+      "requires_arch": ["arch35"],
+      "st_test": "TestIfftShift.TestShiftScaleOddOdd",
+      "examples": []
+    }
+  }
+}
