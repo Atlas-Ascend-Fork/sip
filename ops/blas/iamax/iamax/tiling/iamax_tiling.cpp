@@ -95,7 +95,9 @@ AsdSip::AspbStatus IamaxTiling(const LaunchParam& launchParam, KernelInfo& kerne
 
     uint32_t* allMem = nullptr;
     try {
-        allMem = new uint32_t[12 * MAXVECTORNUM];
+        // 值初始化：分核循环仅写 [0, needVecCoreNum) 槽位，而 tiling 按 MAXVECTORNUM
+        // 全量拷贝下发，未写入槽位必须为 0，避免堆不确定值进入 tiling
+        allMem = new uint32_t[12 * MAXVECTORNUM]();
     } catch (std::bad_alloc& e) {
         ASDSIP_LOG(ERROR) << "allMem failed: " << e.what();
         return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
