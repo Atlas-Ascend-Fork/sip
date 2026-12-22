@@ -13,6 +13,7 @@
 #include <torch_npu/csrc/core/npu/NPUStream.h>
 
 #include "base_api.h"
+#include "base/op_release_guard.h"
 #include "pytorch_npu_helper.hpp"
 
 namespace sip_pta {
@@ -48,20 +49,23 @@ at::Tensor asdKaiserWindow(int64_t windowLength, bool periodic, double beta, c10
         // Snapshot tensor metadata before enqueueing, using the same conversion and
         // release helpers as EXEC_FUNC. RunOpApiV2 preserves the NPU task queue.
         auto params = ConvertTypes(output, windowLength, periodic, beta, stream, workspace);
-        auto handler = [params]() mutable -> int {
-            const auto status = call(AsdSip::asdKaiserWindow, params);
-            ReleaseConvertTypes(params);
-            TORCH_CHECK(status == AsdSip::ErrorType::ACL_SUCCESS,
-                        "asd_kaiser_window: kernel launch failed, status: ", status);
-            return status;
-        };
+        // 异常路径句柄释放护栏（issue #881，与 EXEC_FUNC 宏 09319cf 同款模式）：RunOpApiV2 在
+        // 执行 handler 前抛出（如入队失败）、或 call(...) 抛出 C++ 异常时，兜底释放 ConvertTypes
+        // 产生的 aclTensor 句柄并原样重抛；执行顺序 call -> release -> 置位标志 -> check 与宏逐段对齐
+        sip_pta::RunWithReleaseGuard(
+            [](auto&& guarded) { at_npu::native::OpCommand::RunOpApiV2("asdKaiserWindow", guarded); }, params,
+            [](auto& p) { ReleaseConvertTypes(p); }, [](auto& p) { return call(AsdSip::asdKaiserWindow, p); },
+            [](auto status) {
+                TORCH_CHECK(status == AsdSip::ErrorType::ACL_SUCCESS,
+                            "asd_kaiser_window: kernel launch failed, status: ", status);
+            });
         // RunOpApiV2 错误契约（torch_npu OpCommand.h 已核实, issue #399）：签名为
         // `static void RunOpApiV2(const string&, const PROC_FUNC&, bool sync = false)`，
-        // 以 void 返回、无错误码返回值；失败上报走 handler 内部异常（此处 TORCH_CHECK）
+        // 以 void 返回、无错误码返回值；失败上报走 handler 内部异常（护栏内 TORCH_CHECK）
         // 与 NPU 任务队列自身的异步错误回调，故无需接收返回值。
         // handler 在入队期间于调用线程内同步执行（与 EXEC_FUNC 的 SetCustomHandler
         // 同线程模型），core 侧 thread_local 上下文缓存键在该模型下成立。
-        at_npu::native::OpCommand::RunOpApiV2("asdKaiserWindow", handler);
+        // RunOpApiV2 调用经上方 RunWithReleaseGuard 护栏执行。
     }
     if (requiresGrad) {
         output.set_requires_grad(true);
