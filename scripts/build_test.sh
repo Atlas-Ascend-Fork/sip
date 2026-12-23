@@ -90,7 +90,55 @@ function fn_example_prepare()
     trap 'fn_example_cleanup' EXIT
 }
 
-function fn_example_test_one()
+function fn_example_compile_one()
+{
+    # 并行编译单个示例(xargs 每 job 一个文件): 状态与编译错误分别落盘到独立文件,
+    # 由主进程聚合, 避免多进程输出交错(需 export -f 与 EX_TMP_DIR 导出后调用)
+    cpp=$1
+    exe=$(basename ${cpp%.cpp})
+    if g++ $cpp \
+        -I$ASCEND_HOME_PATH/include/aclnn \
+        -I$ASCEND_HOME_PATH/include \
+        -L$ASCEND_HOME_PATH/lib64 -lascendcl -lopapi -lnnopbase -lunified_dlog \
+        -I$ASDSIP_HOME_PATH/include \
+        -L$ASDSIP_HOME_PATH/lib -lmki \
+        -lasdsip -lasdsip_core -lasdsip_host \
+        -o $EX_TMP_DIR/$exe 2> $EX_TMP_DIR/${exe}.compile.err; then
+        echo "OK" > $EX_TMP_DIR/${exe}.compile.status
+    else
+        echo "FAIL" > $EX_TMP_DIR/${exe}.compile.status
+    fi
+}
+
+function fn_example_compile_parallel()
+{
+    # 53 个示例逐个 g++ 串行约 5 分钟, 是冒烟主要耗时之一; 编译为 CPU 密集任务,
+    # 与设备无关, 按核数并行(EXAMPLE_COMPILE_JOBS 可调)。编译结果全部落盘后再串行运行,
+    # 保持单卡上示例执行的确定性, 避免并行运行引入设备资源竞争导致的偶发失败。
+    local files=("$@")
+    local jobs="${EXAMPLE_COMPILE_JOBS:-$(nproc)}"
+    log_info "Compiling ${#files[@]} example(s) with ${jobs} parallel jobs"
+    export EX_TMP_DIR
+    export -f fn_example_compile_one
+    printf '%s\n' "${files[@]}" | \
+        xargs -P "${jobs}" -n1 bash -c 'fn_example_compile_one "$1"' _
+    COMPILE_OK_LIST=()
+    COMPILE_FAIL_LIST=()
+    local cpp exe status
+    for cpp in "${files[@]}"; do
+        exe=$(basename ${cpp%.cpp})
+        status=$(cat $EX_TMP_DIR/${exe}.compile.status 2>/dev/null || echo FAIL)
+        if [ "$status" = "OK" ]; then
+            COMPILE_OK_LIST+=("$cpp")
+        else
+            COMPILE_FAIL_LIST+=("$cpp")
+            log_fail "Compile failed: $cpp (log: ${EX_TMP_DIR#$CODE_ROOT/}/${exe}.compile.err)"
+        fi
+    done
+    printf "%d/%d example(s) compiled successfully\n" ${#COMPILE_OK_LIST[@]} ${#files[@]}
+}
+
+function fn_example_run_one()
 {
     cpp=$1
     file=$(basename ${cpp%.cpp})
@@ -100,17 +148,41 @@ function fn_example_test_one()
 
     log_line
     echo "[TEST $TOTAL_EXAMPLES] $cpp"
+    log_ok "Compile success"
+    echo "[RUN ] $EX_TMP_DIR/$exe"
 
-    g++ $cpp \
+    $EX_TMP_DIR/$exe
+    ret=$?
+
+    if [ $ret -ne 0 ]; then
+        log_fail "Run failed (exit code: $ret)"
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        FAILED_FILES+=($cpp)
+    else
+        log_ok "Pass"
+    fi
+}
+
+function fn_example_test_one()
+{
+    # 兼容入口: 串行编译并运行单个示例(供需要单独执行一个示例的场景)
+    cpp=$1
+    file=$(basename ${cpp%.cpp})
+    exe=$file
+
+    TOTAL_EXAMPLES=$((TOTAL_EXAMPLES + 1))
+
+    log_line
+    echo "[TEST $TOTAL_EXAMPLES] $cpp"
+
+    if ! g++ $cpp \
         -I$ASCEND_HOME_PATH/include/aclnn \
         -I$ASCEND_HOME_PATH/include \
         -L$ASCEND_HOME_PATH/lib64 -lascendcl -lopapi -lnnopbase -lunified_dlog \
         -I$ASDSIP_HOME_PATH/include \
         -L$ASDSIP_HOME_PATH/lib -lmki \
         -lasdsip -lasdsip_core -lasdsip_host \
-        -o $EX_TMP_DIR/$exe
-
-    if [ $? -ne 0 ]; then
+        -o $EX_TMP_DIR/$exe; then
         log_fail "Compile failed"
         FAIL_COUNT=$((FAIL_COUNT + 1))
         FAILED_FILES+=($cpp)
@@ -169,9 +241,20 @@ function fn_example_test()
         printf "  %3d. %s\n" $((i+1)) "$rel_path"
     done
 
+    # 并行编译全部示例(仅编译, 不运行), 再串行运行成功编译的部分:
+    # 编译是纯 CPU 任务可并行, 运行需独占设备保持串行
+    fn_example_compile_parallel "${example_files[@]}"
+
     # Run tests
-    for cpp in "${example_files[@]}"; do
-        fn_example_test_one "$cpp"
+    for cpp in "${COMPILE_OK_LIST[@]}"; do
+        fn_example_run_one "$cpp"
+    done
+
+    # 编译失败的示例也计入失败统计(与原串行路径口径一致)
+    for cpp in "${COMPILE_FAIL_LIST[@]}"; do
+        TOTAL_EXAMPLES=$((TOTAL_EXAMPLES + 1))
+        FAIL_COUNT=$((FAIL_COUNT + 1))
+        FAILED_FILES+=($cpp)
     done
 
     # Print test summary

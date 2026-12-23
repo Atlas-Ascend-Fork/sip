@@ -20,6 +20,7 @@ import json
 import os
 import re
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import time
@@ -158,38 +159,75 @@ def discover_tests(text: str) -> set[str]:
     suite = None
     for line in text.splitlines():
         if line and not line[0].isspace() and line.rstrip().endswith("."):
+            # 值参数化套件头形如 "Generalized/TestX."（尾随点属于套件名）
             suite = line.split()[0]
         elif suite and line.startswith("  "):
             tests.add(suite + line.strip().split()[0])
     return tests
 
 
-def read_executed_test(path: Path, expected: str) -> dict:
-    """A successful process status is insufficient without an executed test record."""
+def _read_st_xml(
+    path: Path, expected: list[str]
+) -> tuple[ET.Element, list[tuple[ET.Element, ET.Element]]]:
+    """Match a complete XML execution set, retaining elements for per-case artifacts."""
     if not path.is_file():
         raise ManifestError(f"missing GTest XML result: {path}")
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError as exc:
         raise ManifestError(f"invalid GTest XML result {path}: {exc}") from exc
-    records = []
+    records: dict[str, list[tuple[ET.Element, ET.Element]]] = {}
+    for name in expected:
+        records[name] = []
+    unexpected: set[str] = set()
     for suite in root.iter("testsuite"):
         for case in suite.iter("testcase"):
             name = f"{suite.get('name')}.{case.get('name')}"
-            if name == expected:
-                records.append(case)
-    if len(records) != 1:
-        raise ManifestError(
-            f"expected exactly one execution of {expected}, found {len(records)}"
-        )
-    case = records[0]
-    failures = [item for item in case if item.tag in {"failure", "error", "skipped"}]
+            if name in records:
+                records[name].append((suite, case))
+            else:
+                unexpected.add(name)
+    for name in expected:
+        if len(records[name]) != 1:
+            raise ManifestError(
+                f"expected exactly one execution of {name}, found {len(records[name])}"
+            )
+    if unexpected:
+        raise ManifestError(f"unexpected GTest execution records: {sorted(unexpected)}")
+    return root, [records[name][0] for name in expected]
+
+
+def _case_result(test_name: str, case: ET.Element) -> dict:
+    failures = []
+    for item in case:
+        if item.tag in {"failure", "error", "skipped", "notrun"}:
+            failures.append(item)
+    reasons = [item.get("message", item.tag) for item in failures]
+    # Real GTest XML records disabled/not-run cases as testcase attributes,
+    # rather than a <notrun> child element.
+    if case.get("status", "run") != "run":
+        reasons.append(f"testcase status is {case.get('status')}")
+    if case.get("result", "completed") != "completed":
+        reasons.append(f"testcase result is {case.get('result')}")
     return {
-        "test": expected,
+        "test": test_name,
         "time": float(case.get("time", "0")),
-        "status": "failed" if failures else "passed",
-        "reason": "; ".join(item.get("message", item.tag) for item in failures),
+        "status": "failed" if reasons else "passed",
+        "reason": "; ".join(reasons),
     }
+
+
+def read_executed_tests(path: Path, expected: list[str]) -> list[dict]:
+    """Require exactly the requested execution set and no implicit pass records."""
+    _, records = _read_st_xml(path, expected)
+    return [
+        _case_result(test_name, case) for test_name, (_, case) in zip(expected, records)
+    ]
+
+
+def read_executed_test(path: Path, expected: str) -> dict:
+    """A successful process status is insufficient without an executed test record."""
+    return read_executed_tests(path, [expected])[0]
 
 
 def _new_st_payload(plan) -> dict:
@@ -217,24 +255,60 @@ def _resolve_device_id(args: argparse.Namespace) -> int:
         raise ManifestError("ASDSIP_DEVICE_ID must be an integer") from exc
 
 
+def _st_test_names(operator: dict) -> list[str]:
+    """Read the declared precision cases: the st_tests list supersedes st_test."""
+    tests = operator.get("st_tests")
+    if tests is not None:
+        if not isinstance(tests, list) or not tests:
+            raise ManifestError("st_tests must be a non-empty list of test names")
+        return list(tests)
+    legacy = operator.get("st_test")
+    if not legacy:
+        raise ManifestError("operator must declare st_tests (or legacy st_test)")
+    return [legacy]
+
+
 def _plan_st_runnable(plan, manifest: dict, arch: str, payload: dict) -> list[str]:
+    ut_arch_cases = manifest.get("ut_arch_cases", {})
     runnable: list[str] = []
     for name in plan.operators:
         operator = manifest["operators"][name]
         required = operator.get("requires_arch", manifest["default_requires_arch"])
-        test_name = operator["st_test"]
+        test_names = _st_test_names(operator)
         if arch in required:
             runnable.append(name)
-            payload["expected"].append(test_name)
+            # 用例级架构门控(ut_arch_cases): 声明了专属架构的用例在其它架构上
+            # 转为显式 architecture_skips, 不进入 gtest 批(避免 GTest SKIP 被
+            # XML 门禁记为 failed)
+            for test_name in test_names:
+                case_required = ut_arch_cases.get(test_name)
+                if case_required is None:
+                    payload["expected"].append(test_name)
+                    continue
+                required_archs = (
+                    [case_required] if isinstance(case_required, str) else case_required
+                )
+                if arch in required_archs:
+                    payload["expected"].append(test_name)
+                else:
+                    payload["architecture_skips"].append(
+                        {
+                            "test": test_name,
+                            "status": "skipped",
+                            "reason": f"requires {required_archs}, current architecture is {arch}",
+                            "executed": False,
+                        }
+                    )
         else:
-            payload["architecture_skips"].append(
-                {
-                    "test": test_name,
-                    "status": "skipped",
-                    "reason": f"requires {required}, current architecture is {arch}",
-                    "executed": False,
-                }
-            )
+            for test_name in test_names:
+                payload["architecture_skips"].append(
+                    {
+                        "test": test_name,
+                        "status": "skipped",
+                        "reason": f"requires {required}, current architecture is {arch}",
+                        "executed": False,
+                    }
+                )
     return runnable
 
 
@@ -341,6 +415,116 @@ def _run_single_st_case(
     return result
 
 
+def _write_process_logs(artifact_dir: Path, stdout: str, stderr: str) -> None:
+    (artifact_dir / "stdout.log").write_text(stdout, encoding="utf-8")
+    (artifact_dir / "stderr.log").write_text(stderr, encoding="utf-8")
+
+
+def _artifact_reference(root: Path, artifact_dir: Path) -> str:
+    return (
+        str(artifact_dir.relative_to(root))
+        if artifact_dir.is_relative_to(root)
+        else str(artifact_dir)
+    )
+
+
+def _run_st_batch(
+    root: Path,
+    binary: Path,
+    environment: dict,
+    expected: list[str],
+    log_root: Path,
+    timeout: float,
+) -> list[dict]:
+    """Run one device process, then split a fully reconciled XML into case artifacts."""
+    shutil.rmtree(log_root, ignore_errors=True)
+    log_root.mkdir(parents=True, exist_ok=True)
+    artifact_dirs = [
+        log_root / f"{index:03d}_{name.replace('.', '_')}"
+        for index, name in enumerate(expected)
+    ]
+    for artifact_dir in artifact_dirs:
+        artifact_dir.mkdir(parents=True, exist_ok=True)
+        (artifact_dir / "result.xml").unlink(missing_ok=True)
+    batch_xml = log_root / "batch_result.xml"
+    batch_xml.unlink(missing_ok=True)
+    command = [
+        str(binary),
+        f"--gtest_filter={':'.join(expected)}",
+        f"--gtest_output=xml:{batch_xml}",
+    ]
+    started = time.monotonic()
+    completed = None
+    stdout = ""
+    stderr = ""
+    returncode = None
+    failure_reason = ""
+    records = []
+    try:
+        completed = subprocess.run(
+            command,
+            cwd=root / "build",
+            env=environment,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        stdout = completed.stdout
+        stderr = completed.stderr
+        returncode = completed.returncode
+        _, records = _read_st_xml(batch_xml, expected)
+        if returncode != 0:
+            failure_reason = f"process exited {returncode}"
+    except (OSError, subprocess.SubprocessError, ManifestError) as exc:
+        if completed is not None:
+            stdout = completed.stdout
+            stderr = completed.stderr
+            returncode = completed.returncode
+        failure_reason = str(exc)
+        records = []
+    elapsed = round(time.monotonic() - started, 3)
+    (log_root / "batch_stdout.log").write_text(stdout, encoding="utf-8")
+    (log_root / "batch_stderr.log").write_text(stderr, encoding="utf-8")
+    results = []
+    for index, (test_name, artifact_dir) in enumerate(zip(expected, artifact_dirs)):
+        _write_process_logs(artifact_dir, stdout, stderr)
+        result = {
+            "test": test_name,
+            "status": "failed",
+            "reason": failure_reason,
+            "returncode": returncode,
+            "wall_time": elapsed,
+            "artifacts": _artifact_reference(root, artifact_dir),
+        }
+        if records:
+            _, case = records[index]
+            result.update(_case_result(test_name, case))
+            # Keep the established `time` field; batch mode has no separate
+            # per-case process wall clock, so wall_time aliases GTest case time.
+            result["wall_time"] = result["time"]
+            case_root = ET.Element("testsuites", {"tests": "1"})
+            case_suite = ET.SubElement(
+                case_root,
+                "testsuite",
+                {"name": test_name.rsplit(".", 1)[0], "tests": "1"},
+            )
+            case_suite.append(case)
+            ET.ElementTree(case_root).write(
+                artifact_dir / "result.xml", encoding="utf-8", xml_declaration=True
+            )
+            if failure_reason and result["status"] == "passed":
+                result["status"] = "failed"
+                result["reason"] = failure_reason
+        else:
+            result["time"] = 0.0
+        results.append(result)
+    (log_root / "batch_metadata.json").write_text(
+        json.dumps({"process_count": 1, "process_wall_time": elapsed}, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    return results
+
+
 def _finalize_st_report(
     payload: dict, report_path: Path, expected: list[str], overall: str, started: float
 ) -> int:
@@ -393,25 +577,60 @@ def run_st(args: argparse.Namespace) -> int:
     environment = _st_environment(root, args.device_id)
     _verify_st_selection(binary, environment, payload["expected"], args.timeout)
     expected = payload["expected"]
+    if len(set(expected)) != len(expected):
+        raise ManifestError("duplicate precision case selections are forbidden")
     overall = "passed"
     started = time.monotonic()
     log_root = report_path.parent / "st_logs"
-    log_root.mkdir(parents=True, exist_ok=True)
-    for index, test_name in enumerate(expected):
-        artifact_dir = log_root / f"{index:03d}_{test_name.replace('.', '_')}"
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        print(f"ST [{index + 1}/{len(expected)}] {test_name}", flush=True)
-        result = _run_single_st_case(
-            root, binary, environment, test_name, artifact_dir, args.timeout
-        )
-        payload["results"].append(result)
-        overall = "failed" if result["status"] != "passed" else overall
+    payload["execution_mode"] = "isolated" if args.fail_fast else "batch"
+    payload["process_count"] = 0
+    if args.fail_fast:
+        shutil.rmtree(log_root, ignore_errors=True)
+        log_root.mkdir(parents=True, exist_ok=True)
+        for index, test_name in enumerate(expected):
+            artifact_dir = log_root / f"{index:03d}_{test_name.replace('.', '_')}"
+            artifact_dir.mkdir(parents=True, exist_ok=True)
+            print(f"ST [{index + 1}/{len(expected)}] {test_name}", flush=True)
+            result = _run_single_st_case(
+                root, binary, environment, test_name, artifact_dir, args.timeout
+            )
+            payload["results"].append(result)
+            payload["process_count"] += 1
+            overall = "failed" if result["status"] != "passed" else overall
+            print(
+                f"ST {result['status'].upper()}: {test_name} ({result['reason']})",
+                flush=True,
+            )
+            if overall == "failed":
+                break
+    else:
+        # 泛化扩到每算子 20 条后批量集达千级, 逐例满额超时会把上限放大到小时级;
+        # 改为基础 5 分钟 + 每例 30 秒增量, 兼容大规模用例同时保留真实卡死拦截
+        batch_timeout = 300.0 + 30.0 * len(expected)
         print(
-            f"ST {result['status'].upper()}: {test_name} ({result['reason']})",
+            f"ST batch: {len(expected)} cases in one process "
+            f"(timeout {batch_timeout:g}s)",
             flush=True,
         )
-        if args.fail_fast and overall == "failed":
-            break
+        payload["process_count"] = 1
+        payload["results"] = _run_st_batch(
+            root,
+            binary,
+            environment,
+            expected,
+            log_root,
+            batch_timeout,
+        )
+        overall = (
+            "passed"
+            if all(result["status"] == "passed" for result in payload["results"])
+            else "failed"
+        )
+        for result in payload["results"]:
+            print(
+                f"ST {result['status'].upper()}: {result['test']} ({result['reason']})",
+                flush=True,
+            )
     return _finalize_st_report(payload, report_path, expected, overall, started)
 
 

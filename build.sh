@@ -392,6 +392,45 @@ function fn_supplement_driver_lib_path()
     fi
 }
 
+function fn_smoke_prune_kernel_targets()
+{
+    # 冒烟唯一目的是在“本机在位芯片”上验证行为, 内核双 SoC 全量编译只服务发布产物。
+    # 依据 fn_resolve_device_env 探测导出的 ASDSIP_SOC_VERSION 裁剪内核目标:
+    # 910B 机器跳过 ascend950(实测省 ~12min 内核编译), 950 机器跳过 ascend910b。
+    # 探测不出/无法归一映射时保持全量目标(fail-safe, 不因裁剪引入漏编译);
+    # SMOKE_PRUNE_KERNELS=0 可显式关闭该裁剪(逃生开关)。
+    if [ "${SMOKE_PRUNE_KERNELS:-1}" != "1" ]; then
+        echo "smoke kernel pruning disabled (SMOKE_PRUNE_KERNELS=0); building all configured targets"
+        return 0
+    fi
+    if [ -n "${BUILD_CONFIG_DIR:-}" ]; then
+        echo "smoke kernel pruning skipped: BUILD_CONFIG_DIR already set by caller"
+        return 0
+    fi
+    local soc="${ASDSIP_SOC_VERSION:-}"
+    local keep=""
+    case "${soc}" in
+        *910b*|*910B*|*910_93*) keep="ascend910b" ;;
+        *950*|*910_95*) keep="ascend950" ;;
+        *) echo "smoke kernel pruning skipped: device SoC '${soc:-unknown}' not recognized; building all configured targets"
+           return 0 ;;
+    esac
+    local dir="${CACHE_DIR}/smoke_target_${keep}"
+    mkdir -p "${dir}"
+    cat > "${dir}/build_config.json" <<EOF
+{
+    "targets": {
+        "ascend310b": false,
+        "ascend310p": false,
+        "ascend910b": $([ "${keep}" = "ascend910b" ] && echo true || echo false),
+        "ascend950": $([ "${keep}" = "ascend950" ] && echo true || echo false)
+    }
+}
+EOF
+    export BUILD_CONFIG_DIR="${dir}"
+    echo "smoke kernel pruning: detected SoC '${soc}' -> BUILD_CONFIG_DIR=${BUILD_CONFIG_DIR} (only ${keep} kernels)"
+}
+
 function fn_resolve_device_env()
 {
     # 运行设备解析(不依赖 ASCEND_RT_VISIBLE_DEVICES: 老版本 CANN 运行时在设置该变量时
@@ -1098,23 +1137,20 @@ function fn_main()
             ;;
         "smoke_pr")
             python3 "$CODE_ROOT/tests/host/run_host_ut.py"
+            fn_smoke_prune_kernel_targets
             export NEED_COMPILE_RT="TRUE"
-            export TEST_TYPE="UT"
+            export TEST_TYPE="ST"
             fn_build_googletest
             fn_build
-            fn_run_unittest
             bash $CODE_ROOT/scripts/build_test.sh example_test
             python3 "$CODE_ROOT/tests/st/run_st.py" ${ASDSIP_DEVICE_ID:+--device-id "$ASDSIP_DEVICE_ID"}
             ;;
         "smoke_all")
             # Full presmoke uses the same gates as PR smoke, without narrowing by a PR file list.
             python3 "$CODE_ROOT/tests/host/run_host_ut.py"
+            fn_smoke_prune_kernel_targets
             export NEED_COMPILE_RT="TRUE"
-            export TEST_TYPE="UT"
-            export UT_FILTER_MODE="full"
-            fn_build_googletest
-            fn_build
-            fn_run_unittest
+            export TEST_TYPE="ST"
             bash $CODE_ROOT/scripts/build_test.sh default
             python3 "$CODE_ROOT/tests/st/run_st.py" ${ASDSIP_DEVICE_ID:+--device-id "$ASDSIP_DEVICE_ID"}
             ;;

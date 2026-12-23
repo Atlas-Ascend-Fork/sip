@@ -30,6 +30,10 @@ set(SIP_PRECISION_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/test_half_blas_st.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_layout_st.cpp
     ${CMAKE_CURRENT_LIST_DIR}/test_signal_st.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_sweep_st.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_matrix_sweep_st.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_base_sweep_st.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/test_fft_domain_sweep_st.cpp
 )
 set(SIP_ST_MAIN_SOURCES ${SIP_UNITTEST_DIR}/custom_main.cpp ${SIP_UNITTEST_DIR}/test_common.cpp)
 set(SIP_ST_EXISTING_SOURCES

@@ -40,8 +40,15 @@ UT 先通过 `--gtest_list_tests` 和最终 GTest 过滤器生成预期用例清
 
 UT 分片并行失败不再用串行复跑覆盖原结果。只有首次执行的所有记录满足门禁才通过。
 
-ST 对声明的每个精确用例独立执行，保存 XML、标准输出、标准错误和实际耗时。ST 报告中的
-`results` 才是实际执行记录，只有这些记录可计入真实精度通过数。
+ST 默认在一个 GTest 进程中执行当前选中的全部精确用例，并按 XML 拆分每例结果、XML、
+标准输出、标准错误和实际耗时。每轮执行先清理对应报告的 `st_logs`，不沿用旧轮次 XML。
+批量 XML 必须与预期集合完全一致，缺失、额外、重复、
+`failure`、`error`、`skipped`、`notrun` 子节点，以及 GTest 的 `status="notrun"` 或非
+`completed` 的 `result` 属性均不能计为通过；进程返回非零时，即使某条 XML
+记录没有失败子节点，该用例也判定失败。ST 报告中的 `results` 才是实际执行记录，只有这些
+记录可计入真实精度通过数；`execution_mode` 和 `process_count` 记录实际执行方式与进程数。
+`--fail-fast` 保留逐例独立进程、首错停止语义，不能通过批量执行继续运行失败后的用例。
+默认批量模式沿用每例超时上限并按用例数求和，不通过缩短单例时限换取提速。
 
 ## 4. 架构门控
 
@@ -57,8 +64,8 @@ ST 对声明的每个精确用例独立执行，保存 XML、标准输出、标�
 - C++ 内部的防御性 `GTEST_SKIP` 保留，但执行计划应提前排除已声明的架构用例；其他内部
   skip 仍会导致 UT/ST 失败。
 
-当前仓库的 FftShift/IfftShift 基础精度用例要求 arch35。910B 全量 ST 的合法报告是
-49 个真实精度用例通过、2 个架构跳过，不能描述为 51 个真实通过。
+当前仓库的 FftShift/IfftShift 基础精度用例要求 arch35。补充半精度批量求逆覆盖后，910B
+全量 ST 的合法报告应为 51 个真实精度用例通过、2 个架构跳过，不能描述为 53 个真实通过。
 
 ## 5. 构建与执行提效
 
@@ -68,7 +75,17 @@ ST 对声明的每个精确用例独立执行，保存 XML、标准输出、标�
 - UT/ST 共用一次工程构建，新增基础精度源文件由 `sip_precision_sources` 对象库复用；
 - 测试构建不生成 release `.run` 安装包，Example 直接使用 `output/` 中的头文件和库；
 - UT 保留用例间设备上下文，默认使用两个 GTest 分片；`UT_SHARDS` 可调整；
-- 所有分片仍执行严格 XML 对账，性能优化不能降低拦截强度。
+- ST 默认复用一次 GTest 进程，保留已有用例内显式设备复位；快速失败模式仍逐例执行；
+- 所有分片和批量 XML 仍执行严格对账，性能优化不能降低拦截强度；
+- Presmoke 三级裁剪（910B 目标）：
+  1. **内核目标裁剪**：`fn_smoke_prune_kernel_targets` 在设备环境解析后、构建前，
+     按 SoC 删除非在位架构的内核 CMake 目标（`SMOKE_PRUNE_KERNELS=off` 逃生）；
+  2. **示例编译并行**：`scripts/build_test.sh` 对 Example 编译改用并行 make；
+  3. **移除内嵌 UT**：C++ UT 是独立 CI 作业，presmoke 不再重复执行（issue:
+     presmoke 与 UT 为不同任务），Host UT 保留为秒级门禁。
+- 泛化冒烟用例（每算子 20 条 ST）通过 `cases.json` 的 `st_tests` 列表声明，
+  runner 将全部精确用例名并入单进程 gtest 批；`ut_arch_cases` 的用例级架构
+  门控同样在批前过滤为显式 `architecture_skips`，避免 GTest SKIP 被 XML 门禁记失败。
 
 ## 6. 常用命令
 
@@ -97,6 +114,14 @@ bash build.sh smoke_all
 
 ## 7. 本地验证基线（910B，CANN 9.3）
 
+泛化用例落地后的最新基线：全量 ST 1036 个真实精度用例通过（51 个 golden +
+约 985 条泛化 sweep）、3 个 arch35 用例显式跳过，单进程 332 秒（910B，CANN 9.3）。
+
+- 本轮冒烟覆盖与 ST 提效使用同一新构建制品对照：51 个真实精度用例通过、2 个
+  arch35 用例显式跳过；逐例模式 51 个执行进程、142.013 秒，默认批量模式 1 个执行
+  进程、17.690 秒，节省 124.323 秒（约 87.5%）。该对照不是端到端 Presmoke 耗时。
+  批量逐例的 `time`/`wall_time` 采用 GTest 单例执行时间，完整进程耗时单独保存在
+  `st_logs/batch_metadata.json`，不能把整批墙钟时间重复累计到每例。
 - 两条最终 Presmoke 的 Host UT 均为 206 passed、2 subtests passed；
 - PR Presmoke：269 个真实 C++ UT 通过，10 个精确架构排除，0 failure/error/skip；
   53 个 Example 通过、0 失败；49 个 ST 真实精度通过，2 个 arch35 用例显式跳过；总耗时 617 秒；

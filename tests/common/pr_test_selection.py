@@ -62,8 +62,10 @@ class Plan:
             "ut_filter": gtest_filter(
                 f"{suite}.*" for op in selected for suite in op["ut_suites"]
             ),
-            "st_filter": gtest_filter(op["st_test"] for op in selected),
-            "st_expected": [op["st_test"] for op in selected],
+            "st_filter": gtest_filter(
+                test for op in selected for test in operator_st_tests(op)
+            ),
+            "st_expected": [test for op in selected for test in operator_st_tests(op)],
             "examples": sorted(
                 {example for op in selected for example in op["examples"]}
             ),
@@ -99,36 +101,56 @@ def load_manifest(path: Path = MANIFEST_PATH, root: Path = ROOT) -> dict:
     return manifest
 
 
+def operator_st_tests(operator: dict) -> list[str]:
+    """Return the declared precision cases (st_tests list, or legacy st_test)."""
+    tests = operator.get("st_tests")
+    if tests is not None:
+        return list(tests)
+    return [operator["st_test"]]
+
+
 def _validate_operator_entry(
     name: str, operator: dict, default_arch: object, root: Path
 ) -> None:
-    required = {"paths", "ut_suites", "st_test", "examples"}
+    required = {"paths", "ut_suites", "st_test", "st_tests", "examples"}
     if not re.fullmatch(r"[a-z0-9_]+", name):
         raise ManifestError(f"invalid operator name: {name}")
-    if not required.issubset(operator) or not set(operator).issubset(
-        required | {"requires_arch"}
-    ):
+    if not set(operator).issubset(required | {"requires_arch"}):
         raise ManifestError(
-            f"{name}: keys must be {sorted(required)} plus optional requires_arch"
+            f"{name}: allowed keys are {sorted(required | {'requires_arch'})}"
         )
-    _validate_architectures(
-        operator.get("requires_arch", default_arch), f"{name}.requires_arch"
-    )
+    has_st_tests = "st_tests" in operator
+    has_st_test = "st_test" in operator
+    if not (has_st_tests or has_st_test):
+        raise ManifestError(f"{name}: st_tests (or st_test) is required")
+    if has_st_tests:
+        st_tests = operator["st_tests"]
+        if (
+            not isinstance(st_tests, list)
+            or not st_tests
+            or not all(isinstance(item, str) for item in st_tests)
+        ):
+            raise ManifestError(f"{name}.st_tests must be a non-empty list of strings")
+    else:
+        _validate_test_name(operator["st_test"])
     for key in ("paths", "ut_suites", "examples"):
-        if not isinstance(operator[key], list) or not all(
-            isinstance(item, str) for item in operator[key]
+        if key in operator and (
+            not isinstance(operator[key], list)
+            or not all(isinstance(item, str) for item in operator[key])
         ):
             raise ManifestError(f"{name}.{key} must be a list of strings")
     if not operator["paths"]:
         raise ManifestError(f"{name}: at least one source path is required")
     if not operator["ut_suites"]:
         raise ManifestError(f"{name}: at least one UT suite is required")
-    _validate_test_name(operator["st_test"])
     for suite in operator["ut_suites"]:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", suite):
             raise ManifestError(f"{name}: invalid UT suite {suite!r}")
-    if operator["st_test"].split(".", 1)[0] not in operator["ut_suites"]:
-        raise ManifestError(f"{name}: ST suite must be registered in ut_suites")
+    for test_name in operator_st_tests(operator):
+        _validate_test_name(test_name)
+        suite = test_name.split("/", 1)[-1].split(".", 1)[0]
+        if suite not in operator["ut_suites"]:
+            raise ManifestError(f"{name}: ST suite must be registered in ut_suites")
     for prefix in operator["paths"]:
         _validate_relative_path(prefix)
         if not (root / prefix).exists():
@@ -181,8 +203,10 @@ def _validate_architectures(value: object, field: str) -> None:
 
 
 def _validate_test_name(value: str) -> None:
+    # GTest 值参数化用例的注册名为 Prefix/Suite.Case/<index>, 与普通用例一样精确声明
     if not isinstance(value, str) or not re.fullmatch(
-        r"[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*", value
+        r"([A-Za-z_][A-Za-z0-9_]*/)?[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*(/[0-9]+)?",
+        value,
     ):
         raise ManifestError(f"invalid exact GTest name: {value!r}")
 
@@ -301,7 +325,8 @@ def available_gtests(
             suite = line.split()[0]
             continue
         name = line.strip().split()[0] if suite and line.startswith("  ") else ""
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+        # 值参数化用例名形如 Sweep/0; 套名结尾带点, case 名不重复拼接点
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(/[0-9]+)?", name):
             tests.add(suite + name)
     if not tests and not allow_empty:
         raise ManifestError(f"no tests listed by {binary}")
@@ -311,10 +336,9 @@ def available_gtests(
 def verify_compiled_tests(manifest: dict, binary: Path) -> None:
     compiled = available_gtests(binary)
     for name, operator in manifest["operators"].items():
-        if operator["st_test"] not in compiled:
-            raise ManifestError(
-                f"{name}: precision test not compiled: {operator['st_test']}"
-            )
+        for test_name in operator_st_tests(operator):
+            if test_name not in compiled:
+                raise ManifestError(f"{name}: precision test not compiled: {test_name}")
 
 
 def main(argv: list[str] | None = None) -> int:

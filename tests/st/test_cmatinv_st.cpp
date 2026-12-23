@@ -55,3 +55,91 @@ TEST(TestBlasCmatinvBatchedPositive, InverseResidual)
         }
     }
 }
+
+TEST(TestBlasCmatinvBatchedPositive, InverseComplex32Residual)
+{
+    BlasCase test;
+    constexpr int64_t N = 8;
+    constexpr int64_t BATCH = 2;
+    std::vector<std::complex<float>> matrix(BATCH * N * N);
+    for (int64_t batch = 0; batch < BATCH; ++batch) {
+        for (int64_t row = 0; row < N; ++row) {
+            for (int64_t col = 0; col < N; ++col) {
+                const float real = (row == col) ? 4.0f : 0.03125f * static_cast<float>((row + col + batch) % 3 + 1);
+                matrix[(batch * N + row) * N + col] = {real, (row == col) ? 0.0f : 0.015625f * (row - col)};
+            }
+        }
+    }
+    const auto matrixHalf = SipSt::FloatToHalf(matrix);
+    std::vector<std::complex<op::fp16_t>> inverse(matrix.size());
+    SipSt::Tensor a;
+    SipSt::Tensor ainv;
+    ASSERT_EQ(a.Create(matrixHalf, {BATCH, N, N}, ACL_COMPLEX32), 0);
+    ASSERT_EQ(ainv.Create(inverse, {BATCH, N, N}, ACL_COMPLEX32), 0);
+    ASSERT_EQ(AsdSip::asdBlasMakeHCmatinvBatchedPlan(test.handle, N, BATCH), AsdSip::ErrorType::ACL_SUCCESS);
+    test.SetStream();
+    ASSERT_EQ(AsdSip::asdBlasHCmatinvBatched(test.handle, N, a.value, N, ainv.value, N, nullptr, BATCH),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    test.Sync();
+    ainv.Read(inverse);
+    const auto inverseFloat = SipSt::HalfToFloat(inverse);
+    for (int64_t batch = 0; batch < BATCH; ++batch) {
+        for (int64_t row = 0; row < N; ++row) {
+            for (int64_t col = 0; col < N; ++col) {
+                std::complex<double> value{};
+                for (int64_t k = 0; k < N; ++k) {
+                    value += std::complex<double>(matrix[(batch * N + row) * N + k]) *
+                             std::complex<double>(inverseFloat[(batch * N + k) * N + col]);
+                }
+                const std::complex<double> expected(row == col ? 1.0 : 0.0);
+                ASSERT_LE(std::abs(value - expected), 2e-3) << "batch=" << batch << " row=" << row << " col=" << col;
+            }
+        }
+    }
+}
+
+TEST(TestBlasSmatinvBatchedPositive, InverseFloat16Residual)
+{
+    BlasCase test;
+    constexpr int64_t N = 8;
+    constexpr int64_t BATCH = 2;
+    std::vector<float> matrix(BATCH * N * N);
+    for (int64_t batch = 0; batch < BATCH; ++batch) {
+        for (int64_t row = 0; row < N; ++row) {
+            for (int64_t col = 0; col < N; ++col) {
+                matrix[(batch * N + row) * N + col] = (row == col) ?
+                                                          4.0f :
+                                                          0.03125f * static_cast<float>((row + col + batch) % 3 + 1);
+            }
+        }
+    }
+    std::vector<op::fp16_t> matrixHalf;
+    matrixHalf.reserve(matrix.size());
+    for (float value : matrix) {
+        matrixHalf.emplace_back(value);
+    }
+    std::vector<op::fp16_t> inverse(matrix.size());
+    SipSt::Tensor a;
+    SipSt::Tensor ainv;
+    ASSERT_EQ(a.Create(matrixHalf, {BATCH, N, N}, ACL_FLOAT16), 0);
+    ASSERT_EQ(ainv.Create(inverse, {BATCH, N, N}, ACL_FLOAT16), 0);
+    ASSERT_EQ(AsdSip::asdBlasMakeSmatinvBatchedPlan(test.handle, N, BATCH), AsdSip::ErrorType::ACL_SUCCESS);
+    test.SetStream();
+    ASSERT_EQ(AsdSip::asdBlasHSmatinvBatched(test.handle, N, a.value, N, ainv.value, N, nullptr, BATCH),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    test.Sync();
+    ainv.Read(inverse);
+    for (int64_t batch = 0; batch < BATCH; ++batch) {
+        for (int64_t row = 0; row < N; ++row) {
+            for (int64_t col = 0; col < N; ++col) {
+                double value = 0.0;
+                for (int64_t k = 0; k < N; ++k) {
+                    value += static_cast<double>(matrix[(batch * N + row) * N + k]) *
+                             static_cast<double>(static_cast<float>(inverse[(batch * N + k) * N + col]));
+                }
+                const double expected = row == col ? 1.0 : 0.0;
+                ASSERT_LE(std::abs(value - expected), 2e-3) << "batch=" << batch << " row=" << row << " col=" << col;
+            }
+        }
+    }
+}

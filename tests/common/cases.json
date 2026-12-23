@@ -1,329 +1,1911 @@
 {
   "version": 1,
   "description": "Explicit source-to-operator and precision-test declarations. Every public operator must have one small numerical ST test; zero matches or missing compiled tests are errors. Architecture skips are explicit and never counted as passed precision tests.",
-  "default_requires_arch": ["arch22"],
+  "default_requires_arch": [
+    "arch22"
+  ],
   "ut_arch_cases": {
-    "TestFftPlanNegative.ExecC2CSeparatedLegalShapeExecutes": ["arch22"],
-    "TestFftPlanNegative.ExecC2CSeparatedPlan3DLegalShapeExecutes": ["arch22"],
-    "TestFftShift.TestShiftEvenEven": ["arch35"],
-    "TestFftShiftNegative.TestShiftTensorDimOverflowRejected": ["arch35"],
-    "TestIfftShift.TestShiftScaleOddOdd": ["arch35"],
-    "TestIfftShiftNegative.TestIfftShiftRequiredInOverflowRejected": ["arch35"],
-    "TestKaiserWindowValues.LargeBetaResolvesCenterNeighbors": ["arch35"],
-    "TestOpAsdMul.Complex64Cancellation": ["arch35"],
-    "TestFftC2R1d.TestC2RArch35QuarterPeriod": ["arch35"],
-    "TestFftC2C1d.QuarterTurnPreservesOrthogonalComponent": ["arch35"],
-    "TestFftC2C1d.MixedCommonExactPhaseOrthogonalComponent": ["arch35"],
-    "TestFftR2C1d.TestR2CArch35QuarterPeriod": ["arch35"]
+    "TestFftPlanNegative.ExecC2CSeparatedLegalShapeExecutes": [
+      "arch22"
+    ],
+    "TestFftPlanNegative.ExecC2CSeparatedPlan3DLegalShapeExecutes": [
+      "arch22"
+    ],
+    "TestFftShift.TestShiftEvenEven": [
+      "arch35"
+    ],
+    "TestFftShiftNegative.TestShiftTensorDimOverflowRejected": [
+      "arch35"
+    ],
+    "TestIfftShift.TestShiftScaleOddOdd": [
+      "arch35"
+    ],
+    "TestIfftShiftNegative.TestIfftShiftRequiredInOverflowRejected": [
+      "arch35"
+    ],
+    "TestKaiserWindowValues.LargeBetaResolvesCenterNeighbors": [
+      "arch35"
+    ],
+    "TestOpAsdMul.Complex64Cancellation": [
+      "arch35"
+    ],
+    "TestFftC2R1d.TestC2RArch35QuarterPeriod": [
+      "arch35"
+    ],
+    "TestFftC2C1d.QuarterTurnPreservesOrthogonalComponent": [
+      "arch35"
+    ],
+    "TestFftC2C1d.MixedCommonExactPhaseOrthogonalComponent": [
+      "arch35"
+    ],
+    "TestFftR2C1d.TestR2CArch35QuarterPeriod": [
+      "arch35"
+    ]
   },
   "operators": {
     "conj": {
-      "paths": ["ops/base/conj", "core/base/conj.cpp", "tests/ut/unittest/base/conj"],
-      "ut_suites": ["TestOpConj"],
-      "st_test": "TestOpConj.TestConjCase0",
-      "examples": []
+      "paths": [
+        "ops/base/conj",
+        "core/base/conj.cpp",
+        "tests/ut/unittest/base/conj"
+      ],
+      "ut_suites": [
+        "TestOpConj"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestOpConj.TestConjCase0",
+        "Generalized/TestOpConj.Sweep/0",
+        "Generalized/TestOpConj.Sweep/1",
+        "Generalized/TestOpConj.Sweep/2",
+        "Generalized/TestOpConj.Sweep/3",
+        "Generalized/TestOpConj.Sweep/4",
+        "Generalized/TestOpConj.Sweep/5",
+        "Generalized/TestOpConj.Sweep/6",
+        "Generalized/TestOpConj.Sweep/7",
+        "Generalized/TestOpConj.Sweep/8",
+        "Generalized/TestOpConj.Sweep/9",
+        "Generalized/TestOpConj.Sweep/10",
+        "Generalized/TestOpConj.Sweep/11",
+        "Generalized/TestOpConj.Sweep/12",
+        "Generalized/TestOpConj.Sweep/13",
+        "Generalized/TestOpConj.Sweep/14",
+        "Generalized/TestOpConj.Sweep/15",
+        "Generalized/TestOpConj.Sweep/16",
+        "Generalized/TestOpConj.Sweep/17",
+        "Generalized/TestOpConj.Sweep/18"
+      ]
     },
     "kaiser_window": {
-      "paths": ["ops/base/kaiser_window", "core/base/kaiser_window.cpp", "tests/ut/unittest/base/kaiser_window"],
-      "ut_suites": ["TestKaiserWindowValues"],
-      "st_test": "TestKaiserWindowValues.PeriodicBeta12",
-      "examples": []
+      "paths": [
+        "ops/base/kaiser_window",
+        "core/base/kaiser_window.cpp",
+        "tests/ut/unittest/base/kaiser_window"
+      ],
+      "ut_suites": [
+        "TestKaiserWindowValues"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestKaiserWindowValues.PeriodicBeta12",
+        "TestKaiserWindowValues.LargeBetaResolvesCenterNeighbors",
+        "TestKaiserWindowValues.SymmetricBeta12",
+        "TestKaiserWindowValues.ZeroBetaIsRectangular",
+        "Generalized/TestKaiserWindowValues.Sweep/0",
+        "Generalized/TestKaiserWindowValues.Sweep/1",
+        "Generalized/TestKaiserWindowValues.Sweep/2",
+        "Generalized/TestKaiserWindowValues.Sweep/3",
+        "Generalized/TestKaiserWindowValues.Sweep/4",
+        "Generalized/TestKaiserWindowValues.Sweep/5",
+        "Generalized/TestKaiserWindowValues.Sweep/6",
+        "Generalized/TestKaiserWindowValues.Sweep/7",
+        "Generalized/TestKaiserWindowValues.Sweep/8",
+        "Generalized/TestKaiserWindowValues.Sweep/9",
+        "Generalized/TestKaiserWindowValues.Sweep/10",
+        "Generalized/TestKaiserWindowValues.Sweep/11",
+        "Generalized/TestKaiserWindowValues.Sweep/12",
+        "Generalized/TestKaiserWindowValues.Sweep/13",
+        "Generalized/TestKaiserWindowValues.Sweep/14",
+        "Generalized/TestKaiserWindowValues.Sweep/15"
+      ]
     },
     "mul": {
-      "paths": ["ops/base/mul", "core/base/complex_mul.cpp", "tests/ut/unittest/base/asd_mul"],
-      "ut_suites": ["TestOpAsdMul"],
-      "st_test": "TestOpAsdMul.TestAsdMulComplex64Case0",
-      "examples": ["A2/BASE/asd_mul/example_mul_complex64.cpp", "A2/BASE/asd_mul/example_mul_complex32.cpp"]
+      "paths": [
+        "ops/base/mul",
+        "core/base/complex_mul.cpp",
+        "tests/ut/unittest/base/asd_mul"
+      ],
+      "ut_suites": [
+        "TestOpAsdMul"
+      ],
+      "examples": [
+        "A2/BASE/asd_mul/example_mul_complex64.cpp",
+        "A2/BASE/asd_mul/example_mul_complex32.cpp"
+      ],
+      "st_tests": [
+        "TestOpAsdMul.TestAsdMulComplex64Case0",
+        "TestOpAsdMul.TestAsdMulComplex32Case0",
+        "Generalized/TestOpAsdMul.SweepComplex64/0",
+        "Generalized/TestOpAsdMul.SweepComplex64/1",
+        "Generalized/TestOpAsdMul.SweepComplex64/2",
+        "Generalized/TestOpAsdMul.SweepComplex64/3",
+        "Generalized/TestOpAsdMul.SweepComplex64/4",
+        "Generalized/TestOpAsdMul.SweepComplex64/5",
+        "Generalized/TestOpAsdMul.SweepComplex64/6",
+        "Generalized/TestOpAsdMul.SweepComplex64/7",
+        "Generalized/TestOpAsdMul.SweepComplex64/8",
+        "Generalized/TestOpAsdMul.SweepComplex64/9",
+        "Generalized/TestOpAsdMul.SweepComplex64/10",
+        "Generalized/TestOpAsdMul.SweepComplex64/11",
+        "Generalized/TestOpAsdMul.SweepComplex64/12",
+        "Generalized/TestOpAsdMul.SweepComplex64/13",
+        "Generalized/TestOpAsdMul.SweepComplex64/14",
+        "Generalized/TestOpAsdMul.SweepComplex64/15",
+        "Generalized/TestOpAsdMul.SweepComplex64/16",
+        "Generalized/TestOpAsdMul.SweepComplex64/17"
+      ]
     },
     "solve": {
-      "paths": ["ops/base/solve", "core/base/solve.cpp", "tests/ut/unittest/base/solve"],
-      "ut_suites": ["TestOpSolve"],
-      "st_test": "TestOpSolve.SolveAccuracyBasic",
-      "examples": ["A2/BASE/solve/example_solve.cpp"]
+      "paths": [
+        "ops/base/solve",
+        "core/base/solve.cpp",
+        "tests/ut/unittest/base/solve"
+      ],
+      "ut_suites": [
+        "TestOpSolve"
+      ],
+      "examples": [
+        "A2/BASE/solve/example_solve.cpp"
+      ],
+      "st_tests": [
+        "TestOpSolve.SolveAccuracyBasic",
+        "TestOpSolve.SolveAccuracyAllShapes",
+        "TestOpSolve.SolvePerfAllShapes",
+        "Generalized/TestOpSolve.Sweep/0",
+        "Generalized/TestOpSolve.Sweep/1",
+        "Generalized/TestOpSolve.Sweep/2",
+        "Generalized/TestOpSolve.Sweep/3",
+        "Generalized/TestOpSolve.Sweep/4",
+        "Generalized/TestOpSolve.Sweep/5",
+        "Generalized/TestOpSolve.Sweep/6",
+        "Generalized/TestOpSolve.Sweep/7",
+        "Generalized/TestOpSolve.Sweep/8",
+        "Generalized/TestOpSolve.Sweep/9",
+        "Generalized/TestOpSolve.Sweep/10",
+        "Generalized/TestOpSolve.Sweep/11",
+        "Generalized/TestOpSolve.Sweep/12",
+        "Generalized/TestOpSolve.Sweep/13",
+        "Generalized/TestOpSolve.Sweep/14",
+        "Generalized/TestOpSolve.Sweep/15",
+        "Generalized/TestOpSolve.Sweep/16",
+        "Generalized/TestOpSolve.Sweep/17",
+        "Generalized/TestOpSolve.Sweep/18",
+        "Generalized/TestOpSolve.Sweep/19"
+      ]
     },
     "swap_last2_axes": {
-      "paths": ["ops/base/swaplast2axes", "core/base/swaplast2axes.cpp", "tests/ut/unittest/base/swaplast2axes"],
-      "ut_suites": ["TestSwapLast2AxesPositive", "TestSwapLast2AxesNegative"],
-      "st_test": "TestSwapLast2AxesPositive.PermutesComplexSlices",
-      "examples": ["A2/BASE/swap_last2_axes/example_swap_last2_axes.cpp"]
+      "paths": [
+        "ops/base/swaplast2axes",
+        "core/base/swaplast2axes.cpp",
+        "tests/ut/unittest/base/swaplast2axes"
+      ],
+      "ut_suites": [
+        "TestSwapLast2AxesPositive",
+        "TestSwapLast2AxesNegative"
+      ],
+      "examples": [
+        "A2/BASE/swap_last2_axes/example_swap_last2_axes.cpp"
+      ],
+      "st_tests": [
+        "TestSwapLast2AxesPositive.PermutesComplexSlices",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/0",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/1",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/2",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/3",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/4",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/5",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/6",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/7",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/8",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/9",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/10",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/11",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/12",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/13",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/14",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/15",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/16",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/17",
+        "Generalized/TestSwapLast2AxesPositive.Sweep/18"
+      ]
     },
     "sasum": {
-      "paths": ["ops/blas/asum", "core/blas/asum.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasAsumPositive"],
-      "st_test": "TestBlasAsumPositive.SasumGolden",
-      "examples": ["A2/BLAS/asum/example_sasum.cpp"]
+      "paths": [
+        "ops/blas/asum",
+        "core/blas/asum.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasAsumPositive"
+      ],
+      "examples": [
+        "A2/BLAS/asum/example_sasum.cpp"
+      ],
+      "st_tests": [
+        "TestBlasAsumPositive.SasumGolden",
+        "Generalized/TestBlasAsumPositive.SasumSweep/0",
+        "Generalized/TestBlasAsumPositive.SasumSweep/1",
+        "Generalized/TestBlasAsumPositive.SasumSweep/2",
+        "Generalized/TestBlasAsumPositive.SasumSweep/3",
+        "Generalized/TestBlasAsumPositive.SasumSweep/4",
+        "Generalized/TestBlasAsumPositive.SasumSweep/5",
+        "Generalized/TestBlasAsumPositive.SasumSweep/6",
+        "Generalized/TestBlasAsumPositive.SasumSweep/7",
+        "Generalized/TestBlasAsumPositive.SasumSweep/8",
+        "Generalized/TestBlasAsumPositive.SasumSweep/9",
+        "Generalized/TestBlasAsumPositive.SasumSweep/10",
+        "Generalized/TestBlasAsumPositive.SasumSweep/11",
+        "Generalized/TestBlasAsumPositive.SasumSweep/12",
+        "Generalized/TestBlasAsumPositive.SasumSweep/13",
+        "Generalized/TestBlasAsumPositive.SasumSweep/14",
+        "Generalized/TestBlasAsumPositive.SasumSweep/15",
+        "Generalized/TestBlasAsumPositive.SasumSweep/16",
+        "Generalized/TestBlasAsumPositive.SasumSweep/17",
+        "Generalized/TestBlasAsumPositive.SasumSweep/18",
+        "Generalized/TestBlasAsumPositive.SasumSweep/19"
+      ]
     },
     "scasum": {
-      "paths": ["ops/blas/asum", "core/blas/asum.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasAsumPositive"],
-      "st_test": "TestBlasAsumPositive.ScasumGolden",
-      "examples": ["A2/BLAS/asum/example_scasum.cpp"]
+      "paths": [
+        "ops/blas/asum",
+        "core/blas/asum.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasAsumPositive"
+      ],
+      "examples": [
+        "A2/BLAS/asum/example_scasum.cpp"
+      ],
+      "st_tests": [
+        "TestBlasAsumPositive.ScasumGolden",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/0",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/1",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/2",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/3",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/4",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/5",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/6",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/7",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/8",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/9",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/10",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/11",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/12",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/13",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/14",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/15",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/16",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/17",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/18",
+        "Generalized/TestBlasAsumPositive.ScasumSweep/19"
+      ]
     },
     "sscal": {
-      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCalPositive"],
-      "st_test": "TestBlasCalPositive.SscalGolden",
-      "examples": ["A2/BLAS/cal/example_sscal.cpp"]
+      "paths": [
+        "ops/blas/cal",
+        "core/blas/cal.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCalPositive"
+      ],
+      "examples": [
+        "A2/BLAS/cal/example_sscal.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCalPositive.SscalGolden",
+        "Generalized/TestBlasCalPositive.SscalSweep/0",
+        "Generalized/TestBlasCalPositive.SscalSweep/1",
+        "Generalized/TestBlasCalPositive.SscalSweep/2",
+        "Generalized/TestBlasCalPositive.SscalSweep/3",
+        "Generalized/TestBlasCalPositive.SscalSweep/4",
+        "Generalized/TestBlasCalPositive.SscalSweep/5",
+        "Generalized/TestBlasCalPositive.SscalSweep/6",
+        "Generalized/TestBlasCalPositive.SscalSweep/7",
+        "Generalized/TestBlasCalPositive.SscalSweep/8",
+        "Generalized/TestBlasCalPositive.SscalSweep/9",
+        "Generalized/TestBlasCalPositive.SscalSweep/10",
+        "Generalized/TestBlasCalPositive.SscalSweep/11",
+        "Generalized/TestBlasCalPositive.SscalSweep/12",
+        "Generalized/TestBlasCalPositive.SscalSweep/13",
+        "Generalized/TestBlasCalPositive.SscalSweep/14",
+        "Generalized/TestBlasCalPositive.SscalSweep/15",
+        "Generalized/TestBlasCalPositive.SscalSweep/16",
+        "Generalized/TestBlasCalPositive.SscalSweep/17",
+        "Generalized/TestBlasCalPositive.SscalSweep/18",
+        "Generalized/TestBlasCalPositive.SscalSweep/19"
+      ]
     },
     "csscal": {
-      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCalPositive"],
-      "st_test": "TestBlasCalPositive.CsscalGolden",
-      "examples": ["A2/BLAS/cal/example_csscal.cpp"]
+      "paths": [
+        "ops/blas/cal",
+        "core/blas/cal.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCalPositive"
+      ],
+      "examples": [
+        "A2/BLAS/cal/example_csscal.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCalPositive.CsscalGolden",
+        "Generalized/TestBlasCalPositive.CsscalSweep/0",
+        "Generalized/TestBlasCalPositive.CsscalSweep/1",
+        "Generalized/TestBlasCalPositive.CsscalSweep/2",
+        "Generalized/TestBlasCalPositive.CsscalSweep/3",
+        "Generalized/TestBlasCalPositive.CsscalSweep/4",
+        "Generalized/TestBlasCalPositive.CsscalSweep/5",
+        "Generalized/TestBlasCalPositive.CsscalSweep/6",
+        "Generalized/TestBlasCalPositive.CsscalSweep/7",
+        "Generalized/TestBlasCalPositive.CsscalSweep/8",
+        "Generalized/TestBlasCalPositive.CsscalSweep/9",
+        "Generalized/TestBlasCalPositive.CsscalSweep/10",
+        "Generalized/TestBlasCalPositive.CsscalSweep/11",
+        "Generalized/TestBlasCalPositive.CsscalSweep/12",
+        "Generalized/TestBlasCalPositive.CsscalSweep/13",
+        "Generalized/TestBlasCalPositive.CsscalSweep/14",
+        "Generalized/TestBlasCalPositive.CsscalSweep/15",
+        "Generalized/TestBlasCalPositive.CsscalSweep/16",
+        "Generalized/TestBlasCalPositive.CsscalSweep/17",
+        "Generalized/TestBlasCalPositive.CsscalSweep/18",
+        "Generalized/TestBlasCalPositive.CsscalSweep/19"
+      ]
     },
     "cscal": {
-      "paths": ["ops/blas/cal", "core/blas/cal.cpp", "tests/st/test_blas_st.cpp", "tests/ut/unittest/blas/cscal"],
-      "ut_suites": ["TestBlasCalPositive", "TestBlasCscalTail"],
-      "st_test": "TestBlasCscalTail.TailCount5Golden",
-      "examples": ["A2/BLAS/cal/example_cscal.cpp"]
+      "paths": [
+        "ops/blas/cal",
+        "core/blas/cal.cpp",
+        "tests/st/test_blas_st.cpp",
+        "tests/ut/unittest/blas/cscal"
+      ],
+      "ut_suites": [
+        "TestBlasCalPositive",
+        "TestBlasCscalTail"
+      ],
+      "examples": [
+        "A2/BLAS/cal/example_cscal.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCscalTail.TailCount5Golden",
+        "Generalized/TestBlasCalPositive.CscalSweep/0",
+        "Generalized/TestBlasCalPositive.CscalSweep/1",
+        "Generalized/TestBlasCalPositive.CscalSweep/2",
+        "Generalized/TestBlasCalPositive.CscalSweep/3",
+        "Generalized/TestBlasCalPositive.CscalSweep/4",
+        "Generalized/TestBlasCalPositive.CscalSweep/5",
+        "Generalized/TestBlasCalPositive.CscalSweep/6",
+        "Generalized/TestBlasCalPositive.CscalSweep/7",
+        "Generalized/TestBlasCalPositive.CscalSweep/8",
+        "Generalized/TestBlasCalPositive.CscalSweep/9",
+        "Generalized/TestBlasCalPositive.CscalSweep/10",
+        "Generalized/TestBlasCalPositive.CscalSweep/11",
+        "Generalized/TestBlasCalPositive.CscalSweep/12",
+        "Generalized/TestBlasCalPositive.CscalSweep/13",
+        "Generalized/TestBlasCalPositive.CscalSweep/14",
+        "Generalized/TestBlasCalPositive.CscalSweep/15",
+        "Generalized/TestBlasCalPositive.CscalSweep/16",
+        "Generalized/TestBlasCalPositive.CscalSweep/17",
+        "Generalized/TestBlasCalPositive.CscalSweep/18",
+        "Generalized/TestBlasCalPositive.CscalSweep/19"
+      ]
     },
     "caxpy": {
-      "paths": ["ops/blas/caxpy", "core/blas/caxpy.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCaxpyPositive"],
-      "st_test": "TestBlasCaxpyPositive.CaxpyGolden",
-      "examples": ["A2/BLAS/caxpy/example_caxpy.cpp"]
+      "paths": [
+        "ops/blas/caxpy",
+        "core/blas/caxpy.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCaxpyPositive"
+      ],
+      "examples": [
+        "A2/BLAS/caxpy/example_caxpy.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCaxpyPositive.CaxpyGolden",
+        "Generalized/TestBlasCaxpyPositive.Sweep/0",
+        "Generalized/TestBlasCaxpyPositive.Sweep/1",
+        "Generalized/TestBlasCaxpyPositive.Sweep/2",
+        "Generalized/TestBlasCaxpyPositive.Sweep/3",
+        "Generalized/TestBlasCaxpyPositive.Sweep/4",
+        "Generalized/TestBlasCaxpyPositive.Sweep/5",
+        "Generalized/TestBlasCaxpyPositive.Sweep/6",
+        "Generalized/TestBlasCaxpyPositive.Sweep/7",
+        "Generalized/TestBlasCaxpyPositive.Sweep/8",
+        "Generalized/TestBlasCaxpyPositive.Sweep/9",
+        "Generalized/TestBlasCaxpyPositive.Sweep/10",
+        "Generalized/TestBlasCaxpyPositive.Sweep/11",
+        "Generalized/TestBlasCaxpyPositive.Sweep/12",
+        "Generalized/TestBlasCaxpyPositive.Sweep/13",
+        "Generalized/TestBlasCaxpyPositive.Sweep/14",
+        "Generalized/TestBlasCaxpyPositive.Sweep/15",
+        "Generalized/TestBlasCaxpyPositive.Sweep/16",
+        "Generalized/TestBlasCaxpyPositive.Sweep/17",
+        "Generalized/TestBlasCaxpyPositive.Sweep/18",
+        "Generalized/TestBlasCaxpyPositive.Sweep/19"
+      ]
     },
     "cgemm": {
-      "paths": ["ops/blas/cgemm", "core/blas/cgemm.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCgemmPositive"],
-      "st_test": "TestBlasCgemmPositive.CgemmGolden",
-      "examples": ["A2/BLAS/cgemm/example_cgemm.cpp"]
+      "paths": [
+        "ops/blas/cgemm",
+        "core/blas/cgemm.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCgemmPositive"
+      ],
+      "examples": [
+        "A2/BLAS/cgemm/example_cgemm.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCgemmPositive.CgemmGolden",
+        "Generalized/TestBlasCgemmPositive.Sweep/0",
+        "Generalized/TestBlasCgemmPositive.Sweep/1",
+        "Generalized/TestBlasCgemmPositive.Sweep/2",
+        "Generalized/TestBlasCgemmPositive.Sweep/3",
+        "Generalized/TestBlasCgemmPositive.Sweep/4",
+        "Generalized/TestBlasCgemmPositive.Sweep/5",
+        "Generalized/TestBlasCgemmPositive.Sweep/6",
+        "Generalized/TestBlasCgemmPositive.Sweep/7",
+        "Generalized/TestBlasCgemmPositive.Sweep/8",
+        "Generalized/TestBlasCgemmPositive.Sweep/9",
+        "Generalized/TestBlasCgemmPositive.Sweep/10",
+        "Generalized/TestBlasCgemmPositive.Sweep/11",
+        "Generalized/TestBlasCgemmPositive.Sweep/12",
+        "Generalized/TestBlasCgemmPositive.Sweep/13",
+        "Generalized/TestBlasCgemmPositive.Sweep/14",
+        "Generalized/TestBlasCgemmPositive.Sweep/15",
+        "Generalized/TestBlasCgemmPositive.Sweep/16",
+        "Generalized/TestBlasCgemmPositive.Sweep/17",
+        "Generalized/TestBlasCgemmPositive.Sweep/18",
+        "Generalized/TestBlasCgemmPositive.Sweep/19"
+      ]
     },
     "cgemm_batched": {
-      "paths": ["ops/blas/cgemm_batched", "core/blas/gemm_batched.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCgemmBatchedPositive"],
-      "st_test": "TestBlasCgemmBatchedPositive.CgemmBatchedGolden",
-      "examples": ["A2/BLAS/cgemm_batched/example_cgemm_batched.cpp"]
+      "paths": [
+        "ops/blas/cgemm_batched",
+        "core/blas/gemm_batched.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCgemmBatchedPositive"
+      ],
+      "examples": [
+        "A2/BLAS/cgemm_batched/example_cgemm_batched.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCgemmBatchedPositive.CgemmBatchedGolden",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/0",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/1",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/2",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/3",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/4",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/5",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/6",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/7",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/8",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/9",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/10",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/11",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/12",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/13",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/14",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/15",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/16",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/17",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/18",
+        "Generalized/TestBlasCgemmBatchedPositive.Sweep/19"
+      ]
     },
     "hcgemm_batched": {
-      "paths": ["ops/blas/hcgemm_batched", "core/blas/gemm_batched.cpp", "tests/st/test_half_blas_st.cpp"],
-      "ut_suites": ["TestBlasHcgemmBatchedPositive"],
-      "st_test": "TestBlasHcgemmBatchedPositive.HcgemmBatchedGolden",
-      "examples": ["A2/BLAS/hcgemm_batched/example_hcgemm_batched.cpp"]
+      "paths": [
+        "ops/blas/hcgemm_batched",
+        "core/blas/gemm_batched.cpp",
+        "tests/st/test_half_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasHcgemmBatchedPositive"
+      ],
+      "examples": [
+        "A2/BLAS/hcgemm_batched/example_hcgemm_batched.cpp"
+      ],
+      "st_tests": [
+        "TestBlasHcgemmBatchedPositive.HcgemmBatchedGolden",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/0",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/1",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/2",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/3",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/4",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/5",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/6",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/7",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/8",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/9",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/10",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/11",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/12",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/13",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/14",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/15",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/16",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/17",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/18",
+        "Generalized/TestBlasHcgemmBatchedPositive.Sweep/19"
+      ]
     },
     "cgemv": {
-      "paths": ["ops/blas/cgemv", "core/blas/cgemv.cpp", "tests/ut/unittest/blas/cgemv"],
-      "ut_suites": ["TestBlasCgemvTrans"],
-      "st_test": "TestBlasCgemvTrans.OpNGreaterThan64Golden",
-      "examples": ["A2/BLAS/cgemv/example_cgemv.cpp"]
+      "paths": [
+        "ops/blas/cgemv",
+        "core/blas/cgemv.cpp",
+        "tests/ut/unittest/blas/cgemv"
+      ],
+      "ut_suites": [
+        "TestBlasCgemvTrans"
+      ],
+      "examples": [
+        "A2/BLAS/cgemv/example_cgemv.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCgemvTrans.OpNGreaterThan64Golden",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/0",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/1",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/2",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/3",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/4",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/5",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/6",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/7",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/8",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/9",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/10",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/11",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/12",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/13",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/14",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/15",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/16",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/17",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/18",
+        "Generalized/TestBlasCgemvTrans.SweepOpN/19",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/0",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/1",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/2",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/3",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/4",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/5",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/6",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/7",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/8",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/9",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/10",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/11",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/12",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/13",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/14",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/15",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/16",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/17",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/18",
+        "Generalized/TestBlasCgemvTrans.SweepOpT/19"
+      ]
     },
     "cgemv_batched": {
-      "paths": ["ops/blas/cgemv_batched", "core/blas/cgemv_batched.cpp", "tests/ut/unittest/blas/cgemv_batched"],
-      "ut_suites": ["TestBlasCgemvBatchedTrans"],
-      "st_test": "TestBlasCgemvBatchedTrans.NonTransM12N6",
-      "examples": ["A2/BLAS/cgemv_batched/example_cgemv_batched.cpp"]
+      "paths": [
+        "ops/blas/cgemv_batched",
+        "core/blas/cgemv_batched.cpp",
+        "tests/ut/unittest/blas/cgemv_batched"
+      ],
+      "ut_suites": [
+        "TestBlasCgemvBatchedTrans"
+      ],
+      "examples": [
+        "A2/BLAS/cgemv_batched/example_cgemv_batched.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCgemvBatchedTrans.NonTransM12N6",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/0",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/1",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/2",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/3",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/4",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/5",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/6",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/7",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/8",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/9",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/10",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/11",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/12",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/13",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/14",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/15",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/16",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/17",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/18",
+        "Generalized/TestBlasCgemvBatchedTrans.SweepNonTrans/19"
+      ]
     },
     "hcgemv_batched": {
-      "paths": ["core/blas/cgemv_batched.cpp", "tests/st/test_half_blas_st.cpp"],
-      "ut_suites": ["TestBlasHcgemvBatchedPositive"],
-      "st_test": "TestBlasHcgemvBatchedPositive.HcgemvBatchedGolden",
-      "examples": ["A2/BLAS/hcgemv_batched/example_hcgemv_batched.cpp"]
+      "paths": [
+        "core/blas/cgemv_batched.cpp",
+        "tests/st/test_half_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasHcgemvBatchedPositive"
+      ],
+      "examples": [
+        "A2/BLAS/hcgemv_batched/example_hcgemv_batched.cpp"
+      ],
+      "st_tests": [
+        "TestBlasHcgemvBatchedPositive.HcgemvBatchedGolden",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/0",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/1",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/2",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/3",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/4",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/5",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/6",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/7",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/8",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/9",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/10",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/11",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/12",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/13",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/14",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/15",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/16",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/17",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/18",
+        "Generalized/TestBlasHcgemvBatchedPositive.Sweep/19"
+      ]
     },
     "cgerc": {
-      "paths": ["ops/blas/cgerc", "core/blas/cgerc.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCgercPositive"],
-      "st_test": "TestBlasCgercPositive.CgercGolden",
-      "examples": ["A2/BLAS/cgerc/example_cgerc.cpp"]
+      "paths": [
+        "ops/blas/cgerc",
+        "core/blas/cgerc.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCgercPositive"
+      ],
+      "examples": [
+        "A2/BLAS/cgerc/example_cgerc.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCgercPositive.CgercGolden",
+        "Generalized/TestBlasCgercPositive.Sweep/0",
+        "Generalized/TestBlasCgercPositive.Sweep/1",
+        "Generalized/TestBlasCgercPositive.Sweep/2",
+        "Generalized/TestBlasCgercPositive.Sweep/3",
+        "Generalized/TestBlasCgercPositive.Sweep/4",
+        "Generalized/TestBlasCgercPositive.Sweep/5",
+        "Generalized/TestBlasCgercPositive.Sweep/6",
+        "Generalized/TestBlasCgercPositive.Sweep/7",
+        "Generalized/TestBlasCgercPositive.Sweep/8",
+        "Generalized/TestBlasCgercPositive.Sweep/9",
+        "Generalized/TestBlasCgercPositive.Sweep/10",
+        "Generalized/TestBlasCgercPositive.Sweep/11",
+        "Generalized/TestBlasCgercPositive.Sweep/12",
+        "Generalized/TestBlasCgercPositive.Sweep/13",
+        "Generalized/TestBlasCgercPositive.Sweep/14",
+        "Generalized/TestBlasCgercPositive.Sweep/15",
+        "Generalized/TestBlasCgercPositive.Sweep/16",
+        "Generalized/TestBlasCgercPositive.Sweep/17",
+        "Generalized/TestBlasCgercPositive.Sweep/18",
+        "Generalized/TestBlasCgercPositive.Sweep/19"
+      ]
     },
     "cmatinv_batched": {
-      "paths": ["ops/blas/cmatinv_batched", "ops/blas/cgetri_batched", "core/blas/cmatinv_batched.cpp", "tests/ut/unittest/blas/cmatinv_batched"],
-      "ut_suites": ["TestBlasCmatinvBatchedPositive", "TestBlasCmatinvBatchedNegative"],
-      "st_test": "TestBlasCmatinvBatchedPositive.InverseResidual",
-      "examples": []
+      "paths": [
+        "ops/blas/cmatinv_batched",
+        "ops/blas/cgetri_batched",
+        "core/blas/cmatinv_batched.cpp",
+        "tests/ut/unittest/blas/cmatinv_batched",
+        "tests/st/test_cmatinv_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCmatinvBatchedPositive",
+        "TestBlasCmatinvBatchedNegative"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestBlasCmatinvBatchedPositive.InverseResidual",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/0",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/1",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/2",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/3",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/4",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/5",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/6",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/7",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/8",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/9",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/10",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/11",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/12",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/13",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/14",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/15",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/16",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/17",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/18",
+        "Generalized/TestBlasCmatinvBatchedPositive.Sweep/19"
+      ]
+    },
+    "hcmatinv_batched": {
+      "paths": [
+        "ops/blas/cmatinv_batched",
+        "ops/blas/cgetri_batched",
+        "core/blas/cmatinv_batched.cpp",
+        "tests/ut/unittest/blas/cmatinv_batched",
+        "tests/st/test_cmatinv_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCmatinvBatchedPositive",
+        "TestBlasCmatinvBatchedNegative"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestBlasCmatinvBatchedPositive.InverseComplex32Residual",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/0",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/1",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/2",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/3",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/4",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/5",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/6",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/7",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/8",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/9",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/10",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/11",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/12",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/13",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/14",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/15",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/16",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/17",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/18",
+        "HalfInv/TestBlasCmatinvBatchedPositive.HalfSweep/19"
+      ]
     },
     "colwise_mul": {
-      "paths": ["ops/blas/colwise_mul", "core/blas/colwise_mul.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasColwiseMulPositive"],
-      "st_test": "TestBlasColwiseMulPositive.ColwiseMulGolden",
-      "examples": ["A2/BLAS/colwise_mul/example_colwise_mul.cpp"]
+      "paths": [
+        "ops/blas/colwise_mul",
+        "core/blas/colwise_mul.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasColwiseMulPositive"
+      ],
+      "examples": [
+        "A2/BLAS/colwise_mul/example_colwise_mul.cpp"
+      ],
+      "st_tests": [
+        "TestBlasColwiseMulPositive.ColwiseMulGolden",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/0",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/1",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/2",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/3",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/4",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/5",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/6",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/7",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/8",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/9",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/10",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/11",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/12",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/13",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/14",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/15",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/16",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/17",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/18",
+        "Generalized/TestBlasColwiseMulPositive.Sweep/19"
+      ]
     },
     "complex_mat_dot": {
-      "paths": ["ops/blas/complex_mat_dot", "core/blas/complex_mat_dot.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasComplexMatDotPositive"],
-      "st_test": "TestBlasComplexMatDotPositive.ComplexMatDotGolden",
-      "examples": ["A2/BLAS/complex_mat_dot/example_complex_mat_dot.cpp"]
+      "paths": [
+        "ops/blas/complex_mat_dot",
+        "core/blas/complex_mat_dot.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasComplexMatDotPositive"
+      ],
+      "examples": [
+        "A2/BLAS/complex_mat_dot/example_complex_mat_dot.cpp"
+      ],
+      "st_tests": [
+        "TestBlasComplexMatDotPositive.ComplexMatDotGolden",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/0",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/1",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/2",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/3",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/4",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/5",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/6",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/7",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/8",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/9",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/10",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/11",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/12",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/13",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/14",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/15",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/16",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/17",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/18",
+        "Generalized/TestBlasComplexMatDotPositive.Sweep/19"
+      ]
     },
     "scopy": {
-      "paths": ["ops/blas/copy", "core/blas/copy.cpp", "tests/ut/unittest/blas/scopy"],
-      "ut_suites": ["TestBlasScopy"],
-      "st_test": "TestBlasScopy.TestScopyCase0",
-      "examples": ["A2/BLAS/copy/example_scopy.cpp"]
+      "paths": [
+        "ops/blas/copy",
+        "core/blas/copy.cpp",
+        "tests/ut/unittest/blas/scopy"
+      ],
+      "ut_suites": [
+        "TestBlasScopy"
+      ],
+      "examples": [
+        "A2/BLAS/copy/example_scopy.cpp"
+      ],
+      "st_tests": [
+        "TestBlasScopy.TestScopyCase0",
+        "Generalized/TestBlasScopy.Sweep/0",
+        "Generalized/TestBlasScopy.Sweep/1",
+        "Generalized/TestBlasScopy.Sweep/2",
+        "Generalized/TestBlasScopy.Sweep/3",
+        "Generalized/TestBlasScopy.Sweep/4",
+        "Generalized/TestBlasScopy.Sweep/5",
+        "Generalized/TestBlasScopy.Sweep/6",
+        "Generalized/TestBlasScopy.Sweep/7",
+        "Generalized/TestBlasScopy.Sweep/8",
+        "Generalized/TestBlasScopy.Sweep/9",
+        "Generalized/TestBlasScopy.Sweep/10",
+        "Generalized/TestBlasScopy.Sweep/11",
+        "Generalized/TestBlasScopy.Sweep/12",
+        "Generalized/TestBlasScopy.Sweep/13",
+        "Generalized/TestBlasScopy.Sweep/14",
+        "Generalized/TestBlasScopy.Sweep/15",
+        "Generalized/TestBlasScopy.Sweep/16",
+        "Generalized/TestBlasScopy.Sweep/17",
+        "Generalized/TestBlasScopy.Sweep/18",
+        "Generalized/TestBlasScopy.Sweep/19"
+      ]
     },
     "ccopy": {
-      "paths": ["ops/blas/copy", "core/blas/copy.cpp", "tests/ut/unittest/blas/ccopy"],
-      "ut_suites": ["TestBlasCcopy"],
-      "st_test": "TestBlasCcopy.TestCcopyCase0",
-      "examples": ["A2/BLAS/copy/example_ccopy.cpp"]
+      "paths": [
+        "ops/blas/copy",
+        "core/blas/copy.cpp",
+        "tests/ut/unittest/blas/ccopy"
+      ],
+      "ut_suites": [
+        "TestBlasCcopy"
+      ],
+      "examples": [
+        "A2/BLAS/copy/example_ccopy.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCcopy.TestCcopyCase0",
+        "Generalized/TestBlasCcopy.Sweep/0",
+        "Generalized/TestBlasCcopy.Sweep/1",
+        "Generalized/TestBlasCcopy.Sweep/2",
+        "Generalized/TestBlasCcopy.Sweep/3",
+        "Generalized/TestBlasCcopy.Sweep/4",
+        "Generalized/TestBlasCcopy.Sweep/5",
+        "Generalized/TestBlasCcopy.Sweep/6",
+        "Generalized/TestBlasCcopy.Sweep/7",
+        "Generalized/TestBlasCcopy.Sweep/8",
+        "Generalized/TestBlasCcopy.Sweep/9",
+        "Generalized/TestBlasCcopy.Sweep/10",
+        "Generalized/TestBlasCcopy.Sweep/11",
+        "Generalized/TestBlasCcopy.Sweep/12",
+        "Generalized/TestBlasCcopy.Sweep/13",
+        "Generalized/TestBlasCcopy.Sweep/14",
+        "Generalized/TestBlasCcopy.Sweep/15",
+        "Generalized/TestBlasCcopy.Sweep/16",
+        "Generalized/TestBlasCcopy.Sweep/17",
+        "Generalized/TestBlasCcopy.Sweep/18",
+        "Generalized/TestBlasCcopy.Sweep/19"
+      ]
     },
     "ctrmv": {
-      "paths": ["ops/blas/ctrmv", "core/blas/ctrmv.cpp", "tests/ut/unittest/blas/ctrmv"],
-      "ut_suites": ["TestBlasCtrmvPositive", "TestBlasCtrmvEnumGuard", "TestBlasCtrmvPlanGuard"],
-      "st_test": "TestBlasCtrmvPositive.TriangularGolden",
-      "examples": ["A2/BLAS/ctrmv/example_ctrmv.cpp"]
+      "paths": [
+        "ops/blas/ctrmv",
+        "core/blas/ctrmv.cpp",
+        "tests/ut/unittest/blas/ctrmv"
+      ],
+      "ut_suites": [
+        "TestBlasCtrmvPositive",
+        "TestBlasCtrmvEnumGuard",
+        "TestBlasCtrmvPlanGuard"
+      ],
+      "examples": [
+        "A2/BLAS/ctrmv/example_ctrmv.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCtrmvPositive.TriangularGolden",
+        "Generalized/TestBlasCtrmvPositive.Sweep/0",
+        "Generalized/TestBlasCtrmvPositive.Sweep/1",
+        "Generalized/TestBlasCtrmvPositive.Sweep/2",
+        "Generalized/TestBlasCtrmvPositive.Sweep/3",
+        "Generalized/TestBlasCtrmvPositive.Sweep/4",
+        "Generalized/TestBlasCtrmvPositive.Sweep/5",
+        "Generalized/TestBlasCtrmvPositive.Sweep/6",
+        "Generalized/TestBlasCtrmvPositive.Sweep/7",
+        "Generalized/TestBlasCtrmvPositive.Sweep/8",
+        "Generalized/TestBlasCtrmvPositive.Sweep/9",
+        "Generalized/TestBlasCtrmvPositive.Sweep/10",
+        "Generalized/TestBlasCtrmvPositive.Sweep/11",
+        "Generalized/TestBlasCtrmvPositive.Sweep/12",
+        "Generalized/TestBlasCtrmvPositive.Sweep/13",
+        "Generalized/TestBlasCtrmvPositive.Sweep/14",
+        "Generalized/TestBlasCtrmvPositive.Sweep/15",
+        "Generalized/TestBlasCtrmvPositive.Sweep/16",
+        "Generalized/TestBlasCtrmvPositive.Sweep/17",
+        "Generalized/TestBlasCtrmvPositive.Sweep/18",
+        "Generalized/TestBlasCtrmvPositive.Sweep/19"
+      ]
     },
     "sdot": {
-      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/sdot"],
-      "ut_suites": ["TestBlasSdot"],
-      "st_test": "TestBlasSdot.TestSdotCase0",
-      "examples": ["A2/BLAS/dot/example_sdot.cpp"]
+      "paths": [
+        "ops/blas/dot",
+        "core/blas/dot.cpp",
+        "tests/ut/unittest/blas/sdot"
+      ],
+      "ut_suites": [
+        "TestBlasSdot"
+      ],
+      "examples": [
+        "A2/BLAS/dot/example_sdot.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSdot.TestSdotCase0",
+        "Generalized/TestBlasSdot.Sweep/0",
+        "Generalized/TestBlasSdot.Sweep/1",
+        "Generalized/TestBlasSdot.Sweep/2",
+        "Generalized/TestBlasSdot.Sweep/3",
+        "Generalized/TestBlasSdot.Sweep/4",
+        "Generalized/TestBlasSdot.Sweep/5",
+        "Generalized/TestBlasSdot.Sweep/6",
+        "Generalized/TestBlasSdot.Sweep/7",
+        "Generalized/TestBlasSdot.Sweep/8",
+        "Generalized/TestBlasSdot.Sweep/9",
+        "Generalized/TestBlasSdot.Sweep/10",
+        "Generalized/TestBlasSdot.Sweep/11",
+        "Generalized/TestBlasSdot.Sweep/12",
+        "Generalized/TestBlasSdot.Sweep/13",
+        "Generalized/TestBlasSdot.Sweep/14",
+        "Generalized/TestBlasSdot.Sweep/15",
+        "Generalized/TestBlasSdot.Sweep/16",
+        "Generalized/TestBlasSdot.Sweep/17",
+        "Generalized/TestBlasSdot.Sweep/18",
+        "Generalized/TestBlasSdot.Sweep/19"
+      ]
     },
     "cdotu": {
-      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/cdotu"],
-      "ut_suites": ["TestBlasCdotu"],
-      "st_test": "TestBlasCdotu.TestCdotuCase0",
-      "examples": ["A2/BLAS/dot/example_cdotu.cpp"]
+      "paths": [
+        "ops/blas/dot",
+        "core/blas/dot.cpp",
+        "tests/ut/unittest/blas/cdotu"
+      ],
+      "ut_suites": [
+        "TestBlasCdotu"
+      ],
+      "examples": [
+        "A2/BLAS/dot/example_cdotu.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCdotu.TestCdotuCase0",
+        "Generalized/TestBlasCdotu.Sweep/0",
+        "Generalized/TestBlasCdotu.Sweep/1",
+        "Generalized/TestBlasCdotu.Sweep/2",
+        "Generalized/TestBlasCdotu.Sweep/3",
+        "Generalized/TestBlasCdotu.Sweep/4",
+        "Generalized/TestBlasCdotu.Sweep/5",
+        "Generalized/TestBlasCdotu.Sweep/6",
+        "Generalized/TestBlasCdotu.Sweep/7",
+        "Generalized/TestBlasCdotu.Sweep/8",
+        "Generalized/TestBlasCdotu.Sweep/9",
+        "Generalized/TestBlasCdotu.Sweep/10",
+        "Generalized/TestBlasCdotu.Sweep/11",
+        "Generalized/TestBlasCdotu.Sweep/12",
+        "Generalized/TestBlasCdotu.Sweep/13",
+        "Generalized/TestBlasCdotu.Sweep/14",
+        "Generalized/TestBlasCdotu.Sweep/15",
+        "Generalized/TestBlasCdotu.Sweep/16",
+        "Generalized/TestBlasCdotu.Sweep/17",
+        "Generalized/TestBlasCdotu.Sweep/18",
+        "Generalized/TestBlasCdotu.Sweep/19"
+      ]
     },
     "cdotc": {
-      "paths": ["ops/blas/dot", "core/blas/dot.cpp", "tests/ut/unittest/blas/cdotc"],
-      "ut_suites": ["TestBlasCdotc"],
-      "st_test": "TestBlasCdotc.TestCdotcCase0",
-      "examples": ["A2/BLAS/dot/example_cdotc.cpp"]
+      "paths": [
+        "ops/blas/dot",
+        "core/blas/dot.cpp",
+        "tests/ut/unittest/blas/cdotc"
+      ],
+      "ut_suites": [
+        "TestBlasCdotc"
+      ],
+      "examples": [
+        "A2/BLAS/dot/example_cdotc.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCdotc.TestCdotcCase0",
+        "Generalized/TestBlasCdotc.Sweep/0",
+        "Generalized/TestBlasCdotc.Sweep/1",
+        "Generalized/TestBlasCdotc.Sweep/2",
+        "Generalized/TestBlasCdotc.Sweep/3",
+        "Generalized/TestBlasCdotc.Sweep/4",
+        "Generalized/TestBlasCdotc.Sweep/5",
+        "Generalized/TestBlasCdotc.Sweep/6",
+        "Generalized/TestBlasCdotc.Sweep/7",
+        "Generalized/TestBlasCdotc.Sweep/8",
+        "Generalized/TestBlasCdotc.Sweep/9",
+        "Generalized/TestBlasCdotc.Sweep/10",
+        "Generalized/TestBlasCdotc.Sweep/11",
+        "Generalized/TestBlasCdotc.Sweep/12",
+        "Generalized/TestBlasCdotc.Sweep/13",
+        "Generalized/TestBlasCdotc.Sweep/14",
+        "Generalized/TestBlasCdotc.Sweep/15",
+        "Generalized/TestBlasCdotc.Sweep/16",
+        "Generalized/TestBlasCdotc.Sweep/17",
+        "Generalized/TestBlasCdotc.Sweep/18",
+        "Generalized/TestBlasCdotc.Sweep/19"
+      ]
     },
     "isamax": {
-      "paths": ["ops/blas/iamax", "core/blas/iamax.cpp", "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"],
-      "ut_suites": ["TestBlasIamaxFunc"],
-      "st_test": "TestBlasIamaxFunc.IsamaxArgmaxBasic",
-      "examples": ["A2/BLAS/iamax/example_isamax.cpp"]
+      "paths": [
+        "ops/blas/iamax",
+        "core/blas/iamax.cpp",
+        "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasIamaxFunc"
+      ],
+      "examples": [
+        "A2/BLAS/iamax/example_isamax.cpp"
+      ],
+      "st_tests": [
+        "TestBlasIamaxFunc.IsamaxArgmaxBasic",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/0",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/1",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/2",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/3",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/4",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/5",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/6",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/7",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/8",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/9",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/10",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/11",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/12",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/13",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/14",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/15",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/16",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/17",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/18",
+        "Generalized/TestBlasIamaxFunc.IsamaxSweep/19"
+      ]
     },
     "icamax": {
-      "paths": ["ops/blas/iamax", "core/blas/iamax.cpp", "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"],
-      "ut_suites": ["TestBlasIamaxFunc"],
-      "st_test": "TestBlasIamaxFunc.IcamaxArgmaxBasic",
-      "examples": ["A2/BLAS/iamax/example_icamax.cpp"]
+      "paths": [
+        "ops/blas/iamax",
+        "core/blas/iamax.cpp",
+        "tests/ut/unittest/blas/negativedim/test_blas_iamax_stride.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasIamaxFunc"
+      ],
+      "examples": [
+        "A2/BLAS/iamax/example_icamax.cpp"
+      ],
+      "st_tests": [
+        "TestBlasIamaxFunc.IcamaxArgmaxBasic",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/0",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/1",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/2",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/3",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/4",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/5",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/6",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/7",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/8",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/9",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/10",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/11",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/12",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/13",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/14",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/15",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/16",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/17",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/18",
+        "Generalized/TestBlasIamaxFunc.IcamaxSweep/19"
+      ]
     },
     "snrm2": {
-      "paths": ["ops/blas/nrm2", "core/blas/nrm2.cpp", "tests/ut/unittest/blas/snrm2"],
-      "ut_suites": ["TestBlasSnrm2"],
-      "st_test": "TestBlasSnrm2.TestSnrm2Case0",
-      "examples": ["A2/BLAS/nrm2/example_snrm2.cpp"]
+      "paths": [
+        "ops/blas/nrm2",
+        "core/blas/nrm2.cpp",
+        "tests/ut/unittest/blas/snrm2"
+      ],
+      "ut_suites": [
+        "TestBlasSnrm2"
+      ],
+      "examples": [
+        "A2/BLAS/nrm2/example_snrm2.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSnrm2.TestSnrm2Case0",
+        "Generalized/TestBlasSnrm2.Sweep/0",
+        "Generalized/TestBlasSnrm2.Sweep/1",
+        "Generalized/TestBlasSnrm2.Sweep/2",
+        "Generalized/TestBlasSnrm2.Sweep/3",
+        "Generalized/TestBlasSnrm2.Sweep/4",
+        "Generalized/TestBlasSnrm2.Sweep/5",
+        "Generalized/TestBlasSnrm2.Sweep/6",
+        "Generalized/TestBlasSnrm2.Sweep/7",
+        "Generalized/TestBlasSnrm2.Sweep/8",
+        "Generalized/TestBlasSnrm2.Sweep/9",
+        "Generalized/TestBlasSnrm2.Sweep/10",
+        "Generalized/TestBlasSnrm2.Sweep/11",
+        "Generalized/TestBlasSnrm2.Sweep/12",
+        "Generalized/TestBlasSnrm2.Sweep/13",
+        "Generalized/TestBlasSnrm2.Sweep/14",
+        "Generalized/TestBlasSnrm2.Sweep/15",
+        "Generalized/TestBlasSnrm2.Sweep/16",
+        "Generalized/TestBlasSnrm2.Sweep/17",
+        "Generalized/TestBlasSnrm2.Sweep/18",
+        "Generalized/TestBlasSnrm2.Sweep/19"
+      ]
     },
     "scnrm2": {
-      "paths": ["ops/blas/nrm2", "core/blas/nrm2.cpp", "tests/ut/unittest/blas/scnrm2"],
-      "ut_suites": ["TestBlasScnrm2"],
-      "st_test": "TestBlasScnrm2.TestScnrm2Case0",
-      "examples": ["A2/BLAS/nrm2/example_scnrm2.cpp"]
+      "paths": [
+        "ops/blas/nrm2",
+        "core/blas/nrm2.cpp",
+        "tests/ut/unittest/blas/scnrm2"
+      ],
+      "ut_suites": [
+        "TestBlasScnrm2"
+      ],
+      "examples": [
+        "A2/BLAS/nrm2/example_scnrm2.cpp"
+      ],
+      "st_tests": [
+        "TestBlasScnrm2.TestScnrm2Case0",
+        "Generalized/TestBlasScnrm2.Sweep/0",
+        "Generalized/TestBlasScnrm2.Sweep/1",
+        "Generalized/TestBlasScnrm2.Sweep/2",
+        "Generalized/TestBlasScnrm2.Sweep/3",
+        "Generalized/TestBlasScnrm2.Sweep/4",
+        "Generalized/TestBlasScnrm2.Sweep/5",
+        "Generalized/TestBlasScnrm2.Sweep/6",
+        "Generalized/TestBlasScnrm2.Sweep/7",
+        "Generalized/TestBlasScnrm2.Sweep/8",
+        "Generalized/TestBlasScnrm2.Sweep/9",
+        "Generalized/TestBlasScnrm2.Sweep/10",
+        "Generalized/TestBlasScnrm2.Sweep/11",
+        "Generalized/TestBlasScnrm2.Sweep/12",
+        "Generalized/TestBlasScnrm2.Sweep/13",
+        "Generalized/TestBlasScnrm2.Sweep/14",
+        "Generalized/TestBlasScnrm2.Sweep/15",
+        "Generalized/TestBlasScnrm2.Sweep/16",
+        "Generalized/TestBlasScnrm2.Sweep/17",
+        "Generalized/TestBlasScnrm2.Sweep/18",
+        "Generalized/TestBlasScnrm2.Sweep/19"
+      ]
     },
     "csrot": {
-      "paths": ["ops/blas/rot", "core/blas/rot.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasCsrotPositive"],
-      "st_test": "TestBlasCsrotPositive.CsrotGolden",
-      "examples": ["A2/BLAS/csrot/example_csrot.cpp"]
+      "paths": [
+        "ops/blas/rot",
+        "core/blas/rot.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasCsrotPositive"
+      ],
+      "examples": [
+        "A2/BLAS/csrot/example_csrot.cpp"
+      ],
+      "st_tests": [
+        "TestBlasCsrotPositive.CsrotGolden",
+        "Generalized/TestBlasCsrotPositive.Sweep/0",
+        "Generalized/TestBlasCsrotPositive.Sweep/1",
+        "Generalized/TestBlasCsrotPositive.Sweep/2",
+        "Generalized/TestBlasCsrotPositive.Sweep/3",
+        "Generalized/TestBlasCsrotPositive.Sweep/4",
+        "Generalized/TestBlasCsrotPositive.Sweep/5",
+        "Generalized/TestBlasCsrotPositive.Sweep/6",
+        "Generalized/TestBlasCsrotPositive.Sweep/7",
+        "Generalized/TestBlasCsrotPositive.Sweep/8",
+        "Generalized/TestBlasCsrotPositive.Sweep/9",
+        "Generalized/TestBlasCsrotPositive.Sweep/10",
+        "Generalized/TestBlasCsrotPositive.Sweep/11",
+        "Generalized/TestBlasCsrotPositive.Sweep/12",
+        "Generalized/TestBlasCsrotPositive.Sweep/13",
+        "Generalized/TestBlasCsrotPositive.Sweep/14",
+        "Generalized/TestBlasCsrotPositive.Sweep/15",
+        "Generalized/TestBlasCsrotPositive.Sweep/16",
+        "Generalized/TestBlasCsrotPositive.Sweep/17",
+        "Generalized/TestBlasCsrotPositive.Sweep/18",
+        "Generalized/TestBlasCsrotPositive.Sweep/19"
+      ]
     },
     "smatinv_batched": {
-      "paths": ["ops/blas/smatinv_batched", "ops/blas/sgetri_batched", "core/blas/smatinv_batched.cpp", "tests/ut/unittest/blas/smatinv_batched"],
-      "ut_suites": ["TestBlasSmatinvBatchedPositive", "TestBlasSmatinvBatchedNegative"],
-      "st_test": "TestBlasSmatinvBatchedPositive.InverseF32RandomN64",
-      "examples": ["A2/BLAS/smatinv_batched/example_smatinv_batched.cpp"]
+      "paths": [
+        "ops/blas/smatinv_batched",
+        "ops/blas/sgetri_batched",
+        "core/blas/smatinv_batched.cpp",
+        "tests/ut/unittest/blas/smatinv_batched",
+        "tests/st/test_cmatinv_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasSmatinvBatchedPositive",
+        "TestBlasSmatinvBatchedNegative"
+      ],
+      "examples": [
+        "A2/BLAS/smatinv_batched/example_smatinv_batched.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSmatinvBatchedPositive.InverseF32RandomN64",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/0",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/1",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/2",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/3",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/4",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/5",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/6",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/7",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/8",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/9",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/10",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/11",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/12",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/13",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/14",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/15",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/16",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/17",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/18",
+        "Generalized/TestBlasSmatinvBatchedPositive.Sweep/19"
+      ]
+    },
+    "hsmatinv_batched": {
+      "paths": [
+        "ops/blas/smatinv_batched",
+        "core/blas/smatinv_batched.cpp",
+        "tests/ut/unittest/blas/smatinv_batched",
+        "tests/st/test_cmatinv_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasSmatinvBatchedPositive",
+        "TestBlasSmatinvBatchedNegative"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestBlasSmatinvBatchedPositive.InverseFloat16Residual",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/0",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/1",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/2",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/3",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/4",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/5",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/6",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/7",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/8",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/9",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/10",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/11",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/12",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/13",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/14",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/15",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/16",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/17",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/18",
+        "HalfInv/TestBlasSmatinvBatchedPositive.HalfSweep/19"
+      ]
     },
     "ssyr": {
-      "paths": ["ops/blas/ssyr", "core/blas/ssyr.cpp", "tests/ut/unittest/blas/ssyr"],
-      "ut_suites": ["TestBlasSsyr"],
-      "st_test": "TestBlasSsyr.TestSsyrLower",
-      "examples": ["A2/BLAS/ssyr/example_ssyr.cpp"]
+      "paths": [
+        "ops/blas/ssyr",
+        "core/blas/ssyr.cpp",
+        "tests/ut/unittest/blas/ssyr"
+      ],
+      "ut_suites": [
+        "TestBlasSsyr"
+      ],
+      "examples": [
+        "A2/BLAS/ssyr/example_ssyr.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSsyr.TestSsyrLower",
+        "Generalized/TestBlasSsyr.Sweep/0",
+        "Generalized/TestBlasSsyr.Sweep/1",
+        "Generalized/TestBlasSsyr.Sweep/2",
+        "Generalized/TestBlasSsyr.Sweep/3",
+        "Generalized/TestBlasSsyr.Sweep/4",
+        "Generalized/TestBlasSsyr.Sweep/5",
+        "Generalized/TestBlasSsyr.Sweep/6",
+        "Generalized/TestBlasSsyr.Sweep/7",
+        "Generalized/TestBlasSsyr.Sweep/8",
+        "Generalized/TestBlasSsyr.Sweep/9",
+        "Generalized/TestBlasSsyr.Sweep/10",
+        "Generalized/TestBlasSsyr.Sweep/11",
+        "Generalized/TestBlasSsyr.Sweep/12",
+        "Generalized/TestBlasSsyr.Sweep/13",
+        "Generalized/TestBlasSsyr.Sweep/14",
+        "Generalized/TestBlasSsyr.Sweep/15",
+        "Generalized/TestBlasSsyr.Sweep/16",
+        "Generalized/TestBlasSsyr.Sweep/17",
+        "Generalized/TestBlasSsyr.Sweep/18",
+        "Generalized/TestBlasSsyr.Sweep/19"
+      ]
     },
     "ssyr2": {
-      "paths": ["ops/blas/ssyr2", "core/blas/ssyr2.cpp", "tests/ut/unittest/blas/ssyr2"],
-      "ut_suites": ["TestBlasSsyr2"],
-      "st_test": "TestBlasSsyr2.TestSsyr2Lower",
-      "examples": ["A2/BLAS/ssyr2/example_ssyr2.cpp"]
+      "paths": [
+        "ops/blas/ssyr2",
+        "core/blas/ssyr2.cpp",
+        "tests/ut/unittest/blas/ssyr2"
+      ],
+      "ut_suites": [
+        "TestBlasSsyr2"
+      ],
+      "examples": [
+        "A2/BLAS/ssyr2/example_ssyr2.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSsyr2.TestSsyr2Lower",
+        "Generalized/TestBlasSsyr2.Sweep/0",
+        "Generalized/TestBlasSsyr2.Sweep/1",
+        "Generalized/TestBlasSsyr2.Sweep/2",
+        "Generalized/TestBlasSsyr2.Sweep/3",
+        "Generalized/TestBlasSsyr2.Sweep/4",
+        "Generalized/TestBlasSsyr2.Sweep/5",
+        "Generalized/TestBlasSsyr2.Sweep/6",
+        "Generalized/TestBlasSsyr2.Sweep/7",
+        "Generalized/TestBlasSsyr2.Sweep/8",
+        "Generalized/TestBlasSsyr2.Sweep/9",
+        "Generalized/TestBlasSsyr2.Sweep/10",
+        "Generalized/TestBlasSsyr2.Sweep/11",
+        "Generalized/TestBlasSsyr2.Sweep/12",
+        "Generalized/TestBlasSsyr2.Sweep/13",
+        "Generalized/TestBlasSsyr2.Sweep/14",
+        "Generalized/TestBlasSsyr2.Sweep/15",
+        "Generalized/TestBlasSsyr2.Sweep/16",
+        "Generalized/TestBlasSsyr2.Sweep/17",
+        "Generalized/TestBlasSsyr2.Sweep/18",
+        "Generalized/TestBlasSsyr2.Sweep/19"
+      ]
     },
     "strmm": {
-      "paths": ["ops/blas/strmm", "core/blas/strmm.cpp", "tests/ut/unittest/blas/strmm"],
-      "ut_suites": ["TestBlasStrmmPositive", "TestBlasStrmmNegative"],
-      "st_test": "TestBlasStrmmPositive.TriUpperLeftPollutedLowerTriangle",
-      "examples": ["A2/BLAS/strmm/example_strmm.cpp"]
+      "paths": [
+        "ops/blas/strmm",
+        "core/blas/strmm.cpp",
+        "tests/ut/unittest/blas/strmm"
+      ],
+      "ut_suites": [
+        "TestBlasStrmmPositive",
+        "TestBlasStrmmNegative"
+      ],
+      "examples": [
+        "A2/BLAS/strmm/example_strmm.cpp"
+      ],
+      "st_tests": [
+        "TestBlasStrmmPositive.TriUpperLeftMultiTileM130",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/0",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/1",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/2",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/3",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/4",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/5",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/6",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/7",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/8",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/9",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/10",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/11",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/12",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/13",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/14",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/15",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/16",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/17",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/18",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftUpperNoTrans/19",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/0",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/1",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/2",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/3",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/4",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/5",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/6",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/7",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/8",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/9",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/10",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/11",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/12",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/13",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/14",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/15",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/16",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/17",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/18",
+        "Generalized/TestBlasStrmmPositive.SweepSideLeftLowerTrans/19"
+      ]
     },
     "strmv": {
-      "paths": ["ops/blas/strmv", "core/blas/strmv.cpp", "tests/ut/unittest/blas/strmv"],
-      "ut_suites": ["TestBlasStrmvPositive", "TestBlasStrmvNegative", "TestBlasStrmvEnumGuard", "TestBlasStrmvPlanGuard", "TestBlasStrmvShapeGuard"],
-      "st_test": "TestBlasStrmvPositive.TriangularGolden",
-      "examples": ["A2/BLAS/strmv/example_strmv.cpp"]
+      "paths": [
+        "ops/blas/strmv",
+        "core/blas/strmv.cpp",
+        "tests/ut/unittest/blas/strmv"
+      ],
+      "ut_suites": [
+        "TestBlasStrmvPositive",
+        "TestBlasStrmvNegative",
+        "TestBlasStrmvEnumGuard",
+        "TestBlasStrmvPlanGuard",
+        "TestBlasStrmvShapeGuard"
+      ],
+      "examples": [
+        "A2/BLAS/strmv/example_strmv.cpp"
+      ],
+      "st_tests": [
+        "TestBlasStrmvPositive.TriangularGolden",
+        "Generalized/TestBlasStrmvPositive.Sweep/0",
+        "Generalized/TestBlasStrmvPositive.Sweep/1",
+        "Generalized/TestBlasStrmvPositive.Sweep/2",
+        "Generalized/TestBlasStrmvPositive.Sweep/3",
+        "Generalized/TestBlasStrmvPositive.Sweep/4",
+        "Generalized/TestBlasStrmvPositive.Sweep/5",
+        "Generalized/TestBlasStrmvPositive.Sweep/6",
+        "Generalized/TestBlasStrmvPositive.Sweep/7",
+        "Generalized/TestBlasStrmvPositive.Sweep/8",
+        "Generalized/TestBlasStrmvPositive.Sweep/9",
+        "Generalized/TestBlasStrmvPositive.Sweep/10",
+        "Generalized/TestBlasStrmvPositive.Sweep/11",
+        "Generalized/TestBlasStrmvPositive.Sweep/12",
+        "Generalized/TestBlasStrmvPositive.Sweep/13",
+        "Generalized/TestBlasStrmvPositive.Sweep/14",
+        "Generalized/TestBlasStrmvPositive.Sweep/15",
+        "Generalized/TestBlasStrmvPositive.Sweep/16",
+        "Generalized/TestBlasStrmvPositive.Sweep/17",
+        "Generalized/TestBlasStrmvPositive.Sweep/18",
+        "Generalized/TestBlasStrmvPositive.Sweep/19"
+      ]
     },
     "sswap": {
-      "paths": ["ops/blas/swap", "core/blas/swap.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasSwapPositive"],
-      "st_test": "TestBlasSwapPositive.SswapGolden",
-      "examples": ["A2/BLAS/swap/example_sswap.cpp"]
+      "paths": [
+        "ops/blas/swap",
+        "core/blas/swap.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasSwapPositive"
+      ],
+      "examples": [
+        "A2/BLAS/swap/example_sswap.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSwapPositive.SswapGolden",
+        "Generalized/TestBlasSwapPositive.SswapSweep/0",
+        "Generalized/TestBlasSwapPositive.SswapSweep/1",
+        "Generalized/TestBlasSwapPositive.SswapSweep/2",
+        "Generalized/TestBlasSwapPositive.SswapSweep/3",
+        "Generalized/TestBlasSwapPositive.SswapSweep/4",
+        "Generalized/TestBlasSwapPositive.SswapSweep/5",
+        "Generalized/TestBlasSwapPositive.SswapSweep/6",
+        "Generalized/TestBlasSwapPositive.SswapSweep/7",
+        "Generalized/TestBlasSwapPositive.SswapSweep/8",
+        "Generalized/TestBlasSwapPositive.SswapSweep/9",
+        "Generalized/TestBlasSwapPositive.SswapSweep/10",
+        "Generalized/TestBlasSwapPositive.SswapSweep/11",
+        "Generalized/TestBlasSwapPositive.SswapSweep/12",
+        "Generalized/TestBlasSwapPositive.SswapSweep/13",
+        "Generalized/TestBlasSwapPositive.SswapSweep/14",
+        "Generalized/TestBlasSwapPositive.SswapSweep/15",
+        "Generalized/TestBlasSwapPositive.SswapSweep/16",
+        "Generalized/TestBlasSwapPositive.SswapSweep/17",
+        "Generalized/TestBlasSwapPositive.SswapSweep/18",
+        "Generalized/TestBlasSwapPositive.SswapSweep/19"
+      ]
     },
     "cswap": {
-      "paths": ["ops/blas/swap", "core/blas/swap.cpp", "tests/st/test_blas_st.cpp"],
-      "ut_suites": ["TestBlasSwapPositive"],
-      "st_test": "TestBlasSwapPositive.CswapGolden",
-      "examples": ["A2/BLAS/swap/example_cswap.cpp"]
+      "paths": [
+        "ops/blas/swap",
+        "core/blas/swap.cpp",
+        "tests/st/test_blas_st.cpp"
+      ],
+      "ut_suites": [
+        "TestBlasSwapPositive"
+      ],
+      "examples": [
+        "A2/BLAS/swap/example_cswap.cpp"
+      ],
+      "st_tests": [
+        "TestBlasSwapPositive.CswapGolden",
+        "Generalized/TestBlasSwapPositive.CswapSweep/0",
+        "Generalized/TestBlasSwapPositive.CswapSweep/1",
+        "Generalized/TestBlasSwapPositive.CswapSweep/2",
+        "Generalized/TestBlasSwapPositive.CswapSweep/3",
+        "Generalized/TestBlasSwapPositive.CswapSweep/4",
+        "Generalized/TestBlasSwapPositive.CswapSweep/5",
+        "Generalized/TestBlasSwapPositive.CswapSweep/6",
+        "Generalized/TestBlasSwapPositive.CswapSweep/7",
+        "Generalized/TestBlasSwapPositive.CswapSweep/8",
+        "Generalized/TestBlasSwapPositive.CswapSweep/9",
+        "Generalized/TestBlasSwapPositive.CswapSweep/10",
+        "Generalized/TestBlasSwapPositive.CswapSweep/11",
+        "Generalized/TestBlasSwapPositive.CswapSweep/12",
+        "Generalized/TestBlasSwapPositive.CswapSweep/13",
+        "Generalized/TestBlasSwapPositive.CswapSweep/14",
+        "Generalized/TestBlasSwapPositive.CswapSweep/15",
+        "Generalized/TestBlasSwapPositive.CswapSweep/16",
+        "Generalized/TestBlasSwapPositive.CswapSweep/17",
+        "Generalized/TestBlasSwapPositive.CswapSweep/18",
+        "Generalized/TestBlasSwapPositive.CswapSweep/19"
+      ]
     },
     "dedispersion": {
-      "paths": ["ops/contrib/dedispersion", "core/contrib/dedispersion.cpp", "tests/ut/unittest/contrib/dedispersion"],
-      "ut_suites": ["TestDedispersionPositive", "TestDedispersionDmNonFinite"],
-      "st_test": "TestDedispersionPositive.MatchesHostDelayAndSum",
-      "examples": ["A2/Domain/rsDedispersion/example_rsDedispersion.cpp"]
+      "paths": [
+        "ops/contrib/dedispersion",
+        "core/contrib/dedispersion.cpp",
+        "tests/ut/unittest/contrib/dedispersion"
+      ],
+      "ut_suites": [
+        "TestDedispersionPositive",
+        "TestDedispersionDmNonFinite"
+      ],
+      "examples": [
+        "A2/Domain/rsDedispersion/example_rsDedispersion.cpp"
+      ],
+      "st_tests": [
+        "TestDedispersionPositive.MatchesHostDelayAndSum",
+        "Generalized/TestDedispersionPositive.Sweep/0",
+        "Generalized/TestDedispersionPositive.Sweep/1",
+        "Generalized/TestDedispersionPositive.Sweep/2",
+        "Generalized/TestDedispersionPositive.Sweep/3",
+        "Generalized/TestDedispersionPositive.Sweep/4",
+        "Generalized/TestDedispersionPositive.Sweep/5",
+        "Generalized/TestDedispersionPositive.Sweep/6",
+        "Generalized/TestDedispersionPositive.Sweep/7",
+        "Generalized/TestDedispersionPositive.Sweep/8",
+        "Generalized/TestDedispersionPositive.Sweep/9",
+        "Generalized/TestDedispersionPositive.Sweep/10",
+        "Generalized/TestDedispersionPositive.Sweep/11",
+        "Generalized/TestDedispersionPositive.Sweep/12",
+        "Generalized/TestDedispersionPositive.Sweep/13",
+        "Generalized/TestDedispersionPositive.Sweep/14",
+        "Generalized/TestDedispersionPositive.Sweep/15",
+        "Generalized/TestDedispersionPositive.Sweep/16",
+        "Generalized/TestDedispersionPositive.Sweep/17",
+        "Generalized/TestDedispersionPositive.Sweep/18"
+      ]
     },
     "interpolation_by_sinc": {
-      "paths": ["ops/blas/interpolation", "core/blas/interpolation.cpp", "tests/ut/unittest/blas/interpolation/test_interpolation.cpp"],
-      "ut_suites": ["TestRsInterpolationBySinc", "TestRsInterpolationBySincGuard"],
-      "st_test": "TestRsInterpolationBySinc.CubeMatchesComplexReference",
-      "examples": ["A2/Domain/rsInterpolationBySinc/example_rsInterpolationBySinc.cpp"]
+      "paths": [
+        "ops/blas/interpolation",
+        "core/blas/interpolation.cpp",
+        "tests/ut/unittest/blas/interpolation/test_interpolation.cpp"
+      ],
+      "ut_suites": [
+        "TestRsInterpolationBySinc",
+        "TestRsInterpolationBySincGuard"
+      ],
+      "examples": [
+        "A2/Domain/rsInterpolationBySinc/example_rsInterpolationBySinc.cpp"
+      ],
+      "st_tests": [
+        "TestRsInterpolationBySinc.CubeMatchesComplexReference",
+        "TestRsInterpolationBySinc.ScalarBoundariesAndInvalidIndices",
+        "TestRsInterpolationBySinc.MixedPacketsAcross4096Boundary",
+        "TestRsInterpolationBySinc.ZeroInputZeroOutput"
+      ]
     },
     "interp_with_coeff": {
-      "paths": ["ops/blas/interpbycoeff", "core/interpolation/asdInterpWithCoeff.cpp", "tests/ut/unittest/blas/interpolation/test_interpbycoeff.cpp"],
-      "ut_suites": ["TestAsdInterpWithCoeff", "TestAsdInterpWithCoeffGuard"],
-      "st_test": "TestAsdInterpWithCoeff.NonZeroInputMatchesHostGolden",
-      "examples": ["A2/Interpolation/asd_interp_with_coeff/example_asd_interp_with_coeff.cpp"]
+      "paths": [
+        "ops/blas/interpbycoeff",
+        "core/interpolation/asdInterpWithCoeff.cpp",
+        "tests/ut/unittest/blas/interpolation/test_interpbycoeff.cpp"
+      ],
+      "ut_suites": [
+        "TestAsdInterpWithCoeff",
+        "TestAsdInterpWithCoeffGuard"
+      ],
+      "examples": [
+        "A2/Interpolation/asd_interp_with_coeff/example_asd_interp_with_coeff.cpp"
+      ],
+      "st_tests": [
+        "TestAsdInterpWithCoeff.NonZeroInputMatchesHostGolden",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/0",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/1",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/2",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/3",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/4",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/5",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/6",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/7",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/8",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/9",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/10",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/11",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/12",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/13",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/14",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/15",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/16",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/17",
+        "Generalized/TestAsdInterpWithCoeff.Sweep/18"
+      ]
     },
     "convolve": {
-      "paths": ["ops/filter/convolve", "core/filter/convolve.cpp", "tests/ut/unittest/filter/convolve"],
-      "ut_suites": ["TestConvolvePositive", "TestConvolveKernelDimGuard"],
-      "st_test": "TestConvolvePositive.ComplexGolden",
-      "examples": ["A2/Filter/asd_convolve/example_asd_convolve_complex32.cpp", "A2/Filter/asd_convolve/example_asd_convolve_complex64.cpp"]
+      "paths": [
+        "ops/filter/convolve",
+        "core/filter/convolve.cpp",
+        "tests/ut/unittest/filter/convolve"
+      ],
+      "ut_suites": [
+        "TestConvolvePositive",
+        "TestConvolveKernelDimGuard"
+      ],
+      "examples": [
+        "A2/Filter/asd_convolve/example_asd_convolve_complex32.cpp",
+        "A2/Filter/asd_convolve/example_asd_convolve_complex64.cpp"
+      ],
+      "st_tests": [
+        "TestConvolvePositive.ComplexGolden",
+        "Generalized/TestConvolvePositive.Sweep/0",
+        "Generalized/TestConvolvePositive.Sweep/1",
+        "Generalized/TestConvolvePositive.Sweep/2",
+        "Generalized/TestConvolvePositive.Sweep/3",
+        "Generalized/TestConvolvePositive.Sweep/4",
+        "Generalized/TestConvolvePositive.Sweep/5",
+        "Generalized/TestConvolvePositive.Sweep/6",
+        "Generalized/TestConvolvePositive.Sweep/7",
+        "Generalized/TestConvolvePositive.Sweep/8",
+        "Generalized/TestConvolvePositive.Sweep/9",
+        "Generalized/TestConvolvePositive.Sweep/10",
+        "Generalized/TestConvolvePositive.Sweep/11",
+        "Generalized/TestConvolvePositive.Sweep/12",
+        "Generalized/TestConvolvePositive.Sweep/13",
+        "Generalized/TestConvolvePositive.Sweep/14",
+        "Generalized/TestConvolvePositive.Sweep/15",
+        "Generalized/TestConvolvePositive.Sweep/16",
+        "Generalized/TestConvolvePositive.Sweep/17",
+        "Generalized/TestConvolvePositive.Sweep/18"
+      ]
     },
     "fft_c2c_1d": {
-      "paths": ["ops/fft/c2c", "ops/fft/transpose", "core/fft", "tests/ut/unittest/fft/1d/c2c"],
-      "ut_suites": ["TestFftC2C1d", "TestFftPlanNegative"],
-      "st_test": "TestFftC2C1d.TestC2CForwardRadix2Dft",
-      "examples": ["A2/FFT/1d/example_acl_fft_c2c_1d.cpp"]
+      "paths": [
+        "ops/fft/c2c",
+        "ops/fft/transpose",
+        "core/fft",
+        "tests/ut/unittest/fft/1d/c2c"
+      ],
+      "ut_suites": [
+        "TestFftC2C1d",
+        "TestFftPlanNegative"
+      ],
+      "examples": [
+        "A2/FFT/1d/example_acl_fft_c2c_1d.cpp"
+      ],
+      "st_tests": [
+        "TestFftC2C1d.TestC2CForwardRadix2Dft",
+        "TestFftC2C1d.TestC2CForwardRadix3Dft",
+        "TestFftC2C1d.TestC2CForwardRadix5Dft",
+        "TestFftC2C1d.TestC2CForwardRadix7Dft",
+        "TestFftC2C1d.TestC2CForwardRadix11",
+        "TestFftC2C1d.TestC2CForwardRadix13",
+        "TestFftC2C1d.TestC2CForwardRadix17Dft",
+        "TestFftC2C1d.TestC2CForwardRadix19Dft",
+        "TestFftC2C1d.TestC2CForwardRadix2",
+        "TestFftC2C1d.TestC2CForwardRadix3",
+        "TestFftC2C1d.TestC2CForwardRadix5",
+        "TestFftC2C1d.TestC2CForwardRadix7",
+        "TestFftC2C1d.TestC2CForwardRadix17",
+        "TestFftC2C1d.TestC2CForwardRadix19",
+        "TestFftC2C1d.TestC2CForwardRadix2Large",
+        "TestFftC2C1d.TestC2CForwardRadix3Large",
+        "TestFftC2C1d.TestC2CForwardRadix2Max",
+        "TestFftC2C1d.TestC2CForwardMixedLarge",
+        "TestFftC2C1d.TestC2CForwardMixed2357",
+        "TestFftC2C1d.TestC2CForwardMixed235711"
+      ]
     },
     "fft_c2c_2d": {
-      "paths": ["ops/fft/c2c2d", "core/fft", "tests/ut/unittest/fft/2d/c2c"],
-      "ut_suites": ["TestFftC2C2d", "TestFftPlanNegative"],
-      "st_test": "TestFftC2C2d.TestC2C2DForwardSquare64",
-      "examples": ["A2/FFT/2d/example_acl_fft_c2c_2d.cpp"]
+      "paths": [
+        "ops/fft/c2c2d",
+        "core/fft",
+        "tests/ut/unittest/fft/2d/c2c"
+      ],
+      "ut_suites": [
+        "TestFftC2C2d",
+        "TestFftPlanNegative"
+      ],
+      "examples": [
+        "A2/FFT/2d/example_acl_fft_c2c_2d.cpp"
+      ],
+      "st_tests": [
+        "TestFftC2C2d.TestC2C2DForwardSquare64",
+        "TestFftC2C2d.TestC2C2DInverseSquare64",
+        "TestFftC2C2d.TestC2C2DForwardRect128x256",
+        "TestFftC2C2d.TestC2C2DForwardBatch2",
+        "TestFftC2C2d.TestC2C2DForwardRadix7x13",
+        "TestFftC2C2d.TestC2C2DForward500x50",
+        "TestFftC2C2d.TestC2C2DInverse500x50"
+      ]
     },
     "fft_c2c_3d": {
-      "paths": ["ops/fft/c2c3d", "core/fft", "tests/ut/unittest/fft/3d/c2c"],
-      "ut_suites": ["TestFftC2C3d", "TestFftPlanNegative"],
-      "st_test": "TestFftC2C3d.TestC2C3DForwardCube8",
-      "examples": ["A2/FFT/3d/example_acl_fft_c2c_3d.cpp", "A2/FFT/3d/example_acl_fft_c2c_3d_sep.cpp"]
+      "paths": [
+        "ops/fft/c2c3d",
+        "core/fft",
+        "tests/ut/unittest/fft/3d/c2c"
+      ],
+      "ut_suites": [
+        "TestFftC2C3d",
+        "TestFftPlanNegative"
+      ],
+      "examples": [
+        "A2/FFT/3d/example_acl_fft_c2c_3d.cpp",
+        "A2/FFT/3d/example_acl_fft_c2c_3d_sep.cpp"
+      ],
+      "st_tests": [
+        "TestFftC2C3d.TestC2C3DForwardCube8",
+        "TestFftC2C3d.TestC2C3DInverseCube16",
+        "TestFftC2C3d.TestC2C3DForwardMixedRadix"
+      ]
     },
     "fft_c2r": {
-      "paths": ["ops/fft/c2r", "ops/fft/real", "core/fft", "tests/ut/unittest/fft/1d/c2r"],
-      "ut_suites": ["TestFftC2R1d", "TestFftPlanNegative"],
-      "st_test": "TestFftC2R1d.TestC2RForwardRadix2",
-      "examples": ["A2/FFT/1d/example_acl_fft_c2r_1d.cpp", "A2/FFT/2d/example_acl_fft_c2r_2d.cpp", "A2/FFT/3d/example_acl_fft_c2r_3d.cpp"]
+      "paths": [
+        "ops/fft/c2r",
+        "ops/fft/real",
+        "core/fft",
+        "tests/ut/unittest/fft/1d/c2r"
+      ],
+      "ut_suites": [
+        "TestFftC2R1d",
+        "TestFftPlanNegative"
+      ],
+      "examples": [
+        "A2/FFT/1d/example_acl_fft_c2r_1d.cpp",
+        "A2/FFT/2d/example_acl_fft_c2r_2d.cpp",
+        "A2/FFT/3d/example_acl_fft_c2r_3d.cpp"
+      ],
+      "st_tests": [
+        "TestFftC2R1d.TestC2RForwardRadix2",
+        "TestFftC2R1d.TestC2RForwardRadix2B2",
+        "TestFftC2R1d.TestC2RForwardRadix2B1",
+        "TestFftC2R1d.TestC2RForwardRadix3",
+        "TestFftC2R1d.TestC2RForwardRadix5",
+        "TestFftC2R1d.TestC2RForwardRadix7",
+        "TestFftC2R1d.TestC2RForwardRadix11",
+        "TestFftC2R1d.TestC2RForwardRadix17",
+        "TestFftC2R1d.TestC2RForwardRadix19",
+        "TestFftC2R1d.TestC2RForwardMixed235",
+        "TestFftC2R1d.TestC2RForwardMixed2357",
+        "TestFftC2R1d.TestC2RForwardMixedBatch2",
+        "TestFftC2R1d.TestC2RForwardRadix2Large",
+        "TestFftC2R1d.TestC2RForwardRadix3Large",
+        "TestFftC2R1d.TestC2RForwardRadix5Large",
+        "TestFftC2R1d.TestC2RForwardRadix11And13",
+        "TestFftC2R1d.TestC2RForwardMixedLarge",
+        "TestFftC2R1d.TestC2RForwardMixedMax",
+        "TestFftC2R1d.TestC2RInverseRadix2",
+        "TestFftC2R1d.TestC2RInverseRadix3"
+      ]
     },
     "fft_r2c": {
-      "paths": ["ops/fft/r2c", "ops/fft/real", "core/fft", "tests/ut/unittest/fft/1d/r2c"],
-      "ut_suites": ["TestFftR2C1d", "TestFftPlanNegative"],
-      "st_test": "TestFftR2C1d.TestR2CForwardRadix2",
-      "examples": ["A2/FFT/1d/example_acl_fft_r2c_1d.cpp", "A2/FFT/2d/example_acl_fft_r2c_2d.cpp", "A2/FFT/3d/example_acl_fft_r2c_3d.cpp"]
+      "paths": [
+        "ops/fft/r2c",
+        "ops/fft/real",
+        "core/fft",
+        "tests/ut/unittest/fft/1d/r2c"
+      ],
+      "ut_suites": [
+        "TestFftR2C1d",
+        "TestFftPlanNegative"
+      ],
+      "examples": [
+        "A2/FFT/1d/example_acl_fft_r2c_1d.cpp",
+        "A2/FFT/2d/example_acl_fft_r2c_2d.cpp",
+        "A2/FFT/3d/example_acl_fft_r2c_3d.cpp"
+      ],
+      "st_tests": [
+        "TestFftR2C1d.TestR2CForwardRadix2",
+        "TestFftR2C1d.TestR2CForwardRadix3",
+        "TestFftR2C1d.TestR2CForwardRadix5",
+        "TestFftR2C1d.TestR2CForwardRadix7",
+        "TestFftR2C1d.TestR2CForwardRadix11",
+        "TestFftR2C1d.TestR2CForwardRadix13",
+        "TestFftR2C1d.TestR2CForwardRadix17",
+        "TestFftR2C1d.TestR2CForwardRadix19",
+        "TestFftR2C1d.TestR2CForwardMixed2357",
+        "TestFftR2C1d.TestR2CForwardBatch2",
+        "TestFftR2C1d.TestR2CForwardBatch4Radix3",
+        "TestFftR2C1d.TestR2CForwardBatch8Mixed",
+        "TestFftR2C1d.TestR2CFiniteLargeImpulses",
+        "TestFftR2C1d.TestR2CForwardRadix2Large",
+        "TestFftR2C1d.TestR2CForwardRadix3Large",
+        "TestFftR2C1d.TestR2CForwardRadix5Large",
+        "TestFftR2C1d.TestR2CForwardRadix7Large",
+        "TestFftR2C1d.TestR2CForwardRadix11And13",
+        "TestFftR2C1d.TestR2CForwardMixedLarge",
+        "TestFftR2C1d.TestR2CForwardRadix2Max"
+      ]
     },
     "fft_istft": {
-      "paths": ["core/fft", "tests/ut/unittest/fft/istft"],
-      "ut_suites": ["TestFftIstft"],
-      "st_test": "TestFftIstft.TestIstftBatch2N64Hop16",
-      "examples": []
+      "paths": [
+        "core/fft",
+        "tests/ut/unittest/fft/istft"
+      ],
+      "ut_suites": [
+        "TestFftIstft"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestFftIstft.TestIstftBatch2N64Hop16",
+        "TestFftIstft.TestIstftBatch1N128Hop32",
+        "TestFftIstft.TestIstftBatch3N256Hop64",
+        "TestFftIstft.TestIstftRepeatExecWindowUnchanged"
+      ]
     },
     "fft_shift": {
-      "paths": ["ops/fft/fftshift", "core/fft", "tests/ut/unittest/fft/fftshift"],
-      "ut_suites": ["TestFftShift", "TestFftShiftNegative"],
-      "requires_arch": ["arch35"],
-      "st_test": "TestFftShift.TestShiftEvenEven",
-      "examples": []
+      "paths": [
+        "ops/fft/fftshift",
+        "core/fft",
+        "tests/ut/unittest/fft/fftshift"
+      ],
+      "ut_suites": [
+        "TestFftShift",
+        "TestFftShiftNegative"
+      ],
+      "requires_arch": [
+        "arch35"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestFftShift.TestShiftEvenEven"
+      ]
     },
     "ifft_shift": {
-      "paths": ["ops/fft/ifftshift", "core/fft", "tests/ut/unittest/fft/ifftshift"],
-      "ut_suites": ["TestIfftShift", "TestIfftShiftNegative"],
-      "requires_arch": ["arch35"],
-      "st_test": "TestIfftShift.TestShiftScaleOddOdd",
-      "examples": []
+      "paths": [
+        "ops/fft/ifftshift",
+        "core/fft",
+        "tests/ut/unittest/fft/ifftshift"
+      ],
+      "ut_suites": [
+        "TestIfftShift",
+        "TestIfftShiftNegative"
+      ],
+      "requires_arch": [
+        "arch35"
+      ],
+      "examples": [],
+      "st_tests": [
+        "TestIfftShift.TestShiftScaleOddOdd"
+      ]
     }
   }
 }
