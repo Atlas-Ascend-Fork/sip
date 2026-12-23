@@ -415,7 +415,22 @@ function fn_smoke_prune_kernel_targets()
         *) echo "smoke kernel pruning skipped: device SoC '${soc:-unknown}' not recognized; building all configured targets"
            return 0 ;;
     esac
-    local dir="${CACHE_DIR}/smoke_target_${keep}"
+    export SMOKE_PRUNE_KEEP="${keep}"
+    export BUILD_CONFIG_DIR="${CACHE_DIR}/smoke_target_${keep}"
+    fn_smoke_write_prune_config
+    echo "smoke kernel pruning: detected SoC '${soc}' -> BUILD_CONFIG_DIR=${BUILD_CONFIG_DIR} (only ${keep} kernels)"
+}
+
+function fn_smoke_write_prune_config()
+{
+    # 写入 BUILD_CONFIG_DIR/build_config.json(mki build_util.get_build_target_list 读取)。
+    # 独立成函数: fn_build 干净构建会 rm -rf build, 把先写入的配置一并删除, 故在
+    # fn_build 的 mkdir -p build 之后再次幂等写入, 保证 CMake 配置阶段文件必然在位。
+    if [ -z "${SMOKE_PRUNE_KEEP:-}" ]; then
+        return 0
+    fi
+    local keep="${SMOKE_PRUNE_KEEP}"
+    local dir="${BUILD_CONFIG_DIR}"
     mkdir -p "${dir}"
     cat > "${dir}/build_config.json" <<EOF
 {
@@ -427,8 +442,6 @@ function fn_smoke_prune_kernel_targets()
     }
 }
 EOF
-    export BUILD_CONFIG_DIR="${dir}"
-    echo "smoke kernel pruning: detected SoC '${soc}' -> BUILD_CONFIG_DIR=${BUILD_CONFIG_DIR} (only ${keep} kernels)"
 }
 
 function fn_resolve_device_env()
@@ -955,6 +968,8 @@ function fn_build()
         rm -rf build output
     fi
     mkdir -p build
+    # 冒烟内核裁剪的 build_config.json 须在干净构建 rm -rf 之后重新落盘(见函数注释)
+    fn_smoke_write_prune_config
     cd build
 
     echo "COMPILE_OPTIONS:$COMPILE_OPTIONS"

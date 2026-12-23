@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 import sys
 from typing import Iterable
 
@@ -306,18 +307,29 @@ def available_gtests(
     binary: Path, test_filter: str | None = None, allow_empty: bool = False
 ) -> set[str]:
     """Return compiled GTests; only explicit callers may accept an empty filter result."""
-    import subprocess
-
     command = [str(binary), "--gtest_list_tests"]
     if test_filter:
         command.append(f"--gtest_filter={test_filter}")
-    completed = subprocess.run(
-        command,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
+    try:
+        completed = subprocess.run(
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired as exc:
+        # 调用方 except (OSError, ManifestError) 兜不住 SubprocessError 体系
+        # (issue #888)：非零退出/超时统一转 ManifestError, 保持 fail-closed 语义
+        raise ManifestError(
+            f"listing tests from {binary} timed out after {exc.timeout}s"
+        ) from exc
+    except subprocess.CalledProcessError as exc:
+        detail = " ".join((exc.stderr or "").split())[:200]
+        raise ManifestError(
+            f"listing tests from {binary} failed with exit code "
+            f"{exc.returncode}: {detail or 'no stderr captured'}"
+        ) from exc
     tests: set[str] = set()
     suite = ""
     for line in completed.stdout.splitlines():

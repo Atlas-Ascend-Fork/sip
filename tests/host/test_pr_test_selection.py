@@ -9,7 +9,9 @@
 """Host-only tests for the shared fail-closed PR test selector."""
 
 import importlib.util
+import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -128,8 +130,6 @@ def test_st_and_examples_have_explicit_targeted_semantics(manifest):
 
 def test_manifest_rejects_missing_paths_and_bad_test_names(tmp_path, manifest):
     # Use a real serialized declaration to test both missing paths and malformed GTest names.
-    import json
-
     path = tmp_path / "cases.json"
     manifest["operators"]["mul"]["paths"].append("does/not/exist")
     path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -140,3 +140,63 @@ def test_manifest_rejects_missing_paths_and_bad_test_names(tmp_path, manifest):
     path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ManifestError, match="invalid exact GTest"):
         load_manifest(path)
+
+
+def _load_plan_ut():
+    spec = importlib.util.spec_from_file_location(
+        "sip_plan_ut", Path(__file__).resolve().parents[1] / "ut" / "plan_ut.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+# CalledProcessError/TimeoutExpired 不属 OSError 体系, 调用方 except 元组兜不住,
+# available_gtests 必须自己转成 ManifestError 保持 fail-closed 约定(issue #888)
+def test_gtest_nonzero_exit_converts_to_manifest_error(monkeypatch, tmp_path):
+    def fail_run(command, **kwargs):
+        raise subprocess.CalledProcessError(
+            3, command, stderr="error while loading shared libraries: libfoo.so\n"
+        )
+
+    monkeypatch.setattr(subprocess, "run", fail_run)
+    with pytest.raises(ManifestError, match="exit code 3.*libfoo.so"):
+        _MODULE.available_gtests(tmp_path / "fake_gtest")
+
+
+def test_gtest_binary_timeout_is_converted_to_manifest_error(monkeypatch):
+    def stall_run(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, 60)
+
+    monkeypatch.setattr(subprocess, "run", stall_run)
+    with pytest.raises(ManifestError, match="timed out after 60s"):
+        _MODULE.available_gtests(Path("fake_gtest"))
+
+
+def test_plan_ut_clean_failure_for_failing_binary(monkeypatch, tmp_path, capsys):
+    """Failing binary: clean UT selection failure text instead of raw traceback."""
+    plan_ut = _load_plan_ut()
+
+    def fail_listing(binary, test_filter=None, allow_empty=False):
+        # plan_ut reloads the selector under the same module name, so the raised
+        # error must come from that instance to prove the except tuple accepts it
+        raise plan_ut.ManifestError(
+            f"listing tests from {binary} failed with exit code 3: missing lib"
+        )
+
+    monkeypatch.setattr(plan_ut, "available_gtests", fail_listing)
+    rc = plan_ut.main(
+        [
+            "--binary",
+            str(tmp_path / "fake_gtest"),
+            "--expected",
+            str(tmp_path / "expected.txt"),
+            "--report",
+            str(tmp_path / "report.json"),
+        ]
+    )
+    assert rc == 1
+    captured = capsys.readouterr()
+    assert "UT selection failed" in captured.err
+    assert "exit code 3" in captured.err
