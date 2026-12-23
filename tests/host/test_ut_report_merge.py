@@ -10,6 +10,7 @@
 
 import importlib.util
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 import pytest
 
@@ -111,3 +112,33 @@ def test_duplicate_missing_and_invalid_xml_are_rejected(tmp_path):
         REPORTS.merge_reports(
             [tmp_path / "absent.xml"], expected, tmp_path / "merged.xml"
         )
+
+
+def test_gtest_1_14_skip_case_is_counted_once(tmp_path):
+    # GTest 1.14 skip 记录 result="skipped" 且带 <skipped> 子元素, 修复前两路各计一次(issue #887)
+    expected = tmp_path / "expected.txt"
+    expected.write_text("Suite.Skip\n", encoding="utf-8")
+    shard = tmp_path / "shard.xml"
+    write_xml(shard, [("Suite.Skip", "<skipped/>", 'status="run" result="skipped"')])
+    with pytest.raises(REPORTS.UtReportError, match=r"'skipped': 1") as excinfo:
+        REPORTS.merge_reports([shard], expected, tmp_path / "merged.xml")
+    assert "skipped tests:" in str(excinfo.value)
+    assert "Suite.Skip" in str(excinfo.value)
+    root = ET.parse(tmp_path / "merged.xml").getroot()
+    assert root.get("skipped") == "1"
+    suite = root.find("testsuite")
+    assert suite.get("skipped") == "1"
+
+
+def test_notrun_status_without_skip_child_is_fallback_counted(tmp_path):
+    # status 兜底路径保留: 无 <skipped> 子元素的 notrun 用例仍计 1
+    expected = tmp_path / "expected.txt"
+    expected.write_text("Suite.One\n", encoding="utf-8")
+    shard = tmp_path / "shard.xml"
+    write_xml(shard, [("Suite.One", "", 'status="notrun"')])
+    with pytest.raises(REPORTS.UtReportError, match=r"'skipped': 1"):
+        REPORTS.merge_reports([shard], expected, tmp_path / "merged.xml")
+    root = ET.parse(tmp_path / "merged.xml").getroot()
+    assert root.get("skipped") == "1"
+    suite = root.find("testsuite")
+    assert suite.get("skipped") == "1"

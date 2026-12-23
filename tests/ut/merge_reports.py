@@ -90,7 +90,10 @@ def _merge_shards(
                 or case.get("result", "completed") != "completed"
             )
             has_skip_child = bool(case.findall("skipped"))
-            if status_not_run:
+            # GTest 1.14 skip 用例同时携带 result="skipped" 与 <skipped> 子元素，
+            # 两路都累加会把同一个 skip 计 2(issue #887)：以 <skipped> 子元素为准，
+            # status 判定仅在其缺省时兜底
+            if status_not_run and not has_skip_child:
                 skipped += 1
             failures += len(case.findall("failure"))
             errors += len(case.findall("error"))
@@ -141,8 +144,11 @@ def _renumber_suites(merged: ET.Element) -> None:
                 sum(
                     len(case.findall("skipped"))
                     + int(
-                        case.get("status", "run") != "run"
-                        or case.get("result", "completed") != "completed"
+                        (
+                            case.get("status", "run") != "run"
+                            or case.get("result", "completed") != "completed"
+                        )
+                        and not case.findall("skipped")
                     )
                     for case in cases
                 )
