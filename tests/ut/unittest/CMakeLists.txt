@@ -109,6 +109,10 @@ add_library(test_src_blas_workspace_neg OBJECT
 add_library(test_src_dedispersion_tiling_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_tiling_bounds.cpp)
 
+# toAclTensor 默认 stride 分支 int64 溢出防护负向用例（issue #886）
+add_library(test_src_opsbase_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/base/opsbase/test_opsbase_toacltensor_negative.cpp)
+
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR}/base/asd_mul TEST_SRC_ASD_MUL)
 add_library(test_src_asd_mul OBJECT ${TEST_SRC_ASD_MUL})
 
@@ -279,6 +283,7 @@ $<TARGET_OBJECTS:test_src_framework>
     $<TARGET_OBJECTS:test_src_blasplan_neg>
     $<TARGET_OBJECTS:test_src_blas_workspace_neg>
     $<TARGET_OBJECTS:test_src_dedispersion_tiling_neg>
+    $<TARGET_OBJECTS:test_src_opsbase_neg>
     $<TARGET_OBJECTS:test_src_dimrange_neg>
     # $<TARGET_OBJECTS:test_src_swaplast2axes>
     # $<TARGET_OBJECTS:test_src_function>

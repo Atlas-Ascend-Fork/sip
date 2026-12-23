@@ -348,14 +348,47 @@ Status RunAsdOpsV2(MkiRtStream stream, const LaunchParam& launch, uint8_t* works
 }
 
 // #ifndef UNITTEST
+// 默认连续 strides 推导与显式 stride 分支同口径（issue #886）：任一乘法或
+// storage size 溢出 int64 时返回 false，避免负值 stride 的 aclTensor 静默下发
+static bool DeriveContiguousStrides(const SVector<int64_t>& shape, std::vector<int64_t>& stride, int64_t offset)
+{
+    stride.assign(shape.size(), 1);
+    for (int64_t i = static_cast<int64_t>(shape.size()) - 2; i >= 0; i--) {
+        if (__builtin_mul_overflow(shape[i + 1], stride[i + 1], &stride[i])) {
+            return false;
+        }
+    }
+    int64_t storageSize = 0;
+    if (!stride.empty() && (__builtin_mul_overflow(stride[0], shape[0], &storageSize) ||
+                            __builtin_add_overflow(storageSize, offset, &storageSize))) {
+        return false;
+    }
+    return true;
+}
+
+// stride 数量不足 shape 长度时按连续布局补齐：补齐段乘法溢出返回 false（issue #886）
+static bool PadStridesToShape(const SVector<int64_t>& shape, std::vector<int64_t>& stride)
+{
+    size_t strideOriginalSize = stride.size();
+    for (auto i = strideOriginalSize; i < shape.size(); i++) {
+        stride.push_back(1);
+    }
+    for (auto i = shape.size() - 2; i >= strideOriginalSize; i--) {
+        if (__builtin_mul_overflow(shape[i + 1], stride[i + 1], &stride[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<int64_t> stride)
 {
     SVector<int64_t> shape = inTensor.desc.dims;
 
     if (stride.size() == 0) {
-        stride.resize(shape.size(), 1);
-        for (int64_t i = static_cast<int64_t>(shape.size()) - 2; i >= 0; i--) {
-            stride[i] = shape[i + 1] * stride[i + 1];
+        if (!DeriveContiguousStrides(shape, stride, inTensor.desc.offset)) {
+            outTensor = nullptr;
+            return Status::FailStatus(ERROR_INVALID_VALUE, "tensor storage size overflows int64");
         }
         outTensor = aclCreateTensor(shape.data(), shape.size(), static_cast<aclDataType>(inTensor.desc.dtype),
                                     stride.data(), inTensor.desc.offset, static_cast<aclFormat>(inTensor.desc.format),
@@ -366,12 +399,9 @@ Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<in
             ASDSIP_LOG(ERROR) << "tensor stride size is not equal shape size!"
                               << "expected stride size is [ " << shape.size() << " ],"
                               << "actually is [ " << stride.size() << " ].";
-            size_t strideOriginalSize = stride.size();
-            for (auto i = strideOriginalSize; i < shape.size(); i++) {
-                stride.push_back(1);
-            }
-            for (auto i = shape.size() - 2; i >= strideOriginalSize; i--) {
-                stride[i] = shape[i + 1] * stride[i + 1];
+            if (!PadStridesToShape(shape, stride)) {
+                outTensor = nullptr;
+                return Status::FailStatus(ERROR_INVALID_VALUE, "tensor storage size overflows int64");
             }
         }
         for (int64_t i = 1; i < static_cast<int64_t>(shape.size()); i++) {
