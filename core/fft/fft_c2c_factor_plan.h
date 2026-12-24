@@ -159,15 +159,44 @@ inline OpParam::FftC2CDecompose PlanC2CDecomposition(int n, const std::vector<in
 
 // Fuse only a top-level Bluestein child. Composite children keep their
 // regular decomposition even when a deeper stage uses a chirp.
-inline OpParam::FftC2CDecompose PlanRealChirp(int n, bool realInput)
+inline OpParam::FftC2CDecompose PlanRealChirp(int n, bool realInput, bool allowDirect = false)
 {
     if (n < 3 || n > (1 << 27))
         return {};
     const int k = OpParam::RealFftSize(n);
-    if (DirectC2C(k, 1) || OpParam::LargestPrimeFactor(k) != k)
+    if ((!allowDirect && DirectC2C(k, 1)) || OpParam::LargestPrimeFactor(k) != k)
         return {};
     const auto child = PlanC2CDecomposition(k, {k});
     const auto first = realInput ? OpParam::DecomposePass::PackChirp : OpParam::DecomposePass::ExpandChirp;
     return {first, n, 0, child.inner};
 }
+
+// A single large radix can dominate a composite transform. Bluestein
+// works for the whole axis regardless of whether its length is prime.
+inline OpParam::FftC2CDecompose PlanStripeChirp(int n, int rows, bool forward, int aiv, bool complexAxis)
+{
+    if (n < 3 || n > 8192 || rows < 1 || aiv < 1)
+        return {};
+    const int k = complexAxis ? n : OpParam::RealFftSize(n);
+    const int stride = complexAxis ? 2 * n : 2 * (n / 2 + 1);
+    if (rows > INT32_MAX / stride || k <= 251 || (k < 512 && rows < 2LL * aiv))
+        return {};
+    const int largest = OpParam::LargestPrimeFactor(k);
+    if (largest <= 251)
+        return {};
+    int length = 1;
+    while (length < 2 * k - 1)
+        length *= 2;
+    // Beyond the single-UB kernels the two FFTs and three boundary stages
+    // exchange full spectra through GM. Require enough saved large-radix
+    // work per padded point to pay for those passes (empirical threshold).
+    constexpr int minWorkPerPoint = 256;
+    if (length > 8192 && int64_t(k) * largest < int64_t(length) * minWorkPerPoint)
+        return {};
+    const auto pass = complexAxis ? OpParam::DecomposePass::PadChirp :
+                      forward     ? OpParam::DecomposePass::PackChirp :
+                                    OpParam::DecomposePass::ExpandChirp;
+    return {pass, n, 0, length};
+}
+
 } // namespace AsdSip::fft1d

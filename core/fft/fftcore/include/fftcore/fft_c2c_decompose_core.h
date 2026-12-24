@@ -20,6 +20,7 @@ public:
     FftC2CDecomposeCore(const OpParam::FftC2CDecompose& shape, int batch, bool forward, MakeChild makeChild);
     ~FftC2CDecomposeCore() override;
     bool init() override;
+    bool Init2D();
     size_t EstimateWorkspaceSize() override;
     void Run(Tensor&, Tensor&, void*, workspace::Workspace&) override;
     void Run(void*, void*, void*, workspace::Workspace&) override;

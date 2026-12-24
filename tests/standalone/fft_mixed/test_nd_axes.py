@@ -34,6 +34,33 @@ def cases(group):
         yield (9009, 3), "c2c", "inverse", 2, (0, 1)
         yield (2, 3, 9009), "c2c", "forward", 1, (0, 1, 2)
         yield (3, 9001), "c2c", "inverse", 1, (0, 1)
+    elif group == "real2d":
+        # Compact half spectra must never select a complex row transform.
+        for op, sign in (("r2c", "forward"), ("c2r", "inverse")):
+            for shape, batch in (
+                ((1, 499), 2),
+                ((96, 191), 2),  # H equals the half-spectrum width.
+                ((97, 127), 3),
+                ((589, 95), 3),
+                ((608, 1023), 2),
+                ((32, 3904), 2),
+                (
+                    (134, 129),
+                    3,
+                ),  # Two frequencies, one-column tail, odd number of jobs.
+                ((356, 2048), 1),  # Four frequencies, 65 jobs on 64 AIVs.
+                ((824, 1025), 2),  # Eight frequencies, multiple waves across batches.
+                ((67, 8192), 1),  # 65 stripes, including an unpaired one-column tail.
+                ((129, 2053), 1),  # Long convolution, one row after a full alias group.
+                ((258, 4106), 1),  # Even packing and more than two alias groups.
+                ((257, 6158), 1),  # Prime column and long real row.
+                ((674, 384), 1),  # Complex column must not be folded in half.
+                ((771, 1052), 1),  # Composite lengths on both axes.
+                ((277, 1662), 2),  # Same large prime in the column and packed row.
+                ((3296, 257), 2),  # Alternate UB slots across batches.
+                ((3424, 257), 2),  # A second input stripe exceeds the UB limit.
+            ):
+                yield shape, op, sign, batch, ()
     elif group == "dts-complex":
         yield (639, 639, 639), "c2c", "forward", 1, (0, 1, 2)
         yield (511, 511, 256), "c2c", "inverse", 1, (0, 1, 2)
@@ -140,7 +167,7 @@ def sparse_error(output, shape, op, sign, point, amplitude):
     return math.sqrt(error / energy)
 
 
-def run(bench, device, folder, shape, op, sign, batch, expected, log):
+def run(bench, device, folder, shape, op, sign, batch, expected, log, alias=False):
     inp, out = folder / "input.bin", folder / "output.bin"
     _, outshape = tensor_shapes(shape, op, batch)
     large = math.prod(shape) > 1 << 22
@@ -162,7 +189,7 @@ def run(bench, device, folder, shape, op, sign, batch, expected, log):
         sign,
         shape[1],
         device,
-        0,
+        int(alias),
     ]
     if len(shape) == 3:
         args.append(shape[2])
@@ -187,6 +214,29 @@ def run(bench, device, folder, shape, op, sign, batch, expected, log):
         marker = "FFT2D_AXIS_ONLY" if 1 in shape else "FFT2D_FUSION"
         if marker not in proc.stdout:
             raise ValueError(f"missing 2D C2C route {marker}")
+    elif op in ("r2c", "c2r") and len(shape) == 2 and not expected:
+        if shape[0] == 1:
+            if "FFT2D_AXIS_ONLY" not in proc.stdout:
+                raise ValueError("missing single real row transform")
+        elif shape in ((257, 6158), (674, 384), (771, 1052), (277, 1662)):
+            hits = re.findall(
+                r"FFT2D_CHIRP n=(\d+) .*?rows=(\d+) .*?complex=(\d+)", proc.stdout
+            )
+            h, w = shape
+            axes = [(h, batch * (w // 2 + 1), 1)]
+            if shape != (674, 384):
+                axes.append((w, batch * h, 0))
+            else:
+                expected = (1,)
+            if sorted(tuple(map(int, hit)) for hit in hits) != sorted(axes):
+                raise ValueError(f"unexpected convolution axes {hits}, expected {axes}")
+        else:
+            if shape in ((129, 2053), (258, 4106)):
+                if f"FFT2D_CHIRP n={shape[1]} length=8192" not in proc.stdout:
+                    raise ValueError("missing long real row fusion")
+            widths = re.findall(r"FFT2D_FUSION .*? w=(\d+)", proc.stdout)
+            if not widths or any(int(w) != shape[1] // 2 + 1 for w in widths):
+                raise ValueError(f"unexpected half-spectrum widths {widths}")
     grid = shape if op == "c2c" else (*shape[:-1], shape[-1] // 2 + 1)
     axis_rows = [
         (axis, shape[axis], batch * math.prod(grid[:axis] + grid[axis + 1 :]))
@@ -218,7 +268,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument(
         "--group",
-        choices=("axes", "c2c", "dts-complex", "dts-real", "dts-irfft2"),
+        choices=("axes", "c2c", "real2d", "dts-complex", "dts-real", "dts-irfft2"),
         default="axes",
     )
     args = parser.parse_args()
@@ -257,6 +307,7 @@ def main():
                         batch,
                         expected,
                         log,
+                        alias=args.group == "real2d",
                     )
                 if not np.isfinite(err) or err > (
                     1e-3 if max(shape) <= 16384 else 1e-2

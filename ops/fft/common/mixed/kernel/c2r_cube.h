@@ -31,16 +31,64 @@ __simt_vf__ __launch_bounds__(256) inline void TwistR2CPrefix(__ubuf__ float* sr
     }
 }
 
+// A Cube pair gives frequencies p and Q-p at the same prefix lane.
+// The real boundary pairs k with 16*Q-k, which can be in a different lane.
+__simt_callee__ inline RowValue ReadPackedFrequency(__ubuf__ float* even, __ubuf__ float* odd, __ubuf__ float* origin,
+                                                    int row, int k, int q)
+{
+    const int lane = row * 16 + (k & 15);
+    const int p = k >> 4;
+    const int halfQ = q / 2;
+    const int col = p == 0 ? halfQ : (p <= halfQ ? p - 1 : q - p - 1);
+    const int pos = col * 64 + lane;
+    const float re = origin[2 * lane] + even[pos];
+    const float im = origin[2 * lane + 1] + even[pos + 32];
+    if (!p)
+        return {re, im};
+    if (p <= halfQ)
+        return {re + odd[pos + 32], im - odd[pos]};
+    return {re - odd[pos + 32], im + odd[pos]};
+}
+
+__simt_vf__ __launch_bounds__(256) inline void RestoreHalfRows(__ubuf__ float* even, __ubuf__ float* odd,
+                                                               __ubuf__ float* origin, __ubuf__ float* data,
+                                                               __ubuf__ float* roots, int q, int stride)
+{
+    const int m = 16 * q;
+    for (int i = threadIdx.x; i < m; i += 256) {
+        const int row = i >= m / 2;
+        const int k = i - row * (m / 2);
+        auto* dst = data + row * stride;
+        const auto a = ReadPackedFrequency(even, odd, origin, row, k, q);
+        if (k == 0) {
+            const auto middle = ReadPackedFrequency(even, odd, origin, row, m / 2, q);
+            dst[0] = a.re + a.im;
+            dst[1] = 0.0f;
+            dst[2 * m] = a.re - a.im;
+            dst[2 * m + 1] = 0.0f;
+            dst[m] = middle.re;
+            dst[m + 1] = -middle.im;
+        } else {
+            const auto b = ReadPackedFrequency(even, odd, origin, row, m - k, q);
+            const auto pair = fft_mixed::RestoreEvenPair(a.re, a.im, b.re, b.im, roots[2 * k], roots[2 * k + 1]);
+            dst[2 * k] = pair.re;
+            dst[2 * k + 1] = pair.im;
+            dst[2 * (m - k)] = pair.mirrorRe;
+            dst[2 * (m - k) + 1] = pair.mirrorIm;
+        }
+    }
+}
+
 __aicore__ inline void WriteRealTile(__gm__ float* output, __ubuf__ float* data, __ubuf__ float* scratch,
                                      __ubuf__ float* roots, const __gm__ Tiling* t, int row, int tileRows,
-                                     int rowFloats, int outFloats, bool realOutput)
+                                     int rowFloats, int outFloats, bool realOutput, bool restored = false)
 {
     if (!realOutput && t->pass != 0 && t->n % 2) {
         asc_vf_call<fft_mixed::OddRealBoundary<false>>(dim3(256), data, scratch, t->n, t->pass, tileRows, rowFloats);
         PipeBarrier<PIPE_ALL>();
         if (t->pass == 2)
             data = scratch;
-    } else if (t->pass == 1) {
+    } else if (t->pass == 1 && !restored) {
         // Restore every mirrored frequency before the real-spectrum conversion.
         const int n = t->n;
         if (t->complexRowStride && tileRows * (n / 4) >= 256)
@@ -77,9 +125,13 @@ __aicore__ inline void FinishRealTile(__gm__ float* output, __ubuf__ float* retu
     auto* origin = returns + 4 * fragment + 2 * slot * J;
     const int q = t->tail;
     CrossCoreWaitFlag<2, PIPE_V>(8 + slot);
-    RestoreOutput<J, T, true>(realOutput, even, even + fragment, origin, x, 0, 0, prefix, q, tileRows, rowFloats);
+    const bool fused = J == 32 && T >= 32 && t->pass == 1 && tileRows == 2 && t->n == 32 * q;
+    if (fused)
+        asc_vf_call<RestoreHalfRows>(dim3(256), even, even + fragment, origin, x, roots, q, rowFloats);
+    else
+        RestoreOutput<J, T, true>(realOutput, even, even + fragment, origin, x, 0, 0, prefix, q, tileRows, rowFloats);
     PipeBarrier<PIPE_ALL>();
-    WriteRealTile(output, x, y, roots, t, row, tileRows, rowFloats, outFloats, realOutput);
+    WriteRealTile(output, x, y, roots, t, row, tileRows, rowFloats, outFloats, realOutput, fused);
 }
 // Each split task owns J consecutive prefix positions at every frequency.
 // The last (dummy) partner participates in synchronization but owns no GM.
@@ -152,16 +204,29 @@ __aicore__ inline void VectorRealWithArena(__gm__ float* xg, __gm__ float* rg, _
     int ordinal = 0, previousRow = 0;
     const int firstPair = 2 * (GetBlockIdx() / 2) * rowGroup;
     const int pairStep = 2 * GetBlockNum() * rowGroup;
+    // Refill x while restoring into y. Finish waits for SendPacked before
+    // reusing its two fragments for the two forward half-spectrum rows.
+    const bool prefetch = J == 32 && T >= 32 && pipeline && packedReal && tileRows == 2 && prefix == 16 &&
+                          N + 2 <= fragment;
+    const bool fusePack = prefetch && N == 32 * Q && Q / 2 < T;
+    const int pitch = prefetch && rowFloats > fragment ? fragment : rowFloats;
     for (int pair = firstPair; pair < batch; pair += pairStep) {
         for (int inner = 0; inner < rowGroup && pair + inner < batch; inner += tileRows) {
             // A dummy partner still acknowledges every tile.
             int row = pair + sub * rowGroup + inner;
-            for (int r = 0; r < tileRows; ++r) {
-                const int sourceRow = row + r < batch ? row + r : pair + inner;
-                asc_copy_gm2ub_align(x + r * rowFloats, xg + int64_t(inFloats) * sourceRow, 1, inFloats * 4, 0, 0,
-                                     false, 0, 0, 0);
+            if (prefetch) {
+                if (!ordinal) {
+                    LoadRealPair(x, xg, row, pair + inner, batch, inFloats, rowFloats);
+                    PipeBarrier<PIPE_ALL>();
+                }
+            } else {
+                for (int r = 0; r < tileRows; ++r) {
+                    const int sourceRow = row + r < batch ? row + r : pair + inner;
+                    asc_copy_gm2ub_align(x + r * rowFloats, xg + int64_t(inFloats) * sourceRow, 1, inFloats * 4, 0, 0,
+                                         false, 0, 0, 0);
+                }
+                PipeBarrier<PIPE_ALL>();
             }
-            PipeBarrier<PIPE_ALL>();
             auto* source = x;
             auto* scratch = y;
             if (oddReal || pass == 2) {
@@ -182,8 +247,8 @@ __aicore__ inline void VectorRealWithArena(__gm__ float* xg, __gm__ float* rg, _
             // The real boundary belongs outside the complete prefix + Cube FFT.
             auto* transformed = source;
             if constexpr (!PreTwisted)
-                transformed = fft_mixed::ComputeTileButterfly<fft_mixed::OddStagePath::WholeRow, true>(
-                    source, scratch, roots, t, tileRows, rowFloats, stageModes, workSize);
+                transformed = CubePrefix<J, T, true>(source, scratch, roots, t, tileRows, rowFloats, stageModes,
+                                                     workSize, false, fusePack);
             if (forwardFold && firstR != prefix) {
                 auto* compact = transformed == x ? y : x;
                 PipeBarrier<PIPE_V>();
@@ -198,7 +263,10 @@ __aicore__ inline void VectorRealWithArena(__gm__ float* xg, __gm__ float* rg, _
                 const int slot = ordinal % 2;
                 auto* returns = arena + resultBase;
                 auto* origin = returns + 4 * fragment + 2 * slot * J;
-                if (halfPrefix)
+                if (fusePack)
+                    asc_vf_call<PackPrefix4<T>>(dim3(256), transformed, roots, packed, origin, Q, rowFloats,
+                                                int(t->inverse));
+                else if (halfPrefix)
                     asc_vf_call<Pack<J, T, true, false, false, true>>(dim3(256), transformed, roots, packed, 0, 0,
                                                                       prefix, Q, tileRows, rowFloats, 1, origin);
                 else
@@ -207,9 +275,16 @@ __aicore__ inline void VectorRealWithArena(__gm__ float* xg, __gm__ float* rg, _
                 PipeBarrier<PIPE_ALL>();
                 SendPacked(packed, fragment, slot, 0, sub, 1);
                 CrossCoreSetFlag<2, PIPE_MTE3>(2 + slot);
+                if (prefetch) {
+                    const int64_t next = inner + 2 < rowGroup ? int64_t(pair) + inner + 2 : int64_t(pair) + pairStep;
+                    if (next < batch)
+                        LoadRealPair(x, xg, int(next) + sub * rowGroup, int(next), batch, inFloats, rowFloats);
+                }
                 if (ordinal)
-                    FinishRealTile<J, T>(yg, returns, x, y, roots, t, 1 - slot, previousRow, prefix, tileRows,
-                                         rowFloats, outFloats, realOutput);
+                    FinishRealTile<J, T>(yg, returns, prefetch ? y : x, prefetch ? packed : y, roots, t, 1 - slot,
+                                         previousRow, prefix, tileRows, pitch, outFloats, realOutput);
+                else if (prefetch)
+                    PipeBarrier<PIPE_ALL>();
                 previousRow = row;
                 ++ordinal;
                 continue;

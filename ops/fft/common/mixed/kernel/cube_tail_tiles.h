@@ -12,6 +12,189 @@
 namespace fft_cube_tiles {
 using Tiling = AsdSip::OpParam::MixedCommonTiling;
 using namespace AscendC;
+// A missing row still participates in the AIV pair. Read the group's
+// first valid row in its place, just like the non-pipelined path.
+__aicore__ inline void LoadRealPair(__ubuf__ float* dst, __gm__ float* input, int row, int fallback, int batch,
+                                    int width, int stride)
+{
+    if (row < batch - 1) {
+        asc_copy_gm2ub_align(dst, input + int64_t(row) * width, 2, width * 4, 0, 0, false, 0, width * 4, stride * 4);
+    } else {
+        const int first = row < batch ? row : fallback;
+        asc_copy_gm2ub_align(dst, input + int64_t(first) * width, 1, width * 4, 0, 0, false, 0, 0, 0);
+        asc_copy_gm2ub_align(dst + stride, input + int64_t(fallback) * width, 1, width * 4, 0, 0, false, 0, 0, 0);
+    }
+}
+
+struct RowValue {
+    float re, im;
+};
+
+// w is the float offset of frequency k. At k=0 only the real parts of
+// DC and Nyquist enter the packed row. Preserve BatchedRealBoundary's
+// scaling before sums that could overflow and subsequently cancel.
+__simt_callee__ inline RowValue UnpackHermitian(float ar, float ai, float br, float bi, __ubuf__ float* roots, int w)
+{
+    if (w == 0)
+        return {ar + br, ar - br};
+    constexpr float limit = __FLT_MAX__ / 8.0f;
+    const bool large = ar > limit || ar < -limit || ai > limit || ai < -limit || br > limit || br < -limit ||
+                       bi > limit || bi < -limit;
+    const float scale = large ? 0.125f : 1.0f;
+    const float factor = large ? 8.0f : 1.0f;
+    const float xr = ar * scale, xi = ai * scale, yr = br * scale, yi = bi * scale;
+    const float dr = xr - yr, di = xi + yi;
+    const float wr = roots[w], wi = roots[w + 1];
+    return {factor * (xr + yr - wr * di - wi * dr), factor * (xi - yi + wr * dr - wi * di)};
+}
+
+// A packed real row of length 32*Q has 16*Q complex values. Two rows fill
+// the 32 lanes. The first radix-4 pass reads four quarters, the second
+// uses every (N/16)-th root and leaves the layout expected by Pack.
+template <bool First, bool Unpack = false>
+__simt_vf__ __launch_bounds__(256) inline void RealPrefix4(__ubuf__ float* a, __ubuf__ float* b, __ubuf__ float* tw,
+                                                           int q, int stride, int inverse)
+{
+    constexpr int pitch = First ? 1 : 4;
+    for (int i = threadIdx.x; i < 8 * q; i += 256) {
+        const int row = i >= 4 * q;
+        const int local = i - row * 4 * q;
+        const int j = local & (pitch - 1);
+        const int offset = row * stride + 2 * ((local - j) * 4 + j);
+        float re[4], im[4];
+#pragma unroll
+        for (int t = 0; t < 4; ++t) {
+            const int pos = row * stride + 2 * (local + t * 4 * q);
+            const float xr = a[pos], xi = a[pos + 1];
+            if constexpr (Unpack) {
+                const int w = 2 * (local + t * 4 * q);
+                const int other = row * stride + 32 * q - w;
+                const auto value = UnpackHermitian(xr, xi, a[other], a[other + 1], tw, w);
+                re[t] = value.re;
+                im[t] = value.im;
+            } else if (First || t == 0) {
+                re[t] = xr;
+                im[t] = xi;
+            } else {
+                const int h = 4 * q * j * t;
+                re[t] = xr * tw[h] - xi * tw[h + 1];
+                im[t] = xr * tw[h + 1] + xi * tw[h];
+            }
+        }
+        const float er = re[0] + re[2], ei = im[0] + im[2];
+        const float orr = re[1] + re[3], oi = im[1] + im[3];
+        const float dr = re[0] - re[2], di = im[0] - im[2];
+        const float sign = inverse ? 1.0f : -1.0f;
+        const float sr = sign * (re[3] - re[1]), si = sign * (im[3] - im[1]);
+        b[offset] = er + orr;
+        b[offset + 1] = ei + oi;
+        b[offset + 2 * pitch] = dr + si;
+        b[offset + 2 * pitch + 1] = di - sr;
+        b[offset + 4 * pitch] = er - orr;
+        b[offset + 4 * pitch + 1] = ei - oi;
+        b[offset + 6 * pitch] = dr - si;
+        b[offset + 6 * pitch + 1] = di + sr;
+    }
+}
+
+struct FourBins {
+    RowValue bin[4];
+};
+
+__simt_callee__ inline FourBins SecondRadix4(__ubuf__ float* src, __ubuf__ float* roots, int q, int p, int j,
+                                             float sign)
+{
+    float re[4], im[4];
+    const int base = 2 * (4 * p + j);
+    re[0] = src[base];
+    im[0] = src[base + 1];
+#pragma unroll
+    for (int t = 1; t < 4; ++t) {
+        const int pos = base + 8 * q * t;
+        const float xr = src[pos], xi = src[pos + 1];
+        const int h = 4 * q * j * t;
+        re[t] = xr * roots[h] - xi * roots[h + 1];
+        im[t] = xr * roots[h + 1] + xi * roots[h];
+    }
+    const float er = re[0] + re[2], ei = im[0] + im[2];
+    const float orr = re[1] + re[3], oi = im[1] + im[3];
+    const float dr = re[0] - re[2], di = im[0] - im[2];
+    const float sr = sign * (re[3] - re[1]), si = sign * (im[3] - im[1]);
+    return {{{er + orr, ei + oi}, {dr + si, di - sr}, {er - orr, ei - oi}, {dr - si, di + sr}}};
+}
+
+__simt_callee__ inline RowValue TwistBin(RowValue z, __ubuf__ float* roots, int w)
+{
+    return {z.re * roots[w] - z.im * roots[w + 1], z.re * roots[w + 1] + z.im * roots[w]};
+}
+
+// Each thread produces lanes j, j+4, j+8 and j+12 for both p and Q-p.
+// The first unused Cube column also computes the origin for the return slot.
+template <int T>
+__simt_vf__ __launch_bounds__(256) inline void PackPrefix4(__ubuf__ float* src, __ubuf__ float* roots,
+                                                           __ubuf__ float* packed, __ubuf__ float* origin, int q,
+                                                           int stride, int inverse)
+{
+    constexpr int fragment = 64 * T;
+    const float sign = inverse ? 1.f : -1.f;
+    for (int i = threadIdx.x; i < 8 * T; i += 256) {
+        const int j = i & 3, row = (i >> 2) & 1, col = i >> 3;
+        const int p = col + 1;
+        const int base = row * 16 * T + (col / 8) * 128 + j * 8 + (col & 7);
+        auto* data = src + row * stride;
+        if (col == q / 2) {
+            const auto dc = SecondRadix4(data, roots, q, 0, j, sign);
+#pragma unroll
+            for (int t = 0; t < 4; ++t) {
+                const int o = 2 * (row * 16 + j + 4 * t);
+                origin[o] = dc.bin[t].re;
+                origin[o + 1] = dc.bin[t].im;
+            }
+        }
+        FourBins left, right;
+        if (p <= q / 2) {
+            left = SecondRadix4(data, roots, q, p, j, sign);
+            right = SecondRadix4(data, roots, q, q - p, j, sign);
+        }
+#pragma unroll
+        for (int t = 0; t < 4; ++t) {
+            const int u = j + 4 * t, pos = base + 32 * t;
+            RowValue a{}, b{};
+            if (p <= q / 2) {
+                a = TwistBin(left.bin[t], roots, 4 * p * u);
+                b = TwistBin(right.bin[t], roots, 4 * (q - p) * u);
+            }
+            packed[pos] = a.re + b.re;
+            packed[pos + 32 * T] = a.im + b.im;
+            packed[pos + fragment] = a.re - b.re;
+            packed[pos + fragment + 32 * T] = a.im - b.im;
+        }
+    }
+}
+
+template <int J, int T, bool Planned = false>
+__aicore__ inline __ubuf__ float* CubePrefix(__ubuf__ float* a, __ubuf__ float* b, __ubuf__ float* roots,
+                                             const __gm__ Tiling* t, int rows, int stride, uint32_t modes = 0,
+                                             int size = 0, bool unpack = false, bool fusePack = false)
+{
+    if constexpr (J == 32 && T >= 32) {
+        if (t->pass != 0 && rows == 2 && t->realCubePipeline && t->n == 32 * t->tail) {
+            if (unpack)
+                asc_vf_call<RealPrefix4<true, true>>(dim3(256), a, b, roots, int(t->tail), stride, 1);
+            else
+                asc_vf_call<RealPrefix4<true>>(dim3(256), a, b, roots, int(t->tail), stride, int(t->inverse));
+            PipeBarrier<PIPE_V>();
+            if (fusePack)
+                return b;
+            asc_vf_call<RealPrefix4<false>>(dim3(256), b, a, roots, int(t->tail), stride, int(t->inverse));
+            PipeBarrier<PIPE_V>();
+            return a;
+        }
+    }
+    return fft_mixed::ComputeTileButterfly<fft_mixed::OddStagePath::WholeRow, Planned>(a, b, roots, t, rows, stride,
+                                                                                       modes, size);
+}
+
 // Each AIV owns one half of the rows of both cosine and sine products.
 constexpr FixpipeConfig dnUb = {CO2Layout::COLUMN_MAJOR, true};
 // A whole odd C2R row only consumes the real part of the inverse transform.
@@ -469,20 +652,34 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
     int ordinal = 0, previousRow = 0;
     const int firstPair = Preplanned ? schedule->blocks[GetBlockIdx() / 2].start : 2 * (GetBlockIdx() / 2) * rowGroup;
     const int pairStep = Preplanned ? schedule->pairStep : 2 * GetBlockNum() * rowGroup;
+    // Refill x while restoring into y. Finish waits for SendPacked before
+    // reusing its two fragments for the two forward half-spectrum rows.
+    const bool prefetch = J == 32 && T >= 32 && pipeline && packedReal && tileRows == 2 && prefix == 16 &&
+                          N + 2 <= fragment;
+    const bool fusePack = prefetch && N == 32 * Q && Q / 2 < T;
+    const int pitch = prefetch && rowFloats > fragment ? fragment : rowFloats;
     for (int pair = firstPair; pair < batch; pair += pairStep) {
         for (int inner = 0; inner < rowGroup && pair + inner < batch; inner += tileRows) {
             // C2C aligned rows are independently owned; real passes retain their
             // alignment groups. A dummy partner still acknowledges every tile.
             int row = pair + sub * rowGroup + inner;
-            for (int r = 0; r < tileRows; ++r) {
-                const int sourceRow = row + r < batch ? row + r : pair + inner;
-                asc_copy_gm2ub_align(x + r * rowFloats, xg + int64_t(inStride) * sourceRow, 1, inFloats * 4, 0, 0,
-                                     false, 0, 0, 0);
+            if (prefetch) {
+                if (!ordinal) {
+                    LoadRealPair(x, xg, row, pair + inner, batch, inFloats, rowFloats);
+                    PipeBarrier<PIPE_ALL>();
+                }
+            } else {
+                for (int r = 0; r < tileRows; ++r) {
+                    const int sourceRow = row + r < batch ? row + r : pair + inner;
+                    asc_copy_gm2ub_align(x + r * rowFloats, xg + int64_t(inStride) * sourceRow, 1, inFloats * 4, 0, 0,
+                                         false, 0, 0, 0);
+                }
+                PipeBarrier<PIPE_ALL>();
             }
-            PipeBarrier<PIPE_ALL>();
             auto* source = x;
             auto* scratch = y;
-            if (oddReal || pass == 2) {
+            const bool unpack = prefetch && pass == 2 && t->inverse && N == 32 * Q;
+            if (oddReal || (pass == 2 && !unpack)) {
                 if (oddReal)
                     asc_vf_call<fft_mixed::OddRealBoundary<true>>(dim3(256), x, y, N, pass, tileRows, rowFloats);
                 else
@@ -491,11 +688,10 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
                 source = y;
                 scratch = x;
             }
-            // The real boundary belongs outside the complete prefix + Cube FFT.
+            // A fused inverse consumes the original half spectrum in the first V4.
             auto* transformed = source;
             if constexpr (!PreTwisted)
-                transformed = fft_mixed::ComputeTileButterfly<fft_mixed::OddStagePath::WholeRow>(
-                    source, scratch, roots, t, tileRows, rowFloats);
+                transformed = CubePrefix<J, T>(source, scratch, roots, t, tileRows, rowFloats, 0, 0, unpack, fusePack);
             auto* result = transformed == x ? y : x;
             PipeBarrier<PIPE_ALL>();
             if (pipeline) {
@@ -504,14 +700,25 @@ __aicore__ inline void Vector(__gm__ float* xg, __gm__ float* rg, __gm__ float* 
                 const int slot = ordinal % 2;
                 auto* returns = arena + resultBase;
                 auto* origin = returns + 4 * fragment + 2 * slot * J;
-                asc_vf_call<Pack<J, T, true>>(dim3(256), transformed, roots, packed, 0, 0, prefix, Q, tileRows,
-                                              rowFloats, packedReal ? 2 : 1, origin);
+                if (fusePack)
+                    asc_vf_call<PackPrefix4<T>>(dim3(256), transformed, roots, packed, origin, Q, rowFloats,
+                                                int(t->inverse));
+                else
+                    asc_vf_call<Pack<J, T, true>>(dim3(256), transformed, roots, packed, 0, 0, prefix, Q, tileRows,
+                                                  rowFloats, packedReal ? 2 : 1, origin);
                 PipeBarrier<PIPE_ALL>();
                 SendPacked(packed, fragment, slot, 0, sub, 1);
                 CrossCoreSetFlag<2, PIPE_MTE3>(2 + slot);
+                if (prefetch) {
+                    const int64_t next = inner + 2 < rowGroup ? int64_t(pair) + inner + 2 : int64_t(pair) + pairStep;
+                    if (next < batch)
+                        LoadRealPair(x, xg, int(next) + sub * rowGroup, int(next), batch, inFloats, rowFloats);
+                }
                 if (ordinal)
-                    FinishWholeTile<J, T>(yg, returns, x, y, roots, t, 1 - slot, previousRow, prefix, tileRows,
-                                          rowFloats, outFloats);
+                    FinishWholeTile<J, T>(yg, returns, prefetch ? y : x, prefetch ? packed : y, roots, t, 1 - slot,
+                                          previousRow, prefix, tileRows, pitch, outFloats);
+                else if (prefetch)
+                    PipeBarrier<PIPE_ALL>();
                 previousRow = row;
                 ++ordinal;
                 continue;

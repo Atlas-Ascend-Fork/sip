@@ -686,6 +686,19 @@ static std::unique_ptr<FftOperation> MakeDecomposedReal(int n, int rows, bool c2
     return op;
 }
 
+#ifdef ASDSIP_FFT2D_STRIPES
+static std::unique_ptr<FftOperation> TryStripeChirp(int n, int rows, bool forward, int aiv, bool complexAxis)
+{
+    const auto chirp = fft1d::PlanStripeChirp(n, rows, forward, aiv, complexAxis);
+    if (chirp.Valid()) {
+        auto op = std::make_unique<FftC2CDecomposeCore>(chirp, rows, forward, MakeChildC2C);
+        if (op->Init2D())
+            return op;
+    }
+    return nullptr;
+}
+#endif
+
 void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, bool preferLongDecomposition = false,
                  AxisUse use = AxisUse::General)
 {
@@ -730,6 +743,19 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
         return;
     }
     const bool real2d = axis2d && realPlan;
+#ifdef ASDSIP_FFT2D_STRIPES
+    // A separate transpose makes the complex column just as contiguous
+    // as the real row. Use its full length and the actual half-spectrum batch.
+    const bool realRow = dim == 1 && fftType == plan.fftType && plan.fftSizes[0] > 1;
+    const bool complexColumn = dim == 0 && fftType == ASCEND_FFT_C2C && plan.fftSizes[1] > 1;
+    if (real2d && (realRow || complexColumn) && (plan.fftType == ASCEND_FFT_R2C) == plan.isForward()) {
+        const int aiv = Mki::PlatformInfo::Instance().GetCoreNum(Mki::CoreType::CORE_TYPE_VECTOR);
+        if (auto op = TryStripeChirp(fftSize, static_cast<int>(batchSize), plan.isForward(), aiv, complexColumn)) {
+            plan.steps.push_back(PlanStep{std::move(op)});
+            return;
+        }
+    }
+#endif
     using RealRoute = fft1d::Real2dAxisRoute;
     const auto pass = static_cast<OpParam::MixedCommonPass>(mixedPass);
     const bool square = real2d && plan.batchSize == 1 && plan.fftSizes[0] == plan.fftSizes[1] &&
@@ -900,56 +926,90 @@ void addFFT3DStep(FFTPlan& plan, int64_t fftSizeX, int64_t fftSizeY, int64_t fft
 }
 
 #ifdef ASDSIP_FFT2D_STRIPES
-// Build both axes together for native Ascend 950 complex64 matrices.
+static void AddStripeColumns(FFTPlan& plan, const fft2d::StripePlan& s)
+{
+    using fft2d::Mode;
+    const auto add = [&](Mode stage, const fft2d::StripePlan& stripe) {
+        plan.steps.push_back(PlanStep{fft2d::MakeStripe(stage, stripe, !plan.isForward())});
+    };
+    if (s.inner.tail) {
+        // The outer residue index becomes part of the batch of the inner transform.
+        auto inner = s;
+        inner.outer = s.columnR;
+        inner.shape.h /= s.columnR;
+        inner.shape.batch *= s.columnR;
+        inner.columnR = s.inner.tail;
+        inner.cube = s.inner;
+        add(Mode::CubeFinish, inner);
+        add(Mode::CubeFinish, s);
+    } else if (s.column == Mode::Single || s.column == Mode::Columns) {
+        add(s.column, s);
+    } else {
+        if (s.shape.h != s.columnR && !s.foldPrefix)
+            add(s.column, s);
+        add(s.cube.tail ? Mode::CubeFinish : Mode::Finish, s);
+    }
+}
+
+static std::unique_ptr<FftOperation> MakeStripeRealRow(int n, int rows, bool r2c, int aiv)
+{
+    if (auto op = TryStripeChirp(n, rows, r2c, aiv, false))
+        return op;
+    return MakeContiguous1DAxis(n, rows, r2c ? ASCEND_FFT_R2C : ASCEND_FFT_C2R, r2c);
+}
+
+// Native real transforms share the complex column kernels, with a compact
+// H x (W/2+1) layout between stages. Only the real row sees the full W.
 static bool TryFused2D(FFTPlan& plan)
 {
     if (UseOpsFftKernelBackend() || Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950)
         return false;
+    const bool real = plan.fftType != ASCEND_FFT_C2C;
+    const bool r2c = plan.fftType == ASCEND_FFT_R2C;
+    const int64_t width = plan.fftSizes[1];
+    if (real && (width < 2 || width > 8192 || r2c != plan.isForward()))
+        return false;
+    const int64_t columns = real ? width / 2 + 1 : width;
     const int aiv = Mki::PlatformInfo::Instance().GetCoreNum(Mki::CoreType::CORE_TYPE_VECTOR);
     fft2d::StripePlan s;
-    if (!fft2d::PlanStripes(s, plan.fftSizes[0], plan.fftSizes[1], plan.batchSize, aiv))
+    if (!fft2d::PlanStripes(s, plan.fftSizes[0], columns, plan.batchSize, aiv, real))
         return false;
-    const bool inverse = !plan.isForward();
     using fft2d::Mode;
-    const auto add = [&](Mode stage) { plan.steps.push_back(PlanStep{fft2d::MakeStripe(stage, s, inverse)}); };
-    // Commit a complete pair of axes or let init2DSteps build its contiguous plan.
+    // Commit both axes or let init2DSteps build the original plan.
     try {
         if (s.column == Mode::AxisOnly) {
-            const int n = std::max(s.shape.h, s.shape.w);
-            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(n, s.shape.batch, ASCEND_FFT_C2C, !inverse)});
+            const int n = real ? int(width) : std::max(s.shape.h, s.shape.w);
+            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(n, s.shape.batch, plan.fftType, plan.isForward())});
             if (std::getenv("ASDSIP_FFT_PLAN_TRACE"))
                 std::cerr << "FFT2D_AXIS_ONLY n=" << n << " batch=" << s.shape.batch << "\n";
             return true;
         }
-        if (s.row == Mode::RowTranspose) {
-            add(s.row);
+        if (plan.fftType == ASCEND_FFT_C2R) {
+            AddStripeColumns(plan, s);
+            // Retain the compact 2D Cube output schedule only for actual
+            // Hermitian Cube rows. Vec and RegBase use the standalone plan.
+            const int rows = s.shape.batch * s.shape.h;
+            const OpParam::FftMixedCommon row{width, rows, OpParam::MixedCommonPass::Hermitian, true, false, true,
+                                              true,  true};
+            if (OpParam::ValidMixedCommon(row) && OpParam::UseMixedCubeTail(row))
+                addFFTSteps(plan, 1, rows, ASCEND_FFT_C2R);
+            else
+                plan.steps.push_back(PlanStep{MakeStripeRealRow(int(width), rows, false, aiv)});
             return true;
         }
-        if (s.rowR) {
-            add(s.row);
+        if (s.row == Mode::RowTranspose || s.rowR) {
+            plan.steps.push_back(PlanStep{fft2d::MakeStripe(s.row, s, !plan.isForward())});
+        } else if (r2c) {
+            const int rows = s.shape.batch * s.shape.h;
+            plan.steps.push_back(PlanStep{MakeStripeRealRow(int(width), rows, true, aiv)});
         } else {
-            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(s.shape.w, s.shape.batch * s.shape.h, ASCEND_FFT_C2C,
-                                                               !inverse, false, AxisUse::FusedRow)});
+            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(int(width), s.shape.batch * s.shape.h, plan.fftType,
+                                                               plan.isForward(), false, AxisUse::FusedRow)});
         }
-        if (s.inner.tail) {
-            // The outer residue index becomes part of the batch of the inner transform.
-            auto inner = s;
-            inner.outer = s.columnR;
-            inner.shape.h /= s.columnR;
-            inner.shape.batch *= s.columnR;
-            inner.columnR = s.inner.tail;
-            inner.cube = s.inner;
-            plan.steps.push_back(PlanStep{fft2d::MakeStripe(Mode::CubeFinish, inner, inverse)});
-            add(Mode::CubeFinish);
-        } else if (s.column == Mode::Single || s.column == Mode::Columns) {
-            add(s.column);
-        } else {
-            if (s.shape.h != s.columnR)
-                add(s.column);
-            add(s.cube.tail ? Mode::CubeFinish : Mode::Finish);
-        }
+        if (s.row != Mode::RowTranspose)
+            AddStripeColumns(plan, s);
     } catch (const std::exception& error) {
-        ASDSIP_LOG(WARN) << "Cannot initialize fused 2D C2C, using contiguous axes: " << error.what();
+        ASDSIP_LOG(WARN) << "Cannot initialize fused 2D FFT, using contiguous axes: " << error.what();
         plan.steps.clear();
         return false;
     }
@@ -968,6 +1028,12 @@ void init2DSteps(FFTPlan& plan)
 
     SVector<int64_t> dimsStepOne;
     SVector<int64_t> dimsStepTwo;
+#ifdef ASDSIP_FFT2D_STRIPES
+    if (TryFused2D(plan)) {
+        plan.markInitialized();
+        return;
+    }
+#endif
     switch (plan.fftType) {
         case asdFftType::ASCEND_FFT_C2R:
             if (Fft2dSupportVertical(batchSize, fftSizeX, fftSizeY, plan.fftType)) {
@@ -1006,10 +1072,7 @@ void init2DSteps(FFTPlan& plan)
             addFFTTransposeStep(plan, K_LAST_DIM, K_PENULTIMATE_DIM, dimsStepTwo);
             break;
         case asdFftType::ASCEND_FFT_C2C:
-#ifdef ASDSIP_FFT2D_STRIPES
-            if (TryFused2D(plan))
-                break;
-#else
+#ifndef ASDSIP_FFT2D_STRIPES
             if (const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE"); trace && std::strcmp(trace, "1") == 0)
                 std::cerr << "ASDSIP_FFT2D_STRIPES_DISABLED\n";
 #endif

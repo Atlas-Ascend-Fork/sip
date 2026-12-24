@@ -206,6 +206,37 @@ static void CheckForwardSplits()
 static void CheckRealGroups()
 {
     for (bool realInput : {true, false}) {
+        for (int n : {1543, 3086}) {
+            require(!fft1d::PlanRealChirp(n, realInput).Valid());
+            auto plan = fft1d::PlanStripeChirp(n, 4272, realInput, 64, false);
+            require(plan.Valid() && plan.RealInput() == realInput && plan.ChirpLength() == 1543);
+            require(plan.inner == 4096 && plan.GroupRows(4272) == 252);
+        }
+        for (int n : {251, 502, 1536, 1545, 8192, 8209})
+            require(!fft1d::PlanStripeChirp(n, 1024, realInput, 64, false).Valid());
+        require(!fft1d::PlanStripeChirp(257, 127, realInput, 64, false).Valid());
+        require(fft1d::PlanStripeChirp(257, 128, realInput, 64, false).Valid());
+        require(fft1d::PlanStripeChirp(521, 32, realInput, 64, false).Valid());
+        // Test both axis types across the public 2D grid, including the
+        // last safe batch and the next batch for interleaved float indexing.
+        for (int n = 2; n <= 8192; ++n) {
+            for (bool complexAxis : {false, true}) {
+                const int k = complexAxis || n % 2 ? n : n / 2;
+                const int stride = complexAxis ? 2 * n : 2 * (n / 2 + 1);
+                const int limit = INT32_MAX / stride;
+                auto p = fft1d::PlanStripeChirp(n, limit, realInput, 64, complexAxis);
+                require(!fft1d::PlanStripeChirp(n, limit + 1, realInput, 64, complexAxis).Valid());
+                if (!p.Valid())
+                    continue;
+                require(p.RealChirp() != complexAxis && p.ChirpLength() == k);
+                require(p.inner >= 2 * k - 1 && p.inner / 2 < 2 * k - 1);
+                require(complexAxis ? p.pass == OpParam::DecomposePass::PadChirp : p.RealInput() == realInput);
+            }
+        }
+        require(fft1d::PlanStripeChirp(2 * 3 * 271, 128, realInput, 64, false).Valid());
+        require(fft1d::PlanStripeChirp(2 * 337, 128, realInput, 64, true).Valid());
+        require(!fft1d::PlanStripeChirp(16 * 283, 128, realInput, 64, true).Valid());
+        require(fft1d::PlanStripeChirp(3 * 2053, 128, realInput, 64, false).Valid());
         for (int n : {1, 2, 8193, 9009, 10000, 18048, 36004, 519232, 1 << 27})
             require(!fft1d::PlanRealChirp(n, realInput).Valid());
         for (int n : {9001, 18002, 65537, 524309, 134217689}) {

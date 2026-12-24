@@ -9,4 +9,5 @@ add_operation(FftC2CDecomposeOperation operation.cpp)
 add_kernel(fft_c2c_decompose ascend950 vector kernel/decompose.asc FftC2CDecomposeKernel
     CACHE_POLICY compiler-default
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/ops/include
-    DEPENDS ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_decompose.h)
+    DEPENDS ${PROJECT_SOURCE_DIR}/ops/include/params/fft_c2c_decompose.h
+            ${CMAKE_CURRENT_SOURCE_DIR}/kernel/chirp_boundary.h)

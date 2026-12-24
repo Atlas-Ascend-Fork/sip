@@ -22,6 +22,19 @@ can run alone subject to its axis index checks.
 The public batch remains a positive int32. The input, output and largest group's
 workspace must fit in device memory. Use `--group c2c` for the dedicated 2D cases.
 
+On Ascend 950 builds with CANN 9.3 or later, forward R2C and inverse C2R
+can use column kernels directly on the compact H x (W/2+1) complex spectrum
+(integer division). The real 1D row pass runs first for R2C and last for C2R.
+The fused plan requires H in 1..8192, W in 2..8192, signed 32-bit indexing
+of the interleaved half spectrum, and a supported column layout. When column
+fusion is unavailable, transposes keep the two transforms contiguous. Each
+eligible axis can independently use Bluestein for a large prime factor.
+Only the real axis folds even lengths in half. The complex column uses the
+full height. Convolutions up to 8192 points run in local memory, while longer
+ones use grouped stages when the estimated butterfly work justifies them.
+Use `--group real2d` on these builds to check in-place execution, half-spectrum
+strides and independent axis selection.
+
 Exact aliasing on the common core uses a temporary output and copy-back.
 Partially overlapping buffers are rejected.
 

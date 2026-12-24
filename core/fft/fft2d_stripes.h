@@ -37,7 +37,8 @@ enum class Mode {
 };
 
 extern "C" void launch_fft2d_cube(int blocks, void* stream, float* x, float* y, float* tw,
-                                  OpParam::MixedCommonTiling* params, int m, int cols, int lanes, int width, int outer);
+                                  OpParam::MixedCommonTiling* params, int m, int cols, int lanes, int width, int outer,
+                                  bool prefetch, bool fold);
 extern "C" void launch_fft2d_rows(int blocks, void* stream, float* x, float* y, float* tw, float* scratch, int n,
                                   int batch);
 extern "C" void launch_fft2d_horizontal(int blocks, void* stream, float* x, float* y, float* tw, int m, int r,
@@ -95,7 +96,7 @@ inline int PairTableFloats(int r)
     return r > 17 ? (2 * half * (half + 1) + 7) / 8 * 8 : 0;
 }
 
-inline int FinishWidth(int n, int r, int aiv = 0, int cols = 0, int batch = 1)
+inline int FinishWidth(int n, int r, int aiv = 0, int cols = 0, int batch = 1, bool halfSpectrum = false)
 {
     const int room = OpParam::MIXED_ARENA_FLOATS - 2 * n - PairTableFloats(r);
     const int capacity = room / (6 * r);
@@ -109,7 +110,18 @@ inline int FinishWidth(int n, int r, int aiv = 0, int cols = 0, int batch = 1)
     if (limit > 0 && m < aiv && aiv % m == 0) {
         const int perWave = aiv / m;
         const int groups = ((cols + limit * perWave - 1) / (limit * perWave)) * perWave;
-        return ((cols + 32 * groups - 1) / (32 * groups)) * 32;
+        const int tile = ((cols + 32 * groups - 1) / (32 * groups)) * 32;
+        // Rounding a stripe up to a SIMD vector can remove a whole job.
+        // Use paired vectors when they restore full waves and lower the
+        // maximum number of columns assigned to one AIV.
+        if (halfSpectrum && r > 17 && tile > 64) {
+            const int stripes = (cols + tile - 1) / tile;
+            const int pairs = (cols + 63) / 64;
+            const int waves = (stripes + perWave - 1) / perWave;
+            if (stripes % perWave && pairs % perWave == 0 && (pairs / perWave) * 64 < waves * tile)
+                return 64;
+        }
+        return tile;
     }
     return limit;
 }
@@ -208,12 +220,14 @@ inline bool Fits(Mode mode, int n, int r)
 // Keep the two factorizations separate even when both axes use stripe kernels.
 struct Matrix {
     int h, w, batch;
+    bool halfSpectrum = false;
 };
 
 struct StripePlan {
     Matrix shape{};
     OpParam::CubeTailPlan cube{}, inner{};
     int outer = 1;
+    bool foldPrefix = false;
     int columnR = 0;
     int rowR = 0;
     Mode column = Mode::Direct;
@@ -276,6 +290,17 @@ inline int ColumnCubeArena(const OpParam::CubeTailPlan& c, int h)
     const int input = 2 * c.lanes * (c.tail + 1);
     const int extra = input > result ? input : 0;
     return result + 2 * c.outBlocks * fragment + OpParam::CubeWeightOffset(h) + extra;
+}
+
+// Single-panel plans retain the DC row in the first slot. Only the
+// transformed data needs a second slot, immediately after the roots.
+inline int PrefetchFloats(const OpParam::CubeTailPlan& c, int h)
+{
+    const bool wide = c.lanes == 128 && c.width == 32 && c.tail >= 53 && h == 32 * c.tail;
+    if (c.kBlocks != 1 || c.outBlocks != 1 || (!wide && !(c.lanes == 64 && c.width >= 48)))
+        return 0;
+    const int next = 2 * c.lanes * c.tail;
+    return ColumnCubeArena(c, h) + next <= OpParam::MIXED_ARENA_FLOATS ? next : 0;
 }
 
 inline OpParam::CubeTailPlan CubePanel(int q)
@@ -362,31 +387,51 @@ inline void ColumnWeights(std::vector<float>& tw, int h, const OpParam::CubeTail
     }
 }
 
-inline bool PlanStripes(StripePlan& plan, int64_t h, int64_t w, int64_t batch, int aiv)
+// A real transform supplies a compact half spectrum. Its rows have
+// already been transformed (R2C), or must be transformed last (C2R).
+inline bool PlanStripes(StripePlan& plan, int64_t h, int64_t w, int64_t batch, int aiv, bool columnsOnly = false)
 {
     // Bound every interleaved float index and every derived batch before narrowing.
     if (aiv <= 0 || h < 1 || h > 8192 || w < 1 || w > 8192 || batch < 1 || batch > INT32_MAX / (2 * h * w))
         return false;
     plan = {};
-    plan.shape = {int(h), int(w), int(batch)};
+    plan.shape = {int(h), int(w), int(batch), columnsOnly};
     if (h == 1 || w == 1) {
         plan.column = Mode::AxisOnly;
         return true;
     }
     const bool oldGrid = h == w && h % 32 == 0 && (h & (h - 1));
-    if (oldGrid && h <= 256) {
+    if (!columnsOnly && oldGrid && h <= 256) {
         plan.columnR = 1;
         plan.row = Mode::RowTranspose;
         return true;
     }
     int r = ColumnFactor(int(h));
+    // A long vector butterfly can use a single 128-column Cube panel.
+    // Require another wave to prefetch and at most 1/8 padding overhead.
+    if (columnsOnly && r >= 53 && h == 32 * r) {
+        auto candidate = CubePanel(r);
+        WidenStripe(candidate, plan.shape, aiv);
+        const int stripes = (int(w) + candidate.lanes - 1) / candidate.lanes;
+        if (candidate.lanes == 128 && 32 * batch * stripes > aiv && (stripes * candidate.lanes - w) * 8 <= w &&
+            PrefetchFloats(candidate, int(h)))
+            plan.cube = candidate;
+    }
     if (!r) {
         if (!PlanColumnCube(plan, aiv))
             return false;
         r = plan.cube.tail;
     }
+    // One Stockham stage can feed the entire panel from UB. Keep at
+    // least eight adjacent complex values in every full DMA burst.
+    if (columnsOnly && plan.cube.tail && !plan.inner.tail && plan.cube.kBlocks == 1) {
+        const int m = int(h) / r;
+        const int lanes = plan.cube.lanes;
+        plan.foldPrefix = (m == 2 || m == 4 || m == 8) && (lanes == 32 || lanes == 64) && plan.cube.width >= 48 &&
+                          lanes >= 8 * m && w >= 8;
+    }
     plan.columnR = r;
-    const int rowR = ColumnRadix(int(w));
+    const int rowR = columnsOnly ? 0 : ColumnRadix(int(w));
     if (rowR && !plan.inner.tail) {
         const int prefix = int(w) / rowR;
         const OpParam::FftMixedCommon p{w,     batch * h, OpParam::MixedCommonPass::Complex, false, false, true, true,
@@ -415,6 +460,7 @@ public:
           columnR_(plan.columnR),
           cube_(plan.cube),
           outer_(plan.outer),
+          fold_(plan.foldPrefix),
           inverse_(inverse)
     {
         const bool horizontal = mode == Mode::RowGrouped || mode == Mode::RowPrefetch;
@@ -453,8 +499,8 @@ public:
         const int length = finish || horizontal || full ? n_ : m;
         tile_ = rows       ? 4 :
                 horizontal ? RowTile(mode_, n_, r_) :
-                cube       ? (outer_ > 1 ? cube_.lanes / m : cube_.lanes) :
-                finish     ? FinishWidth(n_, r_, aiv, shape_.w, shape_.batch) :
+                cube       ? ((fold_ || outer_ > 1) ? cube_.lanes / m : cube_.lanes) :
+                finish     ? FinishWidth(n_, r_, aiv, shape_.w, shape_.batch, shape_.halfSpectrum) :
                              ColumnWidth(mode_, n_, r_, shape_.w, shape_.batch, aiv);
         // Two-row prefetch must not cross a vertical residue or a batch boundary.
         if (horizontal && (shape_.h / columnR_) % 2)
@@ -462,16 +508,25 @@ public:
         // Finish rounds the last stripe up to a full 32-complex vector.
         if (mode_ == Mode::Finish && tile_ % 32)
             return false;
-        const int arena = cube ? ColumnCubeArena(cube_, n_) : ArenaFloats(mode_, n_, r_, tile_);
+        int arena = cube ? ColumnCubeArena(cube_, n_) : ArenaFloats(mode_, n_, r_, tile_);
         if (tile_ <= 0 || arena > OpParam::MIXED_ARENA_FLOATS)
             return false;
         const int stripes = (shape_.w + tile_ - 1) / tile_;
         const int jobs = rows || horizontal ? shape_.h / tile_ :
-                         finish             ? (outer_ > 1 ? 1 : m) * stripes :
+                         finish             ? ((fold_ || outer_ > 1) ? 1 : m) * stripes :
                                               (full ? 1 : r_) * stripes;
         blocks_ = std::min(aiv, shape_.batch * jobs);
         if (cube && !InitCube(aiv, shape_.batch * jobs))
             return false;
+        if (cube && shape_.halfSpectrum && outer_ == 1 && shape_.batch * jobs > 2 * blocks_) {
+            // A single Stockham stage swaps the source and packet. Its
+            // second slot must therefore hold the whole packed panel.
+            const int next = fold_ ? 4 * cube_.lanes * cube_.width : PrefetchFloats(cube_, n_);
+            if (next > OpParam::MIXED_ARENA_FLOATS - arena)
+                return false;
+            prefetch_ = next != 0;
+            arena += next;
+        }
         const int extra = !cube && (finish || full || horizontal) ? PairTableFloats(r_) : 0;
         const int matrix = (length * 2 + 7) / 8 * 8;
         std::vector<float> tw(matrix + extra);
@@ -501,7 +556,8 @@ public:
         if (std::getenv("ASDSIP_FFT_PLAN_TRACE"))
             std::cerr << "FFT2D_FUSION mode=" << int(mode_) << " n=" << n_ << " m=" << m << " r=" << r_
                       << " inverse=" << inverse_ << " tile=" << tile_ << " blocks=" << blocks_ << " ub=" << (arena * 4)
-                      << " h=" << shape_.h << " w=" << shape_.w << " batch=" << shape_.batch << '\n';
+                      << " fold=" << fold_ << " prefetch=" << prefetch_ << " h=" << shape_.h << " w=" << shape_.w
+                      << " batch=" << shape_.batch << '\n';
         return true;
     }
 
@@ -531,7 +587,7 @@ public:
                                     shape_.batch);
         else if (mode_ == Mode::CubeFinish)
             launch_fft2d_cube(blocks_, stream, input, output, roots, params_, m, shape_.w, cube_.lanes, cube_.width,
-                              outer_);
+                              outer_, prefetch_, fold_);
         else if (mode_ == Mode::Finish)
             launch_fft2d_finish(blocks_, stream, input, output, roots, m, r_, tile_, rootBytes_, shape_.w,
                                 shape_.batch);
@@ -580,7 +636,9 @@ private:
     OpParam::CubeTailPlan cube_;
     int outer_;
     OpParam::MixedCommonTiling* params_ = nullptr;
+    bool fold_;
     bool inverse_;
+    bool prefetch_ = false;
     void* tw_ = nullptr;
 };
 

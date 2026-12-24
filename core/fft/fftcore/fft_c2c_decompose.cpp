@@ -19,6 +19,15 @@
 #include <acl/acl.h>
 #include <mki/utils/rt/rt.h>
 
+#ifdef ASDSIP_FFT2D_CHIRP
+#include <mki/utils/platform/platform_info.h>
+#include "fft_c2c_regbase_optimized_plan.h"
+#include "fft_c2c_coefficients.h"
+
+extern "C" void launch_fft2d_chirp(int blocks, void* stream, float* x, float* y, float* c, float* filter, float* tw,
+                                   int n, int length, int rows, bool forward, bool complexAxis);
+#endif
+
 #include "fftcore/fft_c2c_decompose_core.h"
 #include "log/log.h"
 #include "ops.h"
@@ -143,6 +152,75 @@ struct FftC2CDecomposeCore::Impl {
     bool forward;
     MakeChild makeChild;
     DevicePtr coefficients, spectrum;
+#ifdef ASDSIP_FFT2D_CHIRP
+    DevicePtr stripeRoots;
+    int stripeBlocks = 0;
+    int aliasRows = 0;
+    bool InitStripe()
+    {
+        const int m = shape.inner;
+        const bool complexAxis = shape.pass == DecomposePass::PadChirp;
+        if ((!complexAxis && (!shape.RealChirp() || shape.RealInput() != forward)) || shape.n > 8192 ||
+            (m != 1024 && m != 2048 && m != 4096 && m != 8192))
+            return false;
+        const int cores = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR);
+        if (cores <= 0)
+            return false;
+        std::vector<float> roots;
+        for (bool inverse : {false, true}) {
+            // The long kernel reverses the filtered spectrum and reuses the forward table.
+            if (inverse && m == 8192)
+                break;
+            const auto plan = fft::c2c::SelectRegBaseOptimized(m, batch, inverse, cores, 1);
+            const auto table = fft::c2c::BuildLocalTwiddles(plan.core);
+            if (table.size() != size_t(2 * m))
+                return false;
+            roots.insert(roots.end(), table.begin(), table.end());
+        }
+        stripeRoots = Upload(roots.data(), roots.size() * sizeof(float));
+        BuildBluestein();
+        stripeBlocks = std::min(batch, cores);
+        // Only exact aliases need staging. Keep group boundaries aligned even for odd rows.
+        aliasRows = std::min(batch, (1 << 20) / m);
+        const size_t outputFloats = complexAxis ? 2 * shape.n : (forward ? 2 * (shape.n / 2 + 1) : shape.n);
+        childBytes = getAlignedSize(outputFloats * sizeof(float) * aliasRows);
+        if (std::getenv("ASDSIP_FFT_PLAN_TRACE"))
+            std::cerr << "FFT2D_CHIRP n=" << shape.n << " length=" << m << " rows=" << batch << " forward=" << forward
+                      << " alias_rows=" << aliasRows << " complex=" << complexAxis << " workspace=" << childBytes
+                      << '\n';
+        return true;
+    }
+
+    void RunStripe(void* input, void* output, size_t inRow, size_t outRow, void* stream,
+                   workspace::Workspace& workspace)
+    {
+        const auto launch = [&](void* src, void* dst, int rows) {
+            launch_fft2d_chirp(std::min(stripeBlocks, rows), stream, static_cast<float*>(src), static_cast<float*>(dst),
+                               static_cast<float*>(coefficients.get()), static_cast<float*>(spectrum.get()),
+                               static_cast<float*>(stripeRoots.get()), shape.n, shape.inner, rows, forward,
+                               shape.pass == DecomposePass::PadChirp);
+        };
+        if (input != output) {
+            launch(input, output, batch);
+            return;
+        }
+        auto* stage = workspace.allocate(childBytes);
+        const int groups = 1 + (batch - 1) / aliasRows;
+        for (int g = 0; g < groups; ++g) {
+            // R2C grows rows and must consume the final input group first. C2R shrinks them.
+            const int start = (forward ? groups - 1 - g : g) * aliasRows;
+            const int count = std::min(aliasRows, batch - start);
+            launch(static_cast<uint8_t*>(input) + start * inRow, stage, count);
+            auto* dst = static_cast<uint8_t*>(output) + start * outRow;
+            const size_t bytes = count * outRow;
+            if (MkiRtMemCopyAsync(dst, bytes, stage, bytes, MKIRT_MEMCOPY_DEVICE_TO_DEVICE, stream) != MKIRT_SUCCESS) {
+                workspace.recycleLast();
+                throw std::runtime_error("Cannot copy in-place 2D chirp output");
+            }
+        }
+        workspace.recycleLast();
+    }
+#endif
     struct Group {
         int rows = 0;
         std::unique_ptr<FftOperation> first, second;
@@ -243,6 +321,18 @@ FftC2CDecomposeCore::FftC2CDecomposeCore(const OpParam::FftC2CDecompose& shape, 
 {}
 FftC2CDecomposeCore::~FftC2CDecomposeCore() = default;
 
+bool FftC2CDecomposeCore::Init2D()
+{
+#ifdef ASDSIP_FFT2D_CHIRP
+    auto& p = *impl_;
+    if (p.batch < 1 || !p.shape.Valid())
+        return false;
+    if (p.InitStripe())
+        return true;
+#endif
+    return init();
+}
+
 bool FftC2CDecomposeCore::init()
 {
     auto& p = *impl_;
@@ -288,6 +378,12 @@ void FftC2CDecomposeCore::Run(void* input, void* output, void* stream, workspace
     if (!in || !out || (in % alignof(float)) || (out % alignof(float)) || (in < out && out - in < inRow * p.batch) ||
         (out < in && in - out < outRow * p.batch))
         throw std::invalid_argument("FFT decomposition requires disjoint or exactly aliased buffers");
+#ifdef ASDSIP_FFT2D_CHIRP
+    if (p.stripeBlocks) {
+        p.RunStripe(input, output, inRow, outRow, stream, workspace);
+        return;
+    }
+#endif
     auto* a = static_cast<uint8_t*>(workspace.allocate(EstimateWorkspaceSize()));
     auto* b = a + p.bufferBytes;
     try {

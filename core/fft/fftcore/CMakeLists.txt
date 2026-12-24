@@ -124,6 +124,22 @@ if(TARGET ascendc_cpp_fft_cube_tail_ascend950)
         set_source_files_properties("${stripes_obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
         target_sources(fft_core PRIVATE "${stripes_obj}")
         target_compile_definitions(fft_core INTERFACE ASDSIP_FFT2D_STRIPES)
+
+        set(chirp_obj "${CMAKE_CURRENT_BINARY_DIR}/fft2d_chirp.o")
+        set(chirp_reg "${PROJECT_SOURCE_DIR}/ops/fft/real/fft_regbase/fft_regbase/kernel/arch35/vendor")
+        set(chirp_plan "${PROJECT_SOURCE_DIR}/ops/fft/c2c/fft_regbase/fft_regbase/large")
+        set(chirp_src "${PROJECT_SOURCE_DIR}/ops/fft/c2c/decompose/kernel")
+        add_custom_command(OUTPUT "${chirp_obj}"
+            COMMAND "${C2C_BISHENG}" -x asc --npu-arch=dav-3510 -std=c++17 -O2 -fPIC
+                    "-I${chirp_reg}" "-I${chirp_plan}" "-I${chirp_src}"
+                    -c "${c2c_kernel_dir}/fft2d_chirp.asc" -o "${chirp_obj}"
+            DEPENDS "${c2c_kernel_dir}/fft2d_chirp.asc" "${chirp_src}/chirp_boundary.h"
+                    "${chirp_reg}/regbase_small_impl.h" "${chirp_reg}/regbase_small.h"
+                    "${chirp_reg}/regbase_contiguous_impl.h" "${chirp_plan}/fft_c2c_plan.h"
+            VERBATIM)
+        set_source_files_properties("${chirp_obj}" PROPERTIES GENERATED TRUE EXTERNAL_OBJECT TRUE)
+        target_sources(fft_core PRIVATE "${chirp_obj}")
+        target_compile_definitions(fft_core PRIVATE ASDSIP_FFT2D_CHIRP)
     endif()
     target_compile_definitions(fft_core PRIVATE ASDSIP_C2C_ROW_SPLIT)
     # Bisheng-generated host launchers call the Ascend C profiling runtime.
