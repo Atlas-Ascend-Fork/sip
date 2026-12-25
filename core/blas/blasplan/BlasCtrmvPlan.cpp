@@ -79,6 +79,10 @@ AsdSip::AspbStatus BlasCtrmvPlan::SetUploTensor()
 
 AsdSip::AspbStatus BlasCtrmvPlan::FreeTensor()
 {
+    if (uploAclTensor != nullptr) {
+        aclDestroyTensor(uploAclTensor);
+        uploAclTensor = nullptr;
+    }
     if (uploTensor.data != nullptr) {
         FreeTensorInDevice(uploTensor);
         uploTensor.data = nullptr;
@@ -86,10 +90,6 @@ AsdSip::AspbStatus BlasCtrmvPlan::FreeTensor()
     if (uploTensor.hostData != nullptr) {
         delete[] static_cast<float*>(uploTensor.hostData);
         uploTensor.hostData = nullptr;
-    }
-    if (uploAclTensor != nullptr) {
-        aclDestroyTensor(uploAclTensor);
-        uploAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

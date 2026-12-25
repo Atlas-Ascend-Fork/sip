@@ -65,6 +65,10 @@ AsdSip::AspbStatus BlasIamaxPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasIamaxPlan::FreeTensor()
 {
+    if (zeroAclTensor != nullptr) {
+        aclDestroyTensor(zeroAclTensor);
+        zeroAclTensor = nullptr;
+    }
     if (zeroTensor.data != nullptr) {
         FreeTensorInDevice(zeroTensor);
         zeroTensor.data = nullptr;
@@ -72,10 +76,6 @@ AsdSip::AspbStatus BlasIamaxPlan::FreeTensor()
     if (zeroTensor.hostData != nullptr) {
         delete[] static_cast<int32_t*>(zeroTensor.hostData);
         zeroTensor.hostData = nullptr;
-    }
-    if (zeroAclTensor != nullptr) {
-        aclDestroyTensor(zeroAclTensor);
-        zeroAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

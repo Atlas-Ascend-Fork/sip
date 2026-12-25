@@ -70,6 +70,10 @@ AsdSip::AspbStatus BlasCgercPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasCgercPlan::FreeTensor()
 {
+    if (gatherAclOffset != nullptr) {
+        aclDestroyTensor(gatherAclOffset);
+        gatherAclOffset = nullptr;
+    }
     if (gatherOffset.data != nullptr) {
         FreeTensorInDevice(this->gatherOffset);
         gatherOffset.data = nullptr;
@@ -77,10 +81,6 @@ AsdSip::AspbStatus BlasCgercPlan::FreeTensor()
     if (gatherOffset.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(gatherOffset.hostData);
         gatherOffset.hostData = nullptr;
-    }
-    if (gatherAclOffset != nullptr) {
-        aclDestroyTensor(gatherAclOffset);
-        gatherAclOffset = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

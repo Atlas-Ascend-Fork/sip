@@ -88,17 +88,16 @@ AsdSip::AspbStatus BlasSmatinvBatchedPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasSmatinvBatchedPlan::FreeTensor()
 {
+    if (uniMatAclReal != nullptr) {
+        aclDestroyTensor(uniMatAclReal);
+        uniMatAclReal = nullptr;
+    }
     if (uniMatReal.data != nullptr) {
         FreeTensorInDevice(uniMatReal);
         uniMatReal.data = nullptr;
     }
     if (uniMatReal.hostData != nullptr) {
         uniMatReal.hostData = nullptr;
-    }
-
-    if (uniMatAclReal != nullptr) {
-        aclDestroyTensor(uniMatAclReal);
-        uniMatAclReal = nullptr;
     }
 
     return ErrorType::ACL_SUCCESS;

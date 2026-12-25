@@ -145,6 +145,18 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasCmatinvBatchedPlan::FreeTensor()
 {
+    if (uniMatAclReal != nullptr) {
+        aclDestroyTensor(uniMatAclReal);
+        uniMatAclReal = nullptr;
+    }
+    if (uniMatAclImag != nullptr) {
+        aclDestroyTensor(uniMatAclImag);
+        uniMatAclImag = nullptr;
+    }
+    if (offsetAclTensor != nullptr) {
+        aclDestroyTensor(offsetAclTensor);
+        offsetAclTensor = nullptr;
+    }
     if (uniMatReal.data != nullptr) {
         FreeTensorInDevice(uniMatReal);
         uniMatReal.data = nullptr;
@@ -167,19 +179,6 @@ AsdSip::AspbStatus BlasCmatinvBatchedPlan::FreeTensor()
     }
     if (offsetTensor.hostData != nullptr) {
         offsetTensor.hostData = nullptr;
-    }
-
-    if (uniMatAclReal != nullptr) {
-        aclDestroyTensor(uniMatAclReal);
-        uniMatAclReal = nullptr;
-    }
-    if (uniMatAclImag != nullptr) {
-        aclDestroyTensor(uniMatAclImag);
-        uniMatAclImag = nullptr;
-    }
-    if (offsetAclTensor != nullptr) {
-        aclDestroyTensor(offsetAclTensor);
-        offsetAclTensor = nullptr;
     }
 
     return ErrorType::ACL_SUCCESS;

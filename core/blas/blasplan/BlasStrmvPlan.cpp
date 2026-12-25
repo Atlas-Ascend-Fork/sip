@@ -77,6 +77,10 @@ AsdSip::AspbStatus BlasStrmvPlan::SetMaskTensor()
 
 AsdSip::AspbStatus BlasStrmvPlan::FreeTensor()
 {
+    if (maskAclTensor != nullptr) {
+        aclDestroyTensor(maskAclTensor);
+        maskAclTensor = nullptr;
+    }
     if (maskTensor.data != nullptr) {
         FreeTensorInDevice(maskTensor);
         maskTensor.data = nullptr;
@@ -84,10 +88,6 @@ AsdSip::AspbStatus BlasStrmvPlan::FreeTensor()
     if (maskTensor.hostData != nullptr) {
         delete[] static_cast<float*>(maskTensor.hostData);
         maskTensor.hostData = nullptr;
-    }
-    if (maskAclTensor != nullptr) {
-        aclDestroyTensor(maskAclTensor);
-        maskAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

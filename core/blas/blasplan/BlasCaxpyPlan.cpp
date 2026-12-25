@@ -75,6 +75,10 @@ AsdSip::AspbStatus BlasCaxpyPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasCaxpyPlan::FreeTensor()
 {
+    if (augAclTensor != nullptr) {
+        aclDestroyTensor(augAclTensor);
+        augAclTensor = nullptr;
+    }
     if (augTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(augTensor.hostData);
         augTensor.hostData = nullptr;
@@ -82,10 +86,6 @@ AsdSip::AspbStatus BlasCaxpyPlan::FreeTensor()
     if (augTensor.data != nullptr) {
         FreeTensorInDevice(this->augTensor);
         augTensor.data = nullptr;
-    }
-    if (augAclTensor != nullptr) {
-        aclDestroyTensor(augAclTensor);
-        augAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

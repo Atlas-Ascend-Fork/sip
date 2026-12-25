@@ -73,6 +73,10 @@ AsdSip::AspbStatus BlasComplexMatDotPlan::CreateTensor()
 
 AsdSip::AspbStatus BlasComplexMatDotPlan::FreeTensor()
 {
+    if (augAclTensor != nullptr) {
+        aclDestroyTensor(augAclTensor);
+        augAclTensor = nullptr;
+    }
     if (augDotTensor.data != nullptr) {
         FreeTensorInDevice(this->augDotTensor);
         augDotTensor.data = nullptr;
@@ -80,10 +84,6 @@ AsdSip::AspbStatus BlasComplexMatDotPlan::FreeTensor()
     if (augDotTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(augDotTensor.hostData);
         augDotTensor.hostData = nullptr;
-    }
-    if (augAclTensor != nullptr) {
-        aclDestroyTensor(augAclTensor);
-        augAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

@@ -210,11 +210,15 @@ void FftC2CCoreArch35::DestroyInDevice()
             }
         }
         stageTilingDeviceAddrs.clear();
+        // 释放后必须复位 runInfo 的悬空地址，否则再次调用本函数（如析构）会
+        // 走 else 分支对同一设备指针二次释放（issue #912）
+        runInfo.SetTilingDeviceAddr(nullptr);
     } else {
         uint8_t* deviceLaunchBuffer = runInfo.GetTilingDeviceAddr();
         if (deviceLaunchBuffer != nullptr) {
             MkiRtMemFreeDevice(deviceLaunchBuffer);
         }
+        runInfo.SetTilingDeviceAddr(nullptr);
     }
 
     if (opsDftMatrix != nullptr) {

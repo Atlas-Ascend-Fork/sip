@@ -143,6 +143,10 @@ void BlasCgemvBatchedPlan::SetMaskTensor()
 
 AsdSip::AspbStatus BlasCgemvBatchedPlan::FreeTensor()
 {
+    if (maskAclTensor != nullptr) {
+        aclDestroyTensor(maskAclTensor);
+        maskAclTensor = nullptr;
+    }
     if (maskTensor.data != nullptr) {
         FreeTensorInDevice(maskTensor);
         maskTensor.data = nullptr;
@@ -150,10 +154,6 @@ AsdSip::AspbStatus BlasCgemvBatchedPlan::FreeTensor()
     if (maskTensor.hostData != nullptr) {
         delete[] static_cast<uint32_t*>(maskTensor.hostData);
         maskTensor.hostData = nullptr;
-    }
-    if (maskAclTensor != nullptr) {
-        aclDestroyTensor(maskAclTensor);
-        maskAclTensor = nullptr;
     }
     return ErrorType::ACL_SUCCESS;
 }

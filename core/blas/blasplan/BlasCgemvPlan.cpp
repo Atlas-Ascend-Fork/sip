@@ -133,6 +133,15 @@ AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
         TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {static_cast<int64_t>(ySize / sizeof(std::complex<float>))}, {}, 0};
     yInTensor.dataSize = static_cast<uint64_t>(ySize);
 
+    // 重复调用（执行期刷新，PR #219 检视 P2）：先销毁旧 aclTensor 描述符再重建，
+    // 否则 aclCreateTensor 的旧指针被直接覆盖，迭代调用场景线性泄漏描述符。
+    // 描述符销毁必须先于旧设备内存释放（issue #883）：否则分配/拷贝失败路径会
+    // 残留指向已释放设备地址的悬空 yInAclTensor（Device UAF 风险）
+    if (yInAclTensor != nullptr) {
+        (void)aclDestroyTensor(yInAclTensor);
+        yInAclTensor = nullptr;
+    }
+
     // 构造函数与 CreateTensor 均会调用 SetyInTensor，重复分配前必须释放旧设备内存，
     // 否则首次分配的指针被覆盖造成泄漏（issue #115）
     if (yInTensor.data != nullptr) {
@@ -151,13 +160,6 @@ AsdSip::AspbStatus BlasCgemvPlan::SetyInTensor(aclTensor* y)
         FreeTensorInDevice(yInTensor);
         yInTensor.data = nullptr;
         return ErrorType::ACL_ERROR_INVALID_PARAM;
-    }
-
-    // 重复调用（执行期刷新，PR #219 检视 P2）：先销毁旧 aclTensor 描述符再重建，
-    // 否则 aclCreateTensor 的旧指针被直接覆盖，迭代调用场景线性泄漏描述符
-    if (yInAclTensor != nullptr) {
-        (void)aclDestroyTensor(yInAclTensor);
-        yInAclTensor = nullptr;
     }
 
     toAclTensor(yInTensor, yInAclTensor);
