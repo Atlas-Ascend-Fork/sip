@@ -8,6 +8,7 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <limits>
 #include <mki/utils/status/status.h>
 #include <mki/utils/platform/platform_info.h>
 #include <mki/utils/SVector/SVector.h>
@@ -37,11 +38,15 @@ constexpr uint32_t SUB_BLOCK_NUM = 2;
 
 AsdSip::AspbStatus DftTilingForComplex32(DftTilingData* tilingDataPtr, uint32_t maxCore)
 {
+    ASDSIP_CHECK(tilingDataPtr != nullptr && tilingDataPtr->n > 0 && tilingDataPtr->m > 0 && maxCore > 0,
+                 "Invalid DftTilingForComplex32 parameters", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     int32_t maxBatchPreCore = static_cast<int32_t>(UB_SIZE / 3 / sizeof(int16_t) / tilingDataPtr->n);
     int32_t vecNum = static_cast<int32_t>(maxCore * SUB_BLOCK_NUM);
+    ASDSIP_CHECK(maxBatchPreCore > 0 && vecNum > 0 && maxBatchPreCore <= std::numeric_limits<int32_t>::max() / vecNum,
+                 "Complex32 DFT exceeds UB capacity", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     int32_t maxBatchPreLoop = maxBatchPreCore * vecNum;
     if (tilingDataPtr->m > maxBatchPreLoop) {
-        tilingDataPtr->loopTime = (tilingDataPtr->m + maxBatchPreLoop - 1) / maxBatchPreLoop;
+        tilingDataPtr->loopTime = 1 + (tilingDataPtr->m - 1) / maxBatchPreLoop;
         tilingDataPtr->batchNumPreLoop = maxBatchPreLoop;
         tilingDataPtr->batchNumPreCore = maxBatchPreCore;
         tilingDataPtr->batchTailNum = tilingDataPtr->m - maxBatchPreLoop * (tilingDataPtr->loopTime - 1);
@@ -65,6 +70,9 @@ AsdSip::AspbStatus DftTiling(const LaunchParam& launchParam, KernelInfo& kernelI
     DftTilingData* tilingDataPtr = reinterpret_cast<AsdSip::DftTilingData*>(kernelInfo.GetTilingHostAddr());
     ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be empty",
                  return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_CHECK(param.batchSize > 0 && param.fftN > 0 &&
+                     param.fftN <= std::numeric_limits<int32_t>::max() / static_cast<int32_t>(DFT_SIZE_MULTIPLIER),
+                 "Invalid DftTiling dimensions", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     const int thresholdK = 32768;
     const int cubeDataCountPerLoopSmall = 128;
@@ -90,14 +98,14 @@ AsdSip::AspbStatus DftTiling(const LaunchParam& launchParam, KernelInfo& kernelI
         tilingDataPtr->n0 = cubeDataCountPerLoopLarge;
         tilingDataPtr->k0 = cubeDataCountPerLoopLarge;
     }
-    uint32_t maxCore = 0;
-    maxCore = static_cast<uint32_t>(PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE));
+    uint32_t maxCore = static_cast<uint32_t>(PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE));
     if (maxCore == 0) {
         maxCore = 1;
     }
 
     if (launchParam.GetInTensor(0).desc.dtype == TENSOR_DTYPE_COMPLEX32) {
-        DftTilingForComplex32(tilingDataPtr, maxCore);
+        ASDSIP_CHECK(DftTilingForComplex32(tilingDataPtr, maxCore) == AsdSip::ErrorType::ACL_SUCCESS,
+                     "DftTilingForComplex32 failed", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     }
 
     kernelInfo.SetBlockDim(maxCore);

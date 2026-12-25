@@ -49,21 +49,6 @@ struct UnfoldParams {
     const int64_t step;
 };
 
-// 计算out expected signal len
-// 前置约束：调用链位于 IstftParamsCheck 之后，center 已被强制 true、lengthOpt
-// 已被强制 0（见 core/fft/istft.cpp 的检查改写），本函数仅承载 center=true 路径。
-// 原 lengthOpt>0 与 center=false 两分支为不可达死代码，且 center=false 公式
-// 有误（end-start+len 为 2 倍长度）；若后续放开 center=false/lengthOpt 支持，
-// 需重新设计公式（本函数与 core/fft/istft.cpp 同款副本，两处必须同步修改）。
-int64_t ComputerExpectedSliceSignalLen(struct IstftDesc& istftAnyParms)
-{
-    const int64_t nFft = istftAnyParms.nFft;
-    const int64_t expectedOutputSignalLen = nFft + istftAnyParms.hopLengthOpt * (istftAnyParms.nFrames - 1);
-    const int64_t start = nFft / 2;
-    const int64_t end = -(nFft / 2);
-    return end - start + expectedOutputSignalLen;
-}
-
 // 计算归一化系数
 float IstftFftNormalizationScale(int64_t normalization, int64_t signal)
 {
@@ -243,8 +228,11 @@ void UnfoldBackwardCp64(Mki::Tensor& grad, Mki::Tensor& out, struct UnfoldParams
 
 size_t SliceWindowSize(struct IstftDesc istftAnyDesc)
 {
+    if (istftAnyDesc.nFft <= 0) {
+        return 0;
+    }
     size_t dtypeSize = istftAnyDesc.windowDtype == COMPLEX_CODE ? sizeof(std::complex<float>) : sizeof(float);
-    return static_cast<size_t>(ComputerExpectedSliceSignalLen(istftAnyDesc)) * dtypeSize;
+    return static_cast<size_t>(istftAnyDesc.nFft) * dtypeSize;
 }
 
 class WorkspaceScopeGuard {
