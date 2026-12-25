@@ -687,9 +687,9 @@ static std::unique_ptr<FftOperation> MakeDecomposedReal(int n, int rows, bool c2
 }
 
 #ifdef ASDSIP_FFT2D_STRIPES
-static std::unique_ptr<FftOperation> TryStripeChirp(int n, int rows, bool forward, int aiv, bool complexAxis)
+static std::unique_ptr<FftOperation> TryStripeChirp(int n, int rows, bool forward, int aiv, fft1d::StripeAxis axis)
 {
-    const auto chirp = fft1d::PlanStripeChirp(n, rows, forward, aiv, complexAxis);
+    const auto chirp = fft1d::PlanStripeChirp(n, rows, forward, aiv, axis);
     if (chirp.Valid()) {
         auto op = std::make_unique<FftC2CDecomposeCore>(chirp, rows, forward, MakeChildC2C);
         if (op->Init2D())
@@ -736,6 +736,15 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
     if (axis2d && plan.fftType == asdFftType::ASCEND_FFT_C2C && fftType == asdFftType::ASCEND_FFT_C2C) {
         // The transpose between passes makes each axis a batch of contiguous 1D transforms.
         const int rows = static_cast<int>(batchSize);
+#ifdef ASDSIP_FFT2D_STRIPES
+        if (plan.fftSizes[0] > 1 && plan.fftSizes[1] > 1) {
+            const int aiv = Mki::PlatformInfo::Instance().GetCoreNum(Mki::CoreType::CORE_TYPE_VECTOR);
+            if (auto op = TryStripeChirp(fftSize, rows, plan.isForward(), aiv, fft1d::StripeAxis::C2C)) {
+                plan.steps.push_back(PlanStep{std::move(op)});
+                return;
+            }
+        }
+#endif
         plan.steps.push_back(PlanStep{MakeChildC2C(fftSize, rows, plan.isForward())});
         const char* trace = std::getenv("ASDSIP_FFT_PLAN_TRACE");
         if (trace && std::strcmp(trace, "1") == 0)
@@ -750,7 +759,8 @@ void addFFTSteps(FFTPlan& plan, int dim, int64_t batchSize, asdFftType fftType, 
     const bool complexColumn = dim == 0 && fftType == ASCEND_FFT_C2C && plan.fftSizes[1] > 1;
     if (real2d && (realRow || complexColumn) && (plan.fftType == ASCEND_FFT_R2C) == plan.isForward()) {
         const int aiv = Mki::PlatformInfo::Instance().GetCoreNum(Mki::CoreType::CORE_TYPE_VECTOR);
-        if (auto op = TryStripeChirp(fftSize, static_cast<int>(batchSize), plan.isForward(), aiv, complexColumn)) {
+        const auto axis = complexColumn ? fft1d::StripeAxis::HalfSpectrumColumn : fft1d::StripeAxis::RealRow;
+        if (auto op = TryStripeChirp(fftSize, static_cast<int>(batchSize), plan.isForward(), aiv, axis)) {
             plan.steps.push_back(PlanStep{std::move(op)});
             return;
         }
@@ -953,7 +963,7 @@ static void AddStripeColumns(FFTPlan& plan, const fft2d::StripePlan& s)
 
 static std::unique_ptr<FftOperation> MakeStripeRealRow(int n, int rows, bool r2c, int aiv)
 {
-    if (auto op = TryStripeChirp(n, rows, r2c, aiv, false))
+    if (auto op = TryStripeChirp(n, rows, r2c, aiv, fft1d::StripeAxis::RealRow))
         return op;
     return MakeContiguous1DAxis(n, rows, r2c ? ASCEND_FFT_R2C : ASCEND_FFT_C2R, r2c);
 }
@@ -1003,8 +1013,12 @@ static bool TryFused2D(FFTPlan& plan)
             const int rows = s.shape.batch * s.shape.h;
             plan.steps.push_back(PlanStep{MakeStripeRealRow(int(width), rows, true, aiv)});
         } else {
-            plan.steps.push_back(PlanStep{MakeContiguous1DAxis(int(width), s.shape.batch * s.shape.h, plan.fftType,
-                                                               plan.isForward(), false, AxisUse::FusedRow)});
+            // The column kernels consume ordinary row-major complex spectra.
+            const int rows = s.shape.batch * s.shape.h;
+            auto row = TryStripeChirp(int(width), rows, plan.isForward(), aiv, fft1d::StripeAxis::C2C);
+            if (!row)
+                row = MakeContiguous1DAxis(int(width), rows, plan.fftType, plan.isForward(), false, AxisUse::FusedRow);
+            plan.steps.push_back(PlanStep{std::move(row)});
         }
         if (s.row != Mode::RowTranspose)
             AddStripeColumns(plan, s);

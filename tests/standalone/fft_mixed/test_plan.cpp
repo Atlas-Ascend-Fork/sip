@@ -203,20 +203,54 @@ static void CheckForwardSplits()
     require(!r2c_split::FuseForwardOutput(split) && split.outputBlocks > 0);
 }
 
+static void CheckC2CStripeChirp()
+{
+    using fft1d::PlanStripeChirp;
+    using fft1d::StripeAxis;
+    for (bool forward : {true, false}) {
+        for (int n : {251, 4096, 8192, 8209})
+            require(!PlanStripeChirp(n, 1, forward, 64, StripeAxis::C2C).Valid());
+        const auto small = PlanStripeChirp(257, 47, forward, 64, StripeAxis::C2C);
+        require(small.Valid() && small.pass == OpParam::DecomposePass::PadChirp && small.inner == 1024);
+        require(!PlanStripeChirp(257, 47, forward, 64, StripeAxis::HalfSpectrumColumn).Valid());
+        // A nearly full wave and a second wave with only one row have different costs.
+        for (int aiv : {32, 64, 72}) {
+            require(PlanStripeChirp(4369, aiv / 4, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(4369, aiv / 2, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(7940, aiv - 1, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(7940, aiv, forward, aiv, StripeAxis::C2C).Valid());
+            require(PlanStripeChirp(7940, aiv + 1, forward, aiv, StripeAxis::C2C).Valid());
+            require(PlanStripeChirp(8189, aiv, forward, aiv, StripeAxis::C2C).Valid());
+            // Both 4314 and 7327 would qualify after padding, but only 7327 reaches 192.
+            require(!PlanStripeChirp(4314, aiv, forward, aiv, StripeAxis::C2C).Valid());
+            require(PlanStripeChirp(7327, aiv, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(7327, 2 * aiv, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(7184, aiv, forward, aiv, StripeAxis::C2C).Valid());
+            require(!PlanStripeChirp(7327, aiv, forward, aiv, StripeAxis::HalfSpectrumColumn).Valid());
+            require(!PlanStripeChirp(7940, aiv - 1, forward, aiv, StripeAxis::HalfSpectrumColumn).Valid());
+            require(!PlanStripeChirp(7940, aiv + 1, forward, aiv, StripeAxis::HalfSpectrumColumn).Valid());
+        }
+        const int limit = INT32_MAX / (2 * 8191);
+        require(PlanStripeChirp(8191, limit, forward, 64, StripeAxis::C2C).Valid());
+        require(!PlanStripeChirp(8191, limit + 1, forward, 64, StripeAxis::C2C).Valid());
+    }
+}
+
 static void CheckRealGroups()
 {
+    using fft1d::StripeAxis;
     for (bool realInput : {true, false}) {
         for (int n : {1543, 3086}) {
             require(!fft1d::PlanRealChirp(n, realInput).Valid());
-            auto plan = fft1d::PlanStripeChirp(n, 4272, realInput, 64, false);
+            auto plan = fft1d::PlanStripeChirp(n, 4272, realInput, 64, StripeAxis::RealRow);
             require(plan.Valid() && plan.RealInput() == realInput && plan.ChirpLength() == 1543);
             require(plan.inner == 4096 && plan.GroupRows(4272) == 252);
         }
         for (int n : {251, 502, 1536, 1545, 8192, 8209})
-            require(!fft1d::PlanStripeChirp(n, 1024, realInput, 64, false).Valid());
-        require(!fft1d::PlanStripeChirp(257, 127, realInput, 64, false).Valid());
-        require(fft1d::PlanStripeChirp(257, 128, realInput, 64, false).Valid());
-        require(fft1d::PlanStripeChirp(521, 32, realInput, 64, false).Valid());
+            require(!fft1d::PlanStripeChirp(n, 1024, realInput, 64, StripeAxis::RealRow).Valid());
+        require(!fft1d::PlanStripeChirp(257, 127, realInput, 64, StripeAxis::RealRow).Valid());
+        require(fft1d::PlanStripeChirp(257, 128, realInput, 64, StripeAxis::RealRow).Valid());
+        require(fft1d::PlanStripeChirp(521, 32, realInput, 64, StripeAxis::RealRow).Valid());
         // Test both axis types across the public 2D grid, including the
         // last safe batch and the next batch for interleaved float indexing.
         for (int n = 2; n <= 8192; ++n) {
@@ -224,8 +258,9 @@ static void CheckRealGroups()
                 const int k = complexAxis || n % 2 ? n : n / 2;
                 const int stride = complexAxis ? 2 * n : 2 * (n / 2 + 1);
                 const int limit = INT32_MAX / stride;
-                auto p = fft1d::PlanStripeChirp(n, limit, realInput, 64, complexAxis);
-                require(!fft1d::PlanStripeChirp(n, limit + 1, realInput, 64, complexAxis).Valid());
+                const auto axis = complexAxis ? StripeAxis::HalfSpectrumColumn : StripeAxis::RealRow;
+                auto p = fft1d::PlanStripeChirp(n, limit, realInput, 64, axis);
+                require(!fft1d::PlanStripeChirp(n, limit + 1, realInput, 64, axis).Valid());
                 if (!p.Valid())
                     continue;
                 require(p.RealChirp() != complexAxis && p.ChirpLength() == k);
@@ -233,10 +268,10 @@ static void CheckRealGroups()
                 require(complexAxis ? p.pass == OpParam::DecomposePass::PadChirp : p.RealInput() == realInput);
             }
         }
-        require(fft1d::PlanStripeChirp(2 * 3 * 271, 128, realInput, 64, false).Valid());
-        require(fft1d::PlanStripeChirp(2 * 337, 128, realInput, 64, true).Valid());
-        require(!fft1d::PlanStripeChirp(16 * 283, 128, realInput, 64, true).Valid());
-        require(fft1d::PlanStripeChirp(3 * 2053, 128, realInput, 64, false).Valid());
+        require(fft1d::PlanStripeChirp(2 * 3 * 271, 128, realInput, 64, StripeAxis::RealRow).Valid());
+        require(fft1d::PlanStripeChirp(2 * 337, 128, realInput, 64, StripeAxis::HalfSpectrumColumn).Valid());
+        require(!fft1d::PlanStripeChirp(16 * 283, 128, realInput, 64, StripeAxis::HalfSpectrumColumn).Valid());
+        require(fft1d::PlanStripeChirp(3 * 2053, 128, realInput, 64, StripeAxis::RealRow).Valid());
         for (int n : {1, 2, 8193, 9009, 10000, 18048, 36004, 519232, 1 << 27})
             require(!fft1d::PlanRealChirp(n, realInput).Valid());
         for (int n : {9001, 18002, 65537, 524309, 134217689}) {
@@ -320,6 +355,7 @@ int main(int argc, char** argv)
     Check2DC2CGroups();
     CheckHermitianSplits();
     CheckForwardSplits();
+    CheckC2CStripeChirp();
     CheckRealGroups();
     for (int n : {8193, 9001, 9009, 10000, 12012, 18002, 262144, 1 << 27})
         require(fft::a5::UseRealDecomposition(n, 16, false));

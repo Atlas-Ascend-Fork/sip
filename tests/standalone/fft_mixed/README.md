@@ -12,8 +12,19 @@ for contiguous axes that their existing paths cannot handle. Each pass uses its
 actual row count, type and direction. Run
 `python3 test_nd_axes.py <fft_bench> <device> <output>` to check axis selection and accuracy.
 On Ascend 950 with CANN 9.3 or later, eligible native 2D C2C matrices use fused
-row and column stages. A singleton axis can be skipped. Other matrices and
-earlier toolchains use 1D plans with transposes. In both cases the plan groups
+row and column stages. A singleton axis can be skipped. With two nontrivial axes,
+a contiguous C2C row or transposed column of length N up to 8192 can use Bluestein
+when its largest prime factor P exceeds 251. For convolution length L above 8192,
+the planner first checks `N * P * slots >= 208 * L * rows`. Here `slots` rounds the
+axis row count up to a whole wave of AIVs. This empirical estimate includes
+idle AIVs in the final wave of the direct large-radix transform.
+If the check fails, only a single wave of rows (at most 64 on a 64-AIV device)
+with `N * P >= 192 * L` is reconsidered. The direct paired-frequency loop
+has `floor(P / 4) * (N / P)` tasks. Round this count up to a multiple of 256
+threads and substitute four times the rounded count for N in the first check.
+The row count includes the external batch within the current matrix group.
+Other axes reuse 1D plans. Earlier toolchains use 1D plans with transposes.
+In both cases the plan groups
 complete matrices before deriving row counts, with 64-bit input and output offsets.
 The 32-bit indexing limit applies within each group, including padded row strides.
 If splitting cannot keep the next matrix group 32-byte aligned within this

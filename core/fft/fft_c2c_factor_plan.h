@@ -171,15 +171,40 @@ inline OpParam::FftC2CDecompose PlanRealChirp(int n, bool realInput, bool allowD
     return {first, n, 0, child.inner};
 }
 
+enum class StripeAxis { RealRow, HalfSpectrumColumn, C2C };
+
+inline bool PreferLongC2CChirp(int n, int largest, int length, int rows, int aiv)
+{
+    constexpr int minWork = 192;
+    constexpr int waveWork = 208;
+    const int64_t slots = (int64_t(rows) + aiv - 1) / aiv * aiv;
+    const int64_t work = int64_t(n) * largest;
+    const int64_t target = int64_t(length) * waveWork * rows;
+    if (work * slots >= target)
+        return true;
+    if (rows > aiv || work < int64_t(length) * minWork)
+        return false;
+
+    // Within one AIV wave, estimate the last partial iteration of the
+    // 256-thread paired-frequency loop in OddSymmetricStage. Each task
+    // covers two frequencies and their mirrors. Ignore the separate DC loop.
+    constexpr int threads = 256;
+    const int pairs = (largest / 4) * (n / largest);
+    const int paddedPairs = (pairs + threads - 1) / threads * threads;
+    return int64_t(paddedPairs) * 4 * largest * slots >= target;
+}
+
 // A single large radix can dominate a composite transform. Bluestein
 // works for the whole axis regardless of whether its length is prime.
-inline OpParam::FftC2CDecompose PlanStripeChirp(int n, int rows, bool forward, int aiv, bool complexAxis)
+inline OpParam::FftC2CDecompose PlanStripeChirp(int n, int rows, bool forward, int aiv, StripeAxis axis)
 {
     if (n < 3 || n > 8192 || rows < 1 || aiv < 1)
         return {};
+    const bool complexAxis = axis != StripeAxis::RealRow;
+    const bool c2c = axis == StripeAxis::C2C;
     const int k = complexAxis ? n : OpParam::RealFftSize(n);
     const int stride = complexAxis ? 2 * n : 2 * (n / 2 + 1);
-    if (rows > INT32_MAX / stride || k <= 251 || (k < 512 && rows < 2LL * aiv))
+    if (rows > INT32_MAX / stride || k <= 251 || (!c2c && k < 512 && rows < 2LL * aiv))
         return {};
     const int largest = OpParam::LargestPrimeFactor(k);
     if (largest <= 251)
@@ -188,11 +213,13 @@ inline OpParam::FftC2CDecompose PlanStripeChirp(int n, int rows, bool forward, i
     while (length < 2 * k - 1)
         length *= 2;
     // Beyond the single-UB kernels the two FFTs and three boundary stages
-    // exchange full spectra through GM. Require enough saved large-radix
-    // work per padded point to pay for those passes (empirical threshold).
-    constexpr int minWorkPerPoint = 256;
-    if (length > 8192 && int64_t(k) * largest < int64_t(length) * minWorkPerPoint)
-        return {};
+    // exchange full spectra through GM. Keep the real-transform threshold.
+    if (length > 8192) {
+        const bool useChirp = c2c ? PreferLongC2CChirp(k, largest, length, rows, aiv) :
+                                    int64_t(k) * largest >= int64_t(length) * 256;
+        if (!useChirp)
+            return {};
+    }
     const auto pass = complexAxis ? OpParam::DecomposePass::PadChirp :
                       forward     ? OpParam::DecomposePass::PackChirp :
                                     OpParam::DecomposePass::ExpandChirp;
