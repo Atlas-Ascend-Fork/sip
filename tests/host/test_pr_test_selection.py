@@ -200,3 +200,12 @@ def test_plan_ut_clean_failure_for_failing_binary(monkeypatch, tmp_path, capsys)
     captured = capsys.readouterr()
     assert "UT selection failed" in captured.err
     assert "exit code 3" in captured.err
+
+
+def test_typed_suite_names_ignore_gtest_annotations():
+    listing = "Plain.\n  Basic\nTyped/0.  # TypeParam = int\n  Vector\n  \n  Sweep/0  # GetParam() = 1\n"
+    assert _MODULE.parse_gtest_listing(listing) == {
+        "Plain.Basic",
+        "Typed/0.Vector",
+        "Typed/0.Sweep/0",
+    }

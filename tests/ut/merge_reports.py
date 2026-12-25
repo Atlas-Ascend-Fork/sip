@@ -95,8 +95,8 @@ def _merge_shards(
             # status 判定仅在其缺省时兜底
             if status_not_run and not has_skip_child:
                 skipped += 1
-            failures += len(case.findall("failure"))
-            errors += len(case.findall("error"))
+            failures += case.find("failure") is not None
+            errors += case.find("error") is not None
             skipped += len(case.findall("skipped"))
             if case.findall("failure") or case.findall("error"):
                 snippet = _failure_snippet(case)
@@ -136,8 +136,10 @@ def _renumber_suites(merged: ET.Element) -> None:
     for suite in merged.findall("testsuite"):
         cases = suite.findall("testcase")
         suite.set("tests", str(len(cases)))
-        suite.set("failures", str(sum(len(case.findall("failure")) for case in cases)))
-        suite.set("errors", str(sum(len(case.findall("error")) for case in cases)))
+        suite.set(
+            "failures", str(sum(case.find("failure") is not None for case in cases))
+        )
+        suite.set("errors", str(sum(case.find("error") is not None for case in cases)))
         suite.set(
             "skipped",
             str(

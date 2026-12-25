@@ -118,6 +118,11 @@ def test_exact_gtest_discovery_ignores_comments():
     }
 
 
+def test_typed_suite_after_plain_suite():
+    listing = "Plain.\n  Basic\nTyped/0.  # TypeParam = int\n  \n  Vector\n"
+    assert RUNNER.discover_tests(listing) == {"Plain.Basic", "Typed/0.Vector"}
+
+
 def test_executed_test_requires_exact_record_and_rejects_skip(tmp_path):
     result = tmp_path / "result.xml"
     result.write_text(xml(), encoding="utf-8")

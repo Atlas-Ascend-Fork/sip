@@ -142,3 +142,19 @@ def test_notrun_status_without_skip_child_is_fallback_counted(tmp_path):
     assert root.get("skipped") == "1"
     suite = root.find("testsuite")
     assert suite.get("skipped") == "1"
+
+
+@pytest.mark.parametrize("tag", ["failure", "error"])
+def test_multiple_diagnostics_count_one_case(tmp_path, tag):
+    expected = tmp_path / "expected.txt"
+    expected.write_text("Suite.One\n", encoding="utf-8")
+    shard = tmp_path / "shard.xml"
+    output = tmp_path / "merged.xml"
+    details = f'<{tag} message="first"/><{tag} message="second"/>'
+    write_xml(shard, [("Suite.One", details, "")])
+    with pytest.raises(REPORTS.UtReportError, match="not clean"):
+        REPORTS.merge_reports([shard], expected, output)
+    root = ET.parse(output).getroot()
+    assert root.get(tag + "s") == "1"
+    assert root.find("testsuite").get(tag + "s") == "1"
+    assert len(root.findall(".//" + tag)) == 2

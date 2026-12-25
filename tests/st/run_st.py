@@ -38,6 +38,7 @@ _SELECTION_SPEC.loader.exec_module(_pr_test_selection)
 ManifestError = _pr_test_selection.ManifestError
 load_manifest = _pr_test_selection.load_manifest
 select_changes = _pr_test_selection.select_changes
+discover_tests = _pr_test_selection.parse_gtest_listing
 
 ARCHITECTURE_NAMES = ("arch22", "arch35")
 # A310/A5x family boards whose board id alone identifies the arch22 line.
@@ -152,18 +153,6 @@ def detect_arch(device_id: int, runner=subprocess.run) -> str:
         f"cannot identify exactly one supported NPU chip for device {device_id}"
         + (": " + "; ".join(errors[:4]) if errors else "")
     )
-
-
-def discover_tests(text: str) -> set[str]:
-    tests = set()
-    suite = None
-    for line in text.splitlines():
-        if line and not line[0].isspace() and line.rstrip().endswith("."):
-            # 值参数化套件头形如 "Generalized/TestX."（尾随点属于套件名）
-            suite = line.split()[0]
-        elif suite and line.startswith("  "):
-            tests.add(suite + line.strip().split()[0])
-    return tests
 
 
 def _read_st_xml(

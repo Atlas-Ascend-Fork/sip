@@ -303,6 +303,28 @@ def gtest_filter(names: Iterable[str]) -> str:
     return ":".join(sorted(set(names)))
 
 
+def parse_gtest_listing(text: str) -> set[str]:
+    """Read suite and case names before GTest's optional parameter annotations."""
+    tests = set()
+    suite = ""
+    for line in text.splitlines():
+        fields = line.split(maxsplit=1)
+        if not fields:
+            continue
+        name = fields[0]
+        if not line[0].isspace() and name.endswith("."):
+            suite = name
+        elif suite and line.startswith("  "):
+            case, separator, index = name.partition("/")
+            if (
+                name.isascii()
+                and case.isidentifier()
+                and (not separator or index.isdecimal())
+            ):
+                tests.add(suite + name)
+    return tests
+
+
 def available_gtests(
     binary: Path, test_filter: str | None = None, allow_empty: bool = False
 ) -> set[str]:
@@ -330,16 +352,7 @@ def available_gtests(
             f"listing tests from {binary} failed with exit code "
             f"{exc.returncode}: {detail or 'no stderr captured'}"
         ) from exc
-    tests: set[str] = set()
-    suite = ""
-    for line in completed.stdout.splitlines():
-        if line and not line[0].isspace() and line.rstrip().endswith("."):
-            suite = line.split()[0]
-            continue
-        name = line.strip().split()[0] if suite and line.startswith("  ") else ""
-        # 值参数化用例名形如 Sweep/0; 套名结尾带点, case 名不重复拼接点
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(/[0-9]+)?", name):
-            tests.add(suite + name)
+    tests = parse_gtest_listing(completed.stdout)
     if not tests and not allow_empty:
         raise ManifestError(f"no tests listed by {binary}")
     return tests
