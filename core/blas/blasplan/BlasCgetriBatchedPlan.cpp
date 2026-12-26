@@ -332,15 +332,6 @@ static void DestroyAclTensor(aclTensor*& tensor)
 
 AsdSip::AspbStatus BlasCgetriBatchedPlan::FreeTensor()
 {
-    FreeTensorData(wBatchTensor);
-    FreeTensorData(gather1Offset);
-    FreeTensorData(gather2Offset);
-    FreeTensorData(gather3Offset);
-    FreeTensorData(eyeBatchMatTensor);
-
-    FreeTensorData(aWorkTensor);
-    FreeTensorData(workGmTensor);
-
     DestroyAclTensor(wBatchAcl);
     DestroyAclTensor(gather1OffsetAcl);
     DestroyAclTensor(gather2OffsetAcl);
@@ -349,6 +340,15 @@ AsdSip::AspbStatus BlasCgetriBatchedPlan::FreeTensor()
 
     DestroyAclTensor(aWorkAcl);
     DestroyAclTensor(workGmAcl);
+
+    FreeTensorData(wBatchTensor);
+    FreeTensorData(gather1Offset);
+    FreeTensorData(gather2Offset);
+    FreeTensorData(gather3Offset);
+    FreeTensorData(eyeBatchMatTensor);
+
+    FreeTensorData(aWorkTensor);
+    FreeTensorData(workGmTensor);
 
     return ErrorType::ACL_SUCCESS;
 }

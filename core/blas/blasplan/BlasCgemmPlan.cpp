@@ -147,6 +147,9 @@ void BlasCgemmPlan::FreeAclTensors(Mki::SVector<aclTensor*>& aclTensorList) cons
 
 AsdSip::AspbStatus BlasCgemmPlan::FreeTensor()
 {
+    FreeAclTensors(this->augAAclTensors);
+    FreeAclTensors(this->augBAclTensors);
+    FreeAclTensors(this->augCAclTensors);
     for (auto& tensor : this->augATensors) {
         FreeGivenTensor(tensor);
     }
@@ -156,9 +159,6 @@ AsdSip::AspbStatus BlasCgemmPlan::FreeTensor()
     for (auto& tensor : this->augCTensors) {
         FreeGivenTensor(tensor);
     }
-    FreeAclTensors(this->augAAclTensors);
-    FreeAclTensors(this->augBAclTensors);
-    FreeAclTensors(this->augCAclTensors);
     return ErrorType::ACL_SUCCESS;
 }
 
