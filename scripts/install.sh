@@ -200,6 +200,10 @@ function parse_script_args() {
         --install-path=*)
         install_path_flag=y
         target_dir=${1#--install-path=}
+        if [ -z ${target_dir:+x} ]; then
+            print "ERROR" "install-path cannot be empty."
+            exit 1
+        fi
         target_dir=${target_dir}/asdsip
         shift
         ;;
@@ -303,15 +307,15 @@ function delete_installed_files() {
     csv_path=$install_dir/scripts/filelist.csv
     is_first_line=true
     chmod 700 -R "$install_dir"
-    cd "$install_dir"
+    cd -- "$install_dir"
     if [ ! -f "$csv_path" ];then
         print "INFO" "filelist.csv is not found, uninstall by delete whole folder."
         [ -n "$1" ] && rm -rf "$1"
         return 0
     fi
-    cat "${csv_path}" | while read line
+    while IFS= read -r line
     do
-        if [ ${is_first_line} == "false" ];then
+        if [ "${is_first_line}" == "false" ];then
             file_path=$(echo "${line}" | awk '{print $1}')
             if [ ! -f "${file_path}" ];then
                 continue
@@ -319,7 +323,7 @@ function delete_installed_files() {
             delete_file_with_authority "${file_path}"
         fi
         is_first_line=false
-    done
+    done < "${csv_path}"
 
     # 主动移除过去版本遗漏文件
     residual_files=(
@@ -355,7 +359,7 @@ function delete_installed_files() {
 
 function delete_latest() {
     cd "${default_install_path}"
-    if [ -d "latest" ];then
+    if [ -L "latest" ] || [ -d "latest" ];then
         rm -f latest
     fi
 

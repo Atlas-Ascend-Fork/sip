@@ -658,7 +658,7 @@ AspbStatus InitABTable(FFTCoreType coreType, int64_t fftN, bool forward, int par
         return aTablePtr;
     };
 
-    AsdSip::CoeffKey a_table_key = {coreType, A_MARK, {parity == 1 ? fftN : fftN * 2}, 0};
+    AsdSip::CoeffKey a_table_key = {coreType, A_MARK, {parity == 1 ? fftN : fftN * 2}, forward};
     aTable = FFTensorCache::getCoeff(a_table_key, a_table_func);
 
     std::function<AsdSip::FFTensor*()> b_table_func = [=, &cosTable, &sinTable]() -> AsdSip::FFTensor* {
@@ -696,7 +696,7 @@ AspbStatus InitABTable(FFTCoreType coreType, int64_t fftN, bool forward, int par
         return _b_table_ptr;
     };
 
-    AsdSip::CoeffKey b_table_key = {coreType, B_MARK, {parity == 1 ? fftN : fftN * 2}, 0};
+    AsdSip::CoeffKey b_table_key = {coreType, B_MARK, {parity == 1 ? fftN : fftN * 2}, forward};
     bTable = FFTensorCache::getCoeff(b_table_key, b_table_func);
 
     return AsdSip::ErrorType::ACL_SUCCESS;

@@ -35,6 +35,9 @@ AsdSip::AspbStatus DddSepTiling(const LaunchParam& launchParam, KernelInfo& kern
     tilingDataPtr->fftZ = param.fftZ;
 
     uint32_t maxCore = static_cast<uint32_t>(PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE));
+    if (maxCore == 0) {
+        maxCore = 1;
+    }
 
     // batchSize * fftX * fftY * fftZ * 2
     // workspace 字节数提升为 uint64_t 并做溢出检查（issue #263，对齐 2D

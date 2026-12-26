@@ -17,6 +17,21 @@ namespace AsdSip {
 constexpr uint64_t BYTENUM_PER_FLOAT32 = 4;
 constexpr uint64_t UB_BYTENUM_PER_BLOCK = 32;
 constexpr uint64_t ELEMENTS_PER_BLOCK = UB_BYTENUM_PER_BLOCK / BYTENUM_PER_FLOAT32;
+constexpr uint32_t MAX_VEC_CORE_NUM = sizeof(CommonTilingData::startOffset) / sizeof(CommonTilingData::startOffset[0]);
+
+static uint32_t ClampVecCoreNum(uint32_t vecCoreNum)
+{
+    if (vecCoreNum == 0) {
+        ASDSIP_LOG(ERROR) << "vecCoreNum invalid: vecCoreNum = " << vecCoreNum;
+        return 1;
+    }
+    if (vecCoreNum > MAX_VEC_CORE_NUM) {
+        ASDSIP_LOG(ERROR) << "vecCoreNum exceeds max capacity: vecCoreNum = " << vecCoreNum << ", clamp to "
+                          << MAX_VEC_CORE_NUM;
+        return MAX_VEC_CORE_NUM;
+    }
+    return vecCoreNum;
+}
 
 // Calculate tiling data value
 CommonTilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
@@ -25,10 +40,7 @@ CommonTilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
     tilingData.n = totalEleNum;
     tilingData.useCoreNum = 0;
 
-    if (vecCoreNum == 0) {
-        ASDSIP_LOG(ERROR) << "vecCoreNum invalid: vecCoreNum = " << vecCoreNum;
-        vecCoreNum = 1;
-    }
+    vecCoreNum = ClampVecCoreNum(vecCoreNum);
 
     // Set zero for startOffset and calNum
     for (uint32_t i = 0; i < vecCoreNum; i++) {
@@ -54,7 +66,7 @@ CommonTilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
     } else {
         uint64_t blockNumEachCore;
         uint32_t remainBlock;
-        
+
         blockNumEachCore = totalBlockNum / vecCoreNum;
         remainBlock = totalBlockNum % vecCoreNum;
 
@@ -78,26 +90,26 @@ CommonTilingData CalTilingData(uint32_t totalEleNum, uint32_t vecCoreNum)
 }
 
 // Set tiling data value
-void SetTilingData(CommonTilingData &tilingDataPtr, CommonTilingData tilingData, uint32_t vecCoreNum)
+void SetTilingData(CommonTilingData& tilingDataPtr, CommonTilingData tilingData, uint32_t vecCoreNum)
 {
     tilingDataPtr.n = tilingData.n;
     tilingDataPtr.useCoreNum = tilingData.useCoreNum;
-    auto ret = memcpy_s(tilingDataPtr.startOffset,
-        sizeof(tilingDataPtr.startOffset),
-        tilingData.startOffset,
-        vecCoreNum * sizeof(uint32_t));
+    auto ret = memcpy_s(tilingDataPtr.startOffset, sizeof(tilingDataPtr.startOffset), tilingData.startOffset,
+                        vecCoreNum * sizeof(uint32_t));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "startOffset memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
-    ret = memcpy_s(tilingDataPtr.calNum, sizeof(tilingDataPtr.calNum),
-             tilingData.calNum, vecCoreNum * sizeof(uint32_t));
+    ret = memcpy_s(tilingDataPtr.calNum, sizeof(tilingDataPtr.calNum), tilingData.calNum,
+                   vecCoreNum * sizeof(uint32_t));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "calNum memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
 }
 
-uint32_t ConfigCommonTilingData(CommonTilingData *tilingDataPtr, uint32_t totalEleNum, uint32_t vecCoreNum)
+uint32_t ConfigCommonTilingData(CommonTilingData* tilingDataPtr, uint32_t totalEleNum, uint32_t vecCoreNum)
 {
+    ASDSIP_CHECK(tilingDataPtr != nullptr, "tilingDataPtr should not be nullptr.", return 0);
+    vecCoreNum = ClampVecCoreNum(vecCoreNum);
     CommonTilingData tilingData = CalTilingData(totalEleNum, vecCoreNum);
     SetTilingData(*tilingDataPtr, tilingData, vecCoreNum);
     uint32_t useCoreNum = tilingData.useCoreNum;
     return useCoreNum;
 }
 
-}  // namespace AsdSip
+} // namespace AsdSip

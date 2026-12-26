@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -74,22 +74,37 @@ inline const char* StockhamKernelName(bool c2r)
 {
     return c2r ? "FftRealStockhamC2RKernel" : "FftRealStockhamR2CKernel";
 }
+inline void AppendStockhamTwiddle(std::vector<float>& values, int64_t num, int64_t den)
+{
+    constexpr double twoPi = 6.283185307179586476925286766559;
+    // 调用方契约：den 取自 radix/length/fftN，经上游规划校验恒为正；退化入参直接返回，避免除零。
+    if (den == 0) {
+        return;
+    }
+    const int64_t phase = ((num % den) + den) % den;
+    if ((4 * phase) % den == 0) {
+        const int64_t quadrant = (4 * phase) / den;
+        constexpr float cosVals[4] = {1.0f, 0.0f, -1.0f, 0.0f};
+        constexpr float sinVals[4] = {0.0f, 1.0f, 0.0f, -1.0f};
+        values.push_back(cosVals[quadrant]);
+        values.push_back(sinVals[quadrant]);
+        return;
+    }
+    const double angle = twoPi * static_cast<double>(phase) / static_cast<double>(den);
+    values.push_back(static_cast<float>(std::cos(angle)));
+    values.push_back(static_cast<float>(std::sin(angle)));
+}
 inline std::vector<float> BuildStockhamCoefficients(const FftRealStockham& p, const RealStockhamPlan& plan,
                                                     unsigned role)
 {
-    constexpr double twoPi = 6.283185307179586476925286766559;
-    const double sign = p.isInverse ? 1.0 : -1.0;
+    const int64_t sign = p.isInverse ? 1 : -1;
     std::vector<float> values;
-    auto append = [&](double angle) {
-        values.push_back(static_cast<float>(std::cos(angle)));
-        values.push_back(static_cast<float>(std::sin(angle)));
-    };
     if (role == 1) {
         values.reserve(plan.dftFloats);
         for (int64_t radix : plan.radices)
             for (int64_t q = 0; q < radix; ++q)
                 for (int64_t r = 0; r < radix; ++r)
-                    append(sign * twoPi * r * q / radix);
+                    AppendStockhamTwiddle(values, sign * r * q, radix);
     } else if (role == 2) {
         values.reserve(plan.twiddleFloats);
         int64_t prev = 1;
@@ -97,13 +112,13 @@ inline std::vector<float> BuildStockhamCoefficients(const FftRealStockham& p, co
             const int64_t length = prev * radix;
             for (int64_t r = 0; r < radix; ++r)
                 for (int64_t j = 0; j < prev; ++j)
-                    append(sign * twoPi * r * j / length);
+                    AppendStockhamTwiddle(values, sign * r * j, length);
             prev = length;
         }
     } else if (role == 3) {
         values.reserve(plan.realFloats);
         for (size_t k = 0; k < plan.realFloats / 2; ++k)
-            append(sign * twoPi * k / p.fftN);
+            AppendStockhamTwiddle(values, sign * static_cast<int64_t>(k), p.fftN);
     } else {
         throw std::invalid_argument("Unknown Stockham coefficient role");
     }

@@ -91,6 +91,28 @@ AspbStatus asdBlasDotImpl(asdBlasHandle handle, DotImplParam implParam, int64_t 
     delete[] storageDims;
     storageDims = nullptr;
 
+    aclRet = aclGetStorageShape(implParam.result, &storageDims, &dotStorageDimsNum);
+    if (aclRet != 0) {
+        delete[] storageDims;
+        ASDSIP_LOG(ERROR) << "asdBlasDotImpl: aclGetStorageShape fail, aclError code is: " << aclRet;
+        return ::ACL_ERROR_INTERNAL_ERROR;
+    }
+    if (storageDims == nullptr || dotStorageDimsNum < 1) {
+        delete[] storageDims;
+        storageDims = nullptr;
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "asdBlasDotImpl get 0-dim tensor.";
+        return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
+    if (dotStorageDimsNum != 1 || *storageDims != 1) {
+        delete[] storageDims;
+        storageDims = nullptr;
+        ASDSIP_ELOG(ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH) << "blas asdBlasDotImpl get wrong result tensor num.";
+        return ErrorType::ACL_ERROR_OP_INPUT_NOT_MATCH;
+    }
+
+    delete[] storageDims;
+    storageDims = nullptr;
+
     ASDSIP_ECHECK(implParam.n > 0, "blas asdBlasDotImpl get wrong input n, please check.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
 

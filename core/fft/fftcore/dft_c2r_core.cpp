@@ -106,6 +106,8 @@ void DftC2RCore::DestroyInDevice()
 AspbStatus DftC2RCore::InitRotationMatrix()
 {
     size_t fftN = problemDesc.nDoing;
+    ASDSIP_ECHECK(fftN > 0, "DftC2RCore::InitRotationMatrix: invalid fftN",
+                  AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR);
     size_t outSize = fftN;
     size_t inSize = 2 * (fftN / 2 + 1);
 

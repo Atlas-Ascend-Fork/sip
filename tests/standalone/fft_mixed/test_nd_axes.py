@@ -255,9 +255,11 @@ def run(bench, device, folder, shape, op, sign, batch, expected, log, alias=Fals
     if large:
         err = sparse_error(output, shape, op, sign, point, amplitude)
     else:
-        err = max(
-            np.linalg.norm(y - r) / np.linalg.norm(r) for y, r in zip(output, ref)
-        )
+        # Propagate NaN from any batch to the caller's finite-error check.
+        errors = []
+        for y, r in zip(output, ref):
+            errors.append(np.linalg.norm(y - r) / np.linalg.norm(r))
+        err = np.max(errors)
     return err, ",".join(map(str, sorted(expected)))
 
 

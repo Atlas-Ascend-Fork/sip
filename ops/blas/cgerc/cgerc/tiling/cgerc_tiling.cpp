@@ -21,14 +21,14 @@ using namespace Mki;
 constexpr uint32_t DEFAULT_VECTOR_NUM = 40;
 constexpr uint32_t DEFAULT_CUBE_NUM = 20;
 
-AsdSip::AspbStatus CgercTiling(const LaunchParam &launchParam, KernelInfo &kernelInfo)
+AsdSip::AspbStatus CgercTiling(const LaunchParam& launchParam, KernelInfo& kernelInfo)
 {
-    void *tilingData = kernelInfo.GetTilingHostAddr();
+    void* tilingData = kernelInfo.GetTilingHostAddr();
 
-    CgercTilingData *tilingDataPtr = (CgercTilingData *)(tilingData);
+    CgercTilingData* tilingDataPtr = (CgercTilingData*)(tilingData);
 
     ASDSIP_CHECK(tilingData != nullptr, "tilingDataPtr should not be empty",
-              return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     uint32_t vecCoreNum = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_VECTOR);
     if (vecCoreNum == 0) {
@@ -49,7 +49,7 @@ AsdSip::AspbStatus CgercTiling(const LaunchParam &launchParam, KernelInfo &kerne
     float alphaReal = param.alphaReal;
     float alphaImag = param.alphaImag;
 
-    uint64_t *startOffset = nullptr;
+    uint64_t* startOffset = nullptr;
     try {
         startOffset = new uint64_t[vecCoreNum];
     } catch (std::bad_alloc& e) {
@@ -57,7 +57,7 @@ AsdSip::AspbStatus CgercTiling(const LaunchParam &launchParam, KernelInfo &kerne
         return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
-    uint64_t *calNum = nullptr;
+    uint64_t* calNum = nullptr;
     try {
         calNum = new uint64_t[vecCoreNum];
     } catch (std::bad_alloc& e) {
@@ -101,18 +101,28 @@ AsdSip::AspbStatus CgercTiling(const LaunchParam &launchParam, KernelInfo &kerne
     tilingDataPtr->alphaReal = alphaReal;
     tilingDataPtr->alphaImag = alphaImag;
 
-    auto ret =
-        memcpy_s(tilingDataPtr->startOffset, vecCoreNum * sizeof(uint64_t), startOffset, vecCoreNum * sizeof(uint64_t));
-    ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "startOffset memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
-    ret = memcpy_s(tilingDataPtr->calNum, vecCoreNum * sizeof(uint64_t), calNum, vecCoreNum * sizeof(uint64_t));
-    ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "calNum memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
+    auto ret = memcpy_s(tilingDataPtr->startOffset, sizeof(tilingDataPtr->startOffset), startOffset,
+                        vecCoreNum * sizeof(uint64_t));
+    if (ret != EOK) {
+        ASDSIP_LOG(ERROR) << "startOffset memcpy_s failed.";
+        delete[] startOffset;
+        delete[] calNum;
+        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
+    ret = memcpy_s(tilingDataPtr->calNum, sizeof(tilingDataPtr->calNum), calNum, vecCoreNum * sizeof(uint64_t));
+    if (ret != EOK) {
+        ASDSIP_LOG(ERROR) << "calNum memcpy_s failed.";
+        delete[] startOffset;
+        delete[] calNum;
+        return AsdSip::ErrorType::ACL_ERROR_INTERNAL_ERROR;
+    }
     delete[] startOffset;
     startOffset = nullptr;
     delete[] calNum;
     calNum = nullptr;
-    kernelInfo.SetBlockDim(cubeCoreNumCgerc);  // use all aicores
+    kernelInfo.SetBlockDim(cubeCoreNumCgerc); // use all aicores
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
 
     return AsdSip::ErrorType::ACL_SUCCESS;
 }
-}
+} // namespace AsdSip

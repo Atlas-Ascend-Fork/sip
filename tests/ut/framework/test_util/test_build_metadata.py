@@ -55,7 +55,9 @@ class BuildMetadataTests(unittest.TestCase):
     @staticmethod
     def golden_metadata(name):
         fixtures = Path(__file__).with_name("build_metadata_fixtures")
-        return (fixtures / name).read_bytes()
+        # The checked-in text can use different line endings from write_meta.
+        text = (fixtures / name).read_text(encoding="utf-8")
+        return text.replace("\n", os.linesep).encode("utf-8")
 
     def assert_rewrite_matches_fresh(self, previous, current):
         self.assertGreater(len(self.write(previous, self.reused)), 0)

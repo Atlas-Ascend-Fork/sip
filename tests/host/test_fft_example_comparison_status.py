@@ -11,6 +11,7 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import string
 import tempfile
 import sys
 
@@ -98,3 +99,51 @@ def test_existing_fft_shell_validation_can_use_process_status(
         assert "NPU output not found" in stdout
     assert (directory / f"input_{FFT_N}_1.bin").exists()
     assert (directory / f"golden_{FFT_N}_1.bin").exists()
+
+
+@pytest.mark.parametrize("mode", ["c2c", "r2c", "c2r"])
+@pytest.mark.parametrize(
+    "option,limit,expected",
+    [
+        ("--rtol", "1e999", 1),
+        ("--atol", "inf", 1),
+        ("--rtol", "-1", 1),
+        ("--atol", "nan", 1),
+        ("--atol", "1", 0),
+        ("--rtol", "0", 1),
+    ],
+)
+def test_fft_cli_validates_tolerance(tmp_path, mode, option, limit, expected):
+    root = ROOT / "tests/ut/unittest/fft/1d" / mode / f"{mode}_data"
+    script = tmp_path / "compare_data.py"
+    shutil.copyfile(root / "compare_data.py", script)
+    dtype, prefix = (
+        (np.float32, "float") if mode == "c2r" else (np.complex64, "complex64")
+    )
+    np.array([1, 1], dtype=dtype).tofile(tmp_path / f"{prefix}_golden_{mode}.bin")
+    np.array([1, 2], dtype=dtype).tofile(tmp_path / f"{prefix}_output_.bin")
+    returncode, stdout, stderr = run_cli(
+        [
+            sys.executable,
+            "-I",
+            str(script),
+            "--batch",
+            "1",
+            "--nfft",
+            "2",
+            option,
+            limit,
+        ],
+        dict(os.environ),
+    )
+    assert returncode == expected, stdout + stderr
+    assert not stderr, stderr
+    if limit not in ("0", "1"):
+        assert "finite and non-negative" in stdout
+    else:
+        statuses = [
+            line.split()[0].rstrip(string.punctuation)
+            for line in stdout.splitlines()
+            if line.startswith(("PASSED", "FAILED"))
+        ]
+        assert statuses == ["PASSED" if expected == 0 else "FAILED"], stdout

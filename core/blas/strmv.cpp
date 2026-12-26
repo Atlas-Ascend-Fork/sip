@@ -133,6 +133,14 @@ AspbStatus asdBlasMakeStrmvPlan(asdBlasHandle handle, asdBlasFillMode_t uplo, as
                   "blas handle already bound to a plan, repeated initialization is not allowed.",
                   ErrorType::ACL_ERROR_INVALID_PARAM);
 
+    ASDSIP_ECHECK(n > 0 && n <= INT32_MAX, "blas asdBlasMakeStrmvPlan get n <= 0 or n > INT32_MAX.",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(
+        uplo == asdBlasFillMode_t::ASDBLAS_FILL_MODE_LOWER || uplo == asdBlasFillMode_t::ASDBLAS_FILL_MODE_UPPER,
+        "blas asdBlasMakeStrmvPlan get invalid uplo (only LOWER/UPPER supported).", ErrorType::ACL_ERROR_INVALID_PARAM);
+    ASDSIP_ECHECK(trans == asdBlasOperation_t::ASDBLAS_OP_N || trans == asdBlasOperation_t::ASDBLAS_OP_T,
+                  "blas asdBlasMakeStrmvPlan get invalid trans enum.", ErrorType::ACL_ERROR_INVALID_PARAM);
+
     AsdSip::BlasStrmvPlan* plan = nullptr;
     try {
         plan = new AsdSip::BlasStrmvPlan(uplo, trans, n);

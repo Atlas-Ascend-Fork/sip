@@ -126,3 +126,28 @@ def test_complete_comparison_cli_rejects_element_broadcast(
     else:
         assert len(lines) == 1 and not diagnostic, stdout
         np.testing.assert_array_equal(output, golden)
+
+
+@pytest.mark.parametrize("dtype, magic", [("c32", 33), ("c64", 16)])
+@pytest.mark.parametrize("layout", ["raw", "header", "different"])
+def test_mul_raw_prefix_matches_dtype(tmp_path, dtype, magic, layout):
+    source = ROOT / "tests/ut/unittest/base/asd_mul/asd_mul_data/compare_data.py"
+    script = tmp_path / "compare_data.py"
+    shutil.copyfile(source, script)
+    prefix = "complex" + dtype[1:]
+    # A small nonzero real component can share the dtype tag's bit pattern.
+    values = np.array([magic, 0, 0, 0], dtype=np.int32)
+    values.tofile(tmp_path / f"{prefix}_golden.bin")
+    if layout == "different":
+        values[-1] = 0x3F800000
+    output = tmp_path / f"{prefix}_output.bin"
+    with output.open("wb") as stream:
+        if layout == "header":
+            np.array([magic, 1], dtype=np.int32).tofile(stream)
+            np.array([4 if dtype == "c32" else 2], dtype=np.int64).tofile(stream)
+        values.tofile(stream)
+    code, stdout, stderr = run_cli(
+        [sys.executable, "-I", str(script), "--dtype", dtype], dict(os.environ)
+    )
+    assert code == (1 if layout == "different" else 0), stdout + stderr
+    assert not stderr, stderr

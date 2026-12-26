@@ -1,4 +1,4 @@
-/*
+/**
  * Copyright (c) 2026 Huawei Technologies Co., Ltd.
  * This program is free software, you can redistribute it and/or modify it under the terms and conditions of
  * CANN Open Software License Agreement Version 2.0 (the "License").
@@ -144,6 +144,10 @@ inline std::vector<float> BuildBoundaryTwiddles(const Descriptor& d)
     table[1] = 0.0f;
     table[d.n] = -1.0f;
     table[d.n + 1] = 0.0f;
+    if (d.n % 4 == 0) {
+        table[d.n / 2] = 0.0f;
+        table[d.n / 2 + 1] = d.inverse ? 1.0f : -1.0f;
+    }
     return table;
 }
 } // namespace fft::real

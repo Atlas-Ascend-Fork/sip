@@ -19,11 +19,12 @@ import numpy as np
 curr_dir = os.path.dirname(os.path.realpath(__file__))
 
 
-def _read_output_payload(path, header_magic, np_dtype):
+def _read_output_payload(path, header_magic, np_dtype, expected_bytes):
     with open(path, "rb") as f:
         raw = f.read()
     itemsize = np.dtype(np_dtype).itemsize
-    if len(raw) >= 8:
+    # SaveOutTensorToBin writes raw values, even when the first word looks like a dtype.
+    if len(raw) != expected_bytes and len(raw) >= 8:
         dtype_int = int(np.frombuffer(raw[:4], dtype=np.int32)[0])
         if dtype_int == header_magic:
             dim_count = int(np.frombuffer(raw[4:8], dtype=np.int32)[0])
@@ -82,12 +83,15 @@ def compare_data(dtype):
 
     data_same = True
     for gold, out in zip(golden_files, output_files):
+        expected_bytes = os.path.getsize(gold)
         if dtype == "c64":
             tmp_gold = np.fromfile(gold, np.complex64)
-            tmp_out = _read_output_payload(out, 16, np.complex64)
+            tmp_out = _read_output_payload(out, 16, np.complex64, expected_bytes)
         else:
             tmp_gold = _decode_complex32(np.fromfile(gold, np.float16))
-            tmp_out = _decode_complex32(_read_output_payload(out, 33, np.float16))
+            tmp_out = _decode_complex32(
+                _read_output_payload(out, 33, np.float16, expected_bytes)
+            )
 
         if (
             tmp_out is None

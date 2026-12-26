@@ -96,26 +96,13 @@ def _is_cmplx(dt):
 
 
 def _cmplx_bmm(x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
-    """复数 bmm 的 NPU 组合实现 (F2 补齐, 2026-10-24)。
-
-    本 torch_npu 版本 NPU bmm 不支持 complex (BmmKernelNpuOpApi 调
-    aclnnBatchMatMul 失败), 历史上 c64 反向因此整体移 CPU。
-    此处以实数 bmm 组合 Gauss 乘法 (3 次实数 bmm, 优于朴素 4 次):
-        p = (xr + xi) @ y      (a+d 型中间积)
-        re = p - (d + xi @ y)  即 ac - bd
-        im = p - (c + xr @ y)  即 ad + bc  (推导: p=ac+ad+bc; im=p-ac-bd)
-    全程 NPU 原生 op (.real/.imag 视图 + 实数 bmm + torch.complex 组装),
-    消除 D2H/H2D 往返 (~400us/次 -> NPU 常驻)。
-    """
+    """Complex batch product using real BMMs supported on NPU."""
     xr, xi = x.real, x.imag
     yr, yi = y.real, y.imag
-    # Gauss 3 乘法: p/ac/bd 组合
-    p = torch.bmm(xr + xi, yr + yi)
-    ac = torch.bmm(xr, yr)
-    bd = torch.bmm(xi, yi)
-    re = ac - bd
-    # im = p - ac - bd
-    im = p - ac - bd
+    # Form each component directly: reconstructing im from a product of sums
+    # can round away a small imaginary gradient before the real terms cancel.
+    re = torch.bmm(xr, yr) - torch.bmm(xi, yi)
+    im = torch.bmm(xr, yi) + torch.bmm(xi, yr)
     return torch.complex(re, im)
 
 
@@ -143,7 +130,7 @@ class _CmplxInvFn(torch.autograd.Function):
         # F2 补齐 (2026-10-24): dA = -(Y^H dY) Y^H, H=共轭转置。
         # 对齐 torch 复数 autograd (Wirtinger 语义, CPU c128 对照
         # diff 3.5e-17); 实矩阵时 Y^H=Y^T 退化为实数公式。
-        # NPU bmm 无 complex -> _cmplx_bmm 实数组合 (Gauss 3 乘法),
+        # NPU bmm 无 complex -> _cmplx_bmm 实数组合,
         # 全 NPU 常驻, 消除 D2H/H2D 往返 (~1.5-2ms -> ~0.8ms)。
         yH = y.conj().transpose(-1, -2)
         ga = -_cmplx_bmm(_cmplx_bmm(yH, dy), yH)

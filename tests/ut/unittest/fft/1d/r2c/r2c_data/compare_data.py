@@ -20,6 +20,12 @@ curr_dir = os.path.dirname(os.path.realpath(__file__))
 
 
 def compare_data(batch, nfft, direction, rtol=1e-3, atol=1e-5):
+    if not (np.isfinite(rtol) and np.isfinite(atol)) or rtol < 0 or atol < 0:
+        print(
+            f"ERROR: rtol and atol must be finite and non-negative, got {rtol}, {atol}"
+        )
+        sys.exit(1)
+
     if batch <= 0 or nfft <= 0:
         print(f"ERROR: batch and nfft must be positive, got {batch}, {nfft}")
         sys.exit(1)
