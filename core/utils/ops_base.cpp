@@ -108,10 +108,21 @@ static Status MallocAndSetWorkspace(const KernelInfo& kernelInfo, RunInfo& runIn
 static Status FreeWorkspace(const KernelInfo& kernelInfo, RunInfo& runInfo)
 {
     uint8_t* deviceBuffer = runInfo.GetScratchDeviceAddr();
-    size_t bufferSize = kernelInfo.GetTotalScratchSize();
-    if (deviceBuffer != nullptr && bufferSize != 0) {
-        MkiRtStreamSynchronize(runInfo.GetStream());
-        MkiRtMemFreeDevice(deviceBuffer);
+    if (deviceBuffer == nullptr || kernelInfo.GetTotalScratchSize() == 0) {
+        return Status::OkStatus();
+    }
+
+    runInfo.SetScratchDeviceAddr(nullptr);
+    const int syncRet = MkiRtStreamSynchronize(runInfo.GetStream());
+    if (syncRet != MKIRT_SUCCESS) {
+        // The workspace may still be in use by work submitted to the caller's stream.
+        ASDSIP_LOG(ERROR) << "Workspace stream synchronization failed; device workspace retained, error: " << syncRet;
+        return Status::FailStatus(syncRet, "Workspace stream synchronization failed.");
+    }
+    const int freeRet = MkiRtMemFreeDevice(deviceBuffer);
+    if (freeRet != MKIRT_SUCCESS) {
+        ASDSIP_LOG(ERROR) << "Workspace device memory release failed, error: " << freeRet;
+        return Status::FailStatus(freeRet, "Workspace device memory release failed.");
     }
 
     return Status::OkStatus();
@@ -164,7 +175,7 @@ static Status RunAsdOpsImpl(LaunchParam& launchParam, const AsdSip::OpDesc& opDe
     ASDSIP_LOG_IF(!statusInfo.Ok(), ERROR) << kernel->GetName() << " run fail, error:" << statusInfo.ToString();
     if (!statusInfo.Ok()) {
         if (workspace == nullptr) {
-            FreeWorkspace(kernel->GetKernelInfo(), runInfo);
+            (void)FreeWorkspace(kernel->GetKernelInfo(), runInfo);
         }
         return statusInfo;
     }
@@ -292,7 +303,7 @@ static Status RunAsdOpsImplV2(LaunchParam& launchParam, const AsdSip::OpDesc& op
     ASDSIP_LOG_IF(!status.Ok(), ERROR) << kernel->GetName() << " run fail, error:" << status.ToString();
     if (!status.Ok()) {
         if (workspace == nullptr) {
-            FreeWorkspace(kernel->GetKernelInfo(), runInfo);
+            (void)FreeWorkspace(kernel->GetKernelInfo(), runInfo);
         }
         return status;
     }
