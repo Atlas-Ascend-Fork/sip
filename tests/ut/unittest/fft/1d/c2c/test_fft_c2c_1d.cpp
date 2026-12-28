@@ -282,6 +282,33 @@ TEST(TestFftPlanNegative, MakePlan2DDerivedBatchOverflowRejected)
     OpTestEnd(deviceId, context, stream);
 }
 
+// 910B radix-2 C2C（FFT-B/FFT-N 内核）批间 GM 偏移按 batch×n×2 浮点元素计，
+// 乘积超 INT32_MAX 时偏移链路不可无损表达（issue #915/#916）：batch 与 fftSize 均未超
+// 各自独立上限（#175/#214 口径），仅乘积越界应显式拒绝而非静默产出错误 plan
+TEST(TestFftPlanNegative, MakePlan1DRadix2BatchProductOverflowRejected)
+{
+    // 乘积守卫位于 910B radix2 C2C 实例化汇聚点（FFT-B/FFT-N）；950 选路不经过
+    // 这两个核心，超限乘积不会触发 host 拒绝，负向断言仅对 910B 有效
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_910B) {
+        GTEST_SKIP() << "radix2 C2C batch product guard (FFT-B/FFT-N) is routed only on Ascend910B.";
+    }
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    // batch(2^17) * fftSize(16384) * 2 = 2^32 > INT32_MAX：batch >= 65537 落入 radix 选路（FFT-B）
+    EXPECT_EQ(asdFftMakePlan1D(handle, 16384, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, 131072),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    // batch(2^16) * fftSize(2^16) * 2 > INT32_MAX：batch < 65537 落入配置表选路（FFT-N）
+    EXPECT_EQ(asdFftMakePlan1D(handle, 65536, asdFftType::ASCEND_FFT_C2C, asdFftDirection::ASCEND_FFT_FORWARD, 65536),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+
+    TensorContext context;
+    OpTestEnd(deviceId, context, stream);
+}
+
 // 跨变体误用：C2R plan 经 C2C/R2C 入口、C2C plan 经 C2R 入口均应返回参数错误，
 // 而非通过 match 检查后以错误核心静默执行（issue #213）
 TEST(TestFftPlanNegative, CrossVariantExecRejected)

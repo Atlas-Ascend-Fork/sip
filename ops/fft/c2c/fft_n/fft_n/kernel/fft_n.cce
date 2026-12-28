@@ -2707,7 +2707,7 @@ extern "C" __global__ __aicore__ void fft_n(__gm__ uint8_t *__restrict__ ffts_ad
     int32_t nRepeats = (batchSize + repeatBatchSize - 1) / repeatBatchSize;
 
     for (int32_t iRepeat = 0; iRepeat < nRepeats; iRepeat++) {
-        int32_t addrBias = iRepeat * repeatBatchSize * inputN * 2;
+        int64_t addrBias = static_cast<int64_t>(iRepeat) * repeatBatchSize * inputN * 2;
         int32_t iBatch = iRepeat == (nRepeats - 1) ? batchSize - repeatBatchSize * iRepeat : repeatBatchSize;
 
         int32_t iBatchSize = 1;
@@ -2842,7 +2842,7 @@ extern "C" __global__ __aicore__ void fft_n(__gm__ uint8_t *__restrict__ ffts_ad
     int32_t nRepeats = (batchSize + repeatBatchSize - 1) / repeatBatchSize;
 
     for (int32_t iRepeat = 0; iRepeat < nRepeats; iRepeat++) {
-        int32_t addrBias = iRepeat * repeatBatchSize * inputN * 2;
+        int64_t addrBias = static_cast<int64_t>(iRepeat) * repeatBatchSize * inputN * 2;
         int32_t iBatch = iRepeat == (nRepeats - 1) ? batchSize - repeatBatchSize * iRepeat : repeatBatchSize;
 
         int32_t iBatchSize = 0;

@@ -327,6 +327,15 @@ std::unique_ptr<FftOperation> InitFftOpPtr(std::optional<FFTCoreType> coreTypeOp
 {
     std::unique_ptr<FftOperation> unique(nullptr);
 
+    // 910B radix-2 C2C 内核（kFftB/kFftN，配置表与 radix 选路共用本实例化点）的批间 GM
+    // 偏移按 batch×n×2 浮点元素计（issue #915/#916）：乘积超 INT32_MAX 时偏移链路不可
+    // 无损表达，超限显式拒绝（batch/fftSize 独立上限已由 addFFTSteps/makePlan1D 保证）
+    if ((coreTypeOpt == FFTCoreType::kFftB || coreTypeOpt == FFTCoreType::kFftN) &&
+        static_cast<int64_t>(batch) * nDoing * 2 > static_cast<int64_t>(std::numeric_limits<int32_t>::max())) {
+        ASDSIP_LOG(ERROR) << "batch * fftSize * 2 exceeds INT32_MAX for radix2 C2C kernels.";
+        throw std::runtime_error("batch * fftSize * 2 exceeds INT32_MAX for radix2 C2C kernels.");
+    }
+
     if (coreTypeOpt) {
         switch (coreTypeOpt.value()) {
             // radix2 stride for c2c
