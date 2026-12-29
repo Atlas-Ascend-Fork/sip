@@ -18,8 +18,10 @@ namespace AsdSip {
 AsdSip::AspbStatus Conj(const Mki::Tensor& inTensor, Mki::Tensor& outTensor, void* stream,
                         uint8_t* workspace = nullptr);
 
+AsdSip::AspbStatus MatMulGetWorkspaceSize(const Mki::Tensor& inATensor, int64_t n, uint64_t& workspaceSize);
+
 AsdSip::AspbStatus MatMul(const Mki::Tensor& inATensor, const Mki::Tensor& inBTensor, Mki::Tensor& outTensor, int m,
-                          int k, int n, void* stream, uint8_t* deviceBuffer = nullptr);
+                          int k, int n, void* stream, uint8_t* deviceBuffer = nullptr, uint64_t capacity = 0);
 
 AsdSip::AspbStatus AsStrided(const Mki::Tensor& inTensor, Mki::Tensor& outTensor, Mki::SVector<int64_t> size,
                              Mki::SVector<int64_t> stride, void* stream, int64_t offset = 0,

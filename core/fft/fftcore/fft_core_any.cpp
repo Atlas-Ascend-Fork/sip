@@ -249,6 +249,7 @@ bool FFTCoreAny::PreAllocateInDevice()
     }
 
     prevN = 1;
+    scratchSize = ASYNC_WORKSPACE_SIZE;
     for (int64_t index = 0; index < static_cast<int64_t>(factors.size()); index++) {
         std::function<FFTensor*()> func = [=]() -> FFTensor* {
             wten::TheTensor<float> tensor = rotate::OneRotateMatrix(factors, index, fftMode, problemDesc.forward);
@@ -277,6 +278,11 @@ bool FFTCoreAny::PreAllocateInDevice()
         coeffMatrices.push_back(FFTensorCache::getCoeff(key, func));
 
         prevN *= factors[index];
+        // 各级 MatMul 和转置在同一条流上串行复用临时区。每级列数为剩余基数之积乘 batch。
+        int64_t cols = (problemDesc.nDoing / prevN) * problemDesc.batch;
+        uint64_t required = 0;
+        CheckOpStatus(MatMulGetWorkspaceSize(*coeffMatrices.back(), cols, required), "MatMulGetWorkspaceSize");
+        scratchSize = std::max(scratchSize, getAlignedSize(required));
     }
     ASDSIP_LOG(INFO) << "DdCore PreAllocateInDevice success.";
     return true;
@@ -287,11 +293,11 @@ size_t FFTCoreAny::EstimateWorkspaceSize()
     if (problemDesc.fftType == asdFftType::ASCEND_FFT_C2R) {
         return getAlignedSize(static_cast<size_t>(problemDesc.nDoing) * problemDesc.batch * K_SIZE_OF_COMPLEX_64 *
                               DOUBLE_SIZE_OF_COMPLEX_64 * BUFFER_NUM) +
-               getAlignedSize(ASYNC_WORKSPACE_SIZE);
+               scratchSize;
     } else {
         return getAlignedSize(static_cast<size_t>(problemDesc.nDoing) * problemDesc.batch * K_SIZE_OF_COMPLEX_64 *
                               BUFFER_NUM) +
-               getAlignedSize(ASYNC_WORKSPACE_SIZE);
+               scratchSize;
     }
 }
 
@@ -308,7 +314,7 @@ void FFTCoreAny::Run(Mki::Tensor& inTensor, Mki::Tensor& outTensor, void* stream
     }
 
     buffer = (uint8_t*)workspace.allocate(bufferSize);
-    deviceBuffer = (uint8_t*)workspace.allocate(ASYNC_WORKSPACE_SIZE);
+    deviceBuffer = (uint8_t*)workspace.allocate(scratchSize);
 
     auto mode = problemDesc.fftType;
 
@@ -479,8 +485,8 @@ void FFTCoreAny::Run(Mki::Tensor& inTensor, Mki::Tensor& outTensor, void* stream
         tmpPingpong.at(ping).View(collapsedSizes);
         if (MatMul(coefficientMatrix, tmpPingpong.at(ping), tmpPingpong.at(pong), coefficientMatrix.desc.dims[1],
                    coefficientMatrix.desc.dims[TENSOR_TWO_DIMENSION],
-                   tmpPingpong.at(ping).desc.dims[TENSOR_TWO_DIMENSION], stream,
-                   deviceBuffer) != AsdSip::ErrorType::ACL_SUCCESS) {
+                   tmpPingpong.at(ping).desc.dims[TENSOR_TWO_DIMENSION], stream, deviceBuffer,
+                   scratchSize) != AsdSip::ErrorType::ACL_SUCCESS) {
             ASDSIP_LOG(ERROR) << "Fail to execute op MatMul!";
             throw std::runtime_error("Fail to execute op MatMul!");
         }

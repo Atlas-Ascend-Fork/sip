@@ -31,6 +31,7 @@ struct MatMulAclTensors {
     aclTensor* inA = nullptr;
     aclTensor* inB = nullptr;
     aclTensor* out = nullptr;
+    aclOpExecutor* executor = nullptr;
 
     MatMulAclTensors() = default;
     MatMulAclTensors(const MatMulAclTensors&) = delete;
@@ -38,27 +39,24 @@ struct MatMulAclTensors {
 
     ~MatMulAclTensors()
     {
+        if (executor != nullptr) {
+            aclDestroyAclOpExecutor(executor);
+        }
         DestroyAclTensorSafe(inA);
         DestroyAclTensorSafe(inB);
         DestroyAclTensorSafe(out);
     }
 };
-} // namespace
 
-AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outTensor, int m, int k, int n,
-                  void* stream, uint8_t* deviceBuffer)
+AspbStatus PrepareMatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outTensor, int64_t n,
+                         MatMulAclTensors& tensors, uint64_t& workspaceSize)
 {
-    ASDSIP_CHECK(m > 0 && k > 0 && n > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
-
     SVector<int64_t> dims = inATensor.desc.dims;
     ASDSIP_CHECK(dims.size() > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
 
     dims.at(dims.size() - 1) = n;
     outTensor.desc = {inATensor.desc.dtype, inATensor.desc.format, dims, {}, 0};
     int8_t cubeMathType = 0;
-    uint64_t workspaceSize = 0;
-    aclOpExecutor* executor = nullptr;
-    MatMulAclTensors tensors;
 
     toAclTensor(inATensor, tensors.inA);
     if (tensors.inA == nullptr) {
@@ -77,26 +75,48 @@ AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outT
     }
 
     auto ret = aclnnMatmulGetWorkspaceSize(tensors.inA, tensors.inB, tensors.out, cubeMathType, &workspaceSize,
-                                           &executor);
+                                           &tensors.executor);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMatmulGetWorkspaceSize failed. ERROR: " << ret;
-        if (executor != nullptr) {
-            aclDestroyAclOpExecutor(executor);
-            executor = nullptr;
-        }
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;
     }
 
-    if (workspaceSize > 0 && deviceBuffer == nullptr) {
-        ASDSIP_LOG(ERROR) << "deviceBuffer is null while workspaceSize is " << workspaceSize;
-        if (executor != nullptr) {
-            aclDestroyAclOpExecutor(executor);
-            executor = nullptr;
-        }
+    return ErrorType::ACL_SUCCESS;
+}
+} // namespace
+
+AspbStatus MatMulGetWorkspaceSize(const Tensor& inATensor, int64_t n, uint64_t& workspaceSize)
+{
+    SVector<int64_t> dims = inATensor.desc.dims;
+    ASDSIP_CHECK(dims.size() >= 2, "invalid coefficient matrix", return ACL_ERROR_INVALID_PARAM);
+    dims.at(dims.size() - 2) = dims.at(dims.size() - 1);
+    dims.at(dims.size() - 1) = n;
+    Tensor inB{};
+    Tensor out{};
+    inB.desc = {inATensor.desc.dtype, inATensor.desc.format, dims, {}, 0};
+    MatMulAclTensors tensors;
+    return PrepareMatMul(inATensor, inB, out, n, tensors, workspaceSize);
+}
+
+AspbStatus MatMul(const Tensor& inATensor, const Tensor& inBTensor, Tensor& outTensor, int m, int k, int n,
+                  void* stream, uint8_t* deviceBuffer, uint64_t capacity)
+{
+    ASDSIP_CHECK(m > 0 && k > 0 && n > 0, "check inTensor dims failed", return ACL_ERROR_INVALID_PARAM);
+
+    MatMulAclTensors tensors;
+    uint64_t workspaceSize = 0;
+    auto status = PrepareMatMul(inATensor, inBTensor, outTensor, n, tensors, workspaceSize);
+    if (status != ErrorType::ACL_SUCCESS) {
+        return status;
+    }
+    if (workspaceSize > capacity || (workspaceSize > 0 && deviceBuffer == nullptr)) {
+        ASDSIP_LOG(ERROR) << "Invalid MatMul workspace: required " << workspaceSize << ", capacity " << capacity;
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
 
-    ret = aclnnMatmul(deviceBuffer, workspaceSize, executor, stream);
+    aclOpExecutor* executor = tensors.executor;
+    tensors.executor = nullptr;
+    auto ret = aclnnMatmul(deviceBuffer, workspaceSize, executor, stream);
     if (ret != ::ACL_SUCCESS) {
         ASDSIP_LOG(ERROR) << "aclnnMatmul failed. ERROR: " << ret;
         return ErrorType::ACL_ERROR_INTERNAL_ERROR;

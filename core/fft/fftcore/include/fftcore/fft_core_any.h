@@ -20,19 +20,19 @@ public:
     FFTCoreAny(unsigned nDone, unsigned nDoing, unsigned nLeft, unsigned batch, AsdSip::asdFftType fftType,
                bool forward)
         : FFTCoreBase(FFTCoreType::kAny, nDone, nDoing, nLeft, batch, fftType, forward)
-    {
-    }
+    {}
     ~FFTCoreAny() override {}
     size_t EstimateWorkspaceSize() override;
-    void Run(Tensor &inTensor, Tensor &outTensor, void *stream, workspace::Workspace &workspace) override;
-    void Run(void *input, void *output, void *stream, workspace::Workspace &workspace) override;
+    void Run(Tensor& inTensor, Tensor& outTensor, void* stream, workspace::Workspace& workspace) override;
+    void Run(void* input, void* output, void* stream, workspace::Workspace& workspace) override;
 
 private:
     void InitRadix() override;
     bool PreAllocateInDevice() override;
     std::vector<std::shared_ptr<AsdSip::FFTensor>> coeffMatrices;
-    uint8_t *buffer = nullptr;
-    uint8_t *deviceBuffer = nullptr;
+    size_t scratchSize = 0;
+    uint8_t* buffer = nullptr;
+    uint8_t* deviceBuffer = nullptr;
 };
 
 #endif
