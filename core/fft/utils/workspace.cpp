@@ -20,16 +20,12 @@ namespace workspace {
 Workspace::Workspace(const Tensor& dataSegment)
 {
     dataPtr_ = dataSegment.data;
-    dataSize_ = dataSegment.dataSize;
     capacity_ = dataSegment.dataSize;
 }
-
-Workspace::Workspace(void* workSpace) { dataPtr_ = workSpace; }
 
 Workspace::Workspace(void* workSpace, size_t capacity)
 {
     dataPtr_ = workSpace;
-    dataSize_ = capacity;
     capacity_ = capacity;
 }
 
