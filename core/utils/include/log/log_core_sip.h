@@ -25,7 +25,6 @@ public:
     void SetLogLevel(LogLevel level);
     void LogSip(const char* log, uint64_t logLen);
     void AddSink(std::shared_ptr<LogSinkSip> sink);
-    const std::vector<std::shared_ptr<LogSinkSip>>& GetAllSinks() const;
 
 private:
     std::vector<std::shared_ptr<LogSinkSip>> sinks_;

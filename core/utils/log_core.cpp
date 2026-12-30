@@ -181,6 +181,4 @@ void LogCoreSip::AddSink(std::shared_ptr<LogSinkSip> sink)
     std::lock_guard<std::mutex> lock(sinkMutex_);
     sinks_.push_back(sink);
 }
-
-const std::vector<std::shared_ptr<LogSinkSip>>& LogCoreSip::GetAllSinks() const { return sinks_; }
 } // namespace AsdSip
