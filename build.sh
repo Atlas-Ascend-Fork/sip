@@ -875,9 +875,13 @@ function fn_run_unittest()
     fi
     if [ "${shards}" -eq 1 ]; then
         local serial_ret=0
-        env -u GTEST_TOTAL_SHARDS -u GTEST_SHARD_INDEX \
+        # fn_run_unittest_proc 是 Bash 函数, 外部 env 经 execvp 只认 PATH 可执行文件,
+        # 以 env 调用必现 127; 改用子 shell unset 分片环境变量后直接调用函数 (issue #926)
+        (
+            unset GTEST_TOTAL_SHARDS GTEST_SHARD_INDEX
             fn_run_unittest_proc "${ut_ids[0]}" \
-            $OUTPUT_DIR/bin/ops_unittest --gtest_output=xml:test_detail_shard_0.xml "${filter_args[@]}" || serial_ret=$?
+                $OUTPUT_DIR/bin/ops_unittest --gtest_output=xml:test_detail_shard_0.xml "${filter_args[@]}"
+        ) || serial_ret=$?
         fn_ut_finish_reports "${serial_ret}" test_detail_shard_0.xml
         return
     fi

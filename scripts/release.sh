@@ -45,7 +45,11 @@ function fn_build_mki()
 
     echo  "current commid id of Mind-KernelInfra: $(git rev-parse HEAD)"
 
-    build_options="--use_cxx11_abi=0"
+    local abi_flag=0
+    if [[ ${USE_CXX11_ABI} == ON ]]; then
+        abi_flag=1
+    fi
+    build_options=--use_cxx11_abi=${abi_flag}
     bash scripts/build.sh release $build_options
     cd $MKI_ROOT/output
     tar -xf mki.tar.gz
@@ -223,7 +227,7 @@ function fn_build()
     mkdir build
     cd build
 
-    cmake -DUSE_CXX11_ABI=OFF -DCMAKE_BUILD_TYPE=Release -DNO_WERROR=ON ..
+    cmake -DUSE_CXX11_ABI=${USE_CXX11_ABI:-OFF} -DCMAKE_BUILD_TYPE=Release -DNO_WERROR=ON ..
     make install -j64
 }
 
@@ -276,9 +280,11 @@ function fn_main()
     if [[ "$1" == "pack" ]]; then
         arg1="pack"
         shift
-    else
+    elif [[ ${1:-} == compile ]]; then
         arg1="compile"
         shift
+    else
+        arg1="compile"
     fi
 
     until [[ -z "$1" ]]

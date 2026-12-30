@@ -431,3 +431,18 @@ def test_fail_fast_keeps_isolated_first_failure_semantics(tmp_path, monkeypatch)
     assert payload["execution_mode"] == "isolated"
     assert payload["process_count"] == 1
     assert payload["executed"] == 1
+
+
+def test_st_environment_omits_trailing_colon_when_ld_library_path_unset(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("LD_LIBRARY_PATH", raising=False)
+    env = RUNNER._st_environment(tmp_path, 0)
+    assert env["LD_LIBRARY_PATH"] == str(tmp_path / "output" / "lib")
+
+
+@pytest.mark.parametrize("bad_timeout", ("nan", "inf", "-inf", "0", "-5"))
+def test_main_rejects_nonfinite_or_nonpositive_timeout(bad_timeout):
+    with pytest.raises(SystemExit) as excinfo:
+        RUNNER.main(["--timeout", bad_timeout])
+    assert excinfo.value.code == 2

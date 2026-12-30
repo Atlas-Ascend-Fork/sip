@@ -133,6 +133,11 @@ function fn_example_compile_parallel()
         else
             COMPILE_FAIL_LIST+=("$cpp")
             log_fail "Compile failed: $cpp (log: ${EX_TMP_DIR#$CODE_ROOT/}/${exe}.compile.err)"
+            # 编译诊断必须在 EXIT trap 清理临时目录前落日志, 否则失败原因完全丢失 (issue #931)
+            if [ -s "$EX_TMP_DIR/${exe}.compile.err" ]; then
+                echo "----- compiler diagnostics: $cpp -----" >&2
+                cat "$EX_TMP_DIR/${exe}.compile.err" >&2
+            fi
         fi
     done
     printf "%d/%d example(s) compiled successfully\n" ${#COMPILE_OK_LIST[@]} ${#files[@]}
@@ -204,14 +209,12 @@ function fn_example_test_one()
     fi
 }
 
-
 function fn_example_cleanup()
 {
     [ -d "$EX_TMP_DIR" ] || return
     log_info "Cleaning example tmp dir: $EX_TMP_DIR"
     rm -rf "$EX_TMP_DIR"
 }
-
 
 function fn_example_test()
 {

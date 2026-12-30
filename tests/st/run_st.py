@@ -17,6 +17,7 @@ import argparse
 from collections import Counter
 import importlib.util
 import json
+import math
 import os
 import re
 from pathlib import Path
@@ -322,8 +323,9 @@ def _st_environment(root: Path, device_id: int | None) -> dict:
     if device_id is not None:
         environment["ASDSIP_DEVICE_ID"] = str(device_id)
     library_path = str(root / "output" / "lib")
+    existing_ld = environment.get("LD_LIBRARY_PATH", "")
     environment["LD_LIBRARY_PATH"] = (
-        library_path + os.pathsep + environment.get("LD_LIBRARY_PATH", "")
+        library_path + os.pathsep + existing_ld if existing_ld else library_path
     )
     return environment
 
@@ -639,8 +641,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", type=Path, default=root, help=argparse.SUPPRESS)
     parser.add_argument("--fail-fast", action="store_true")
     args = parser.parse_args(argv)
-    if args.timeout <= 0:
-        parser.error("--timeout must be positive")
+    if not math.isfinite(args.timeout) or args.timeout <= 0:
+        parser.error("--timeout must be a finite positive number")
     try:
         return run_st(args)
     except (ManifestError, OSError) as exc:

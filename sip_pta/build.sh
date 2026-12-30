@@ -30,15 +30,7 @@ BOOST_COMM_BRANCH="master"
 DEFAULT_BOOST_COMM_INCLUDE="${BOOST_COMM_DIR}/src/include"
 
 ACTION=""
-for arg in "$@"; do
-    case "${arg}" in
-        --install) ACTION="install" ;;
-        --clean)   ACTION="clean" ;;
-        -h|--help) ACTION="help" ;;
-        *) echo "unknown option: ${arg}"; ACTION="help" ;;
-    esac
-done
-
+# help_info 需定义在参数解析循环之前: 未知选项要立即打印用法并以非零码退出 (issue #932)
 function help_info() {
     echo "Usage: bash build.sh [options]"
     echo
@@ -48,6 +40,15 @@ function help_info() {
     echo "  --clean       清理构建产物、三方依赖缓存"
     echo "  -h, --help    显示帮助信息"
 }
+
+for arg in "$@"; do
+    case "${arg}" in
+        --install) ACTION="install" ;;
+        --clean)   ACTION="clean" ;;
+        -h|--help) ACTION="help" ;;
+        *) echo "unknown option: ${arg}" >&2; help_info >&2; exit 1 ;;
+    esac
+done
 
 function fn_check_cmd() {
     if ! command -v "$1" &> /dev/null; then
