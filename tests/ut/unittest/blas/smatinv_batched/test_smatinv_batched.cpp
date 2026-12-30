@@ -15,6 +15,9 @@
 //    ACL_ERROR_INVALID_PARAM / ACL_ERROR_UNSUPPORTED_DATA_TYPE，而非静默计算
 
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <vector>
 #include <random>
 #include "test_common.h"
@@ -90,6 +93,9 @@ float CheckInversion(const std::vector<float>& a, const std::vector<float>& ainv
                 }
                 float expect = (i == j) ? 1.0f : 0.0f;
                 float residual = std::fabs(sum - expect);
+                if (std::isnan(residual)) {
+                    return residual;
+                }
                 maxResidual = std::max(maxResidual, residual);
             }
         }
@@ -252,6 +258,41 @@ TEST(TestBlasSmatinvBatchedNegative, LdaValidation)
 
     TensorContext context;
     OpTestEnd(deviceId, context, stream);
+}
+
+// 校验 CheckInversion 不得吞掉 NaN/Inf 非有限残差，避免算子输出异常时正向用例静默通过
+TEST(TestBlasSmatinvBatchedNegative, CheckInversionPropagatesNan)
+{
+    const float nanVal = std::numeric_limits<float>::quiet_NaN();
+    const float infVal = std::numeric_limits<float>::infinity();
+
+    std::vector<float> a = MakeDiagDominant(4, 2, 8.0f);
+    std::vector<float> allNan(static_cast<size_t>(2 * 4 * 4), nanVal);
+    float rAllNan = CheckInversion(a, allNan, 4, 2);
+    EXPECT_TRUE(std::isnan(rAllNan));
+    EXPECT_FALSE(rAllNan < RESIDUAL_TOL);
+
+    std::vector<float> allInf(static_cast<size_t>(2 * 4 * 4), infVal);
+    float rAllInf = CheckInversion(a, allInf, 4, 2);
+    EXPECT_FALSE(std::isfinite(rAllInf));
+    EXPECT_FALSE(rAllInf < RESIDUAL_TOL);
+
+    std::vector<float> eye(16, 0.0f);
+    for (int64_t i = 0; i < 4; ++i) {
+        eye[static_cast<size_t>(i * 4 + i)] = 1.0f;
+    }
+    EXPECT_FLOAT_EQ(CheckInversion(eye, eye, 4, 1), 0.0f);
+
+    std::vector<float> partialNan = eye;
+    partialNan[0] = 1.0f + 1e-3f;
+    partialNan[15] = nanVal;
+    float rPartialNan = CheckInversion(eye, partialNan, 4, 1);
+    EXPECT_TRUE(std::isnan(rPartialNan));
+    EXPECT_FALSE(rPartialNan < RESIDUAL_TOL);
+
+    float rSingleInf = CheckInversion(std::vector<float>{2.0f}, std::vector<float>{infVal}, 1, 1);
+    EXPECT_TRUE(std::isinf(rSingleInf));
+    EXPECT_FALSE(rSingleInf < RESIDUAL_TOL);
 }
 
 } // namespace

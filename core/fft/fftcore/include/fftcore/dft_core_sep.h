@@ -19,7 +19,9 @@ class DFTCoreSep : public FFTCoreBase {
 public:
     DFTCoreSep(unsigned nDone, unsigned nDoing, unsigned nLeft, unsigned batch, AsdSip::asdFftType fftType,
                bool forward)
-        : FFTCoreBase(FFTCoreType::kDft, nDone, nDoing, nLeft, batch, fftType, forward)
+        // 必须传分离核枚举 kDftSep: 误传交错核 kDft 时, sep fftN 为交错核 2 倍的偶数倍场景
+        // 会与 DFTCore::InitRotationMatrix 发生全局 FFTensorCache 缓存键碰撞 (issue #938)
+        : FFTCoreBase(FFTCoreType::kDftSep, nDone, nDoing, nLeft, batch, fftType, forward)
     {}
     ~DFTCoreSep() override { DestroyInDevice(); }
     void Run(void* inputReal, void* inputImag, void* outputReal, void* outputImag, void* stream,

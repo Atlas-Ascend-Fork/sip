@@ -183,7 +183,9 @@ public:
         constexpr int64_t TPIPE_RESERVE = 4 * 1024;
         int64_t ubBudget = ubSize - TPIPE_RESERVE;
         if (ubBudget < 200 * 1024) {
-            ubBudget = 200 * 1024;
+            // 200KB 是快路径可行性门槛而非分配预算: 预算不足的平台(如 192KB UB)
+            // 抬升预算会超出物理 UB 使 InitBuffer 超配必失败, 返回 0 走分片回退 (issue #877)。
+            return 0;
         }
         int64_t rmax = ubBudget / (SLOTS * 2 * col * COMPLEX_BYTES);
         if (rmax > 4095) {

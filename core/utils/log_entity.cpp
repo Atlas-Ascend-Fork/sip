@@ -14,13 +14,11 @@
 namespace AsdSip {
 const std::string LogLevelToString(LogLevel level)
 {
-    static std::vector<std::string> levelStrs = {"FATAL", "DEBUG", "INFO", "WARN", "ERROR"};
+    // 顺序与 LogLevel 枚举严格对齐: DEBUG(0), INFO(1), WARN(2), ERROR(3), FATAL(4)
+    static std::vector<std::string> levelStrs = {"DEBUG", "INFO", "WARN", "ERROR", "FATAL"};
     size_t levelInt = static_cast<size_t>(level);
     return levelInt < levelStrs.size() ? levelStrs[levelInt] : "UNKNOWN";
 }
 
-const int LogErrCodeToInt(ErrorType errCode)
-{
-    return static_cast<int>(errCode);
-}
+const int LogErrCodeToInt(ErrorType errCode) { return static_cast<int>(errCode); }
 } // namespace AsdSip

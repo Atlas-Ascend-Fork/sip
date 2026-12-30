@@ -18,7 +18,9 @@
 class DddCoreSep : public FftCore3DBase {
 public:
     DddCoreSep(unsigned fftX, unsigned fftY, unsigned fftZ, unsigned batch, AsdSip::asdFftType fftType, bool forward)
-        : FftCore3DBase(FFTCoreType::kDd, fftX, fftY, fftZ, batch, fftType, forward)
+        // 必须传分离核枚举 kDddSep: 误传交错核 kDd 会与 DdCore::InitPMatrix 的 P 矩阵
+        // 发生全局 FFTensorCache 缓存键碰撞, 取回尺寸/布局不符的系数张量 (issue #938)
+        : FftCore3DBase(FFTCoreType::kDddSep, fftX, fftY, fftZ, batch, fftType, forward)
     {}
     ~DddCoreSep() override { DestroyInDevice(); }
     size_t EstimateWorkspaceSize() override;

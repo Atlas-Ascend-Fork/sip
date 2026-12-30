@@ -339,9 +339,12 @@ __aicore__ inline void SolveAIV::ProcessN2Vec(uint64_t base, uint32_t num)
         Gather<float>(a11v, aStg, idxA3, 0, G);
         pipe_barrier(PIPE_V);
 
-        // ③ 主元混合: d=a00²−a10², s=(d<0), om=1−s
-        Mul<float>(sq0, a00v, a00v, G, 1, {1, 1, 1, 8, 8, 8});
-        Mul<float>(sq1, a10v, a10v, G, 1, {1, 1, 1, 8, 8, 8});
+        // ③ 主元混合: d=|a00|−|a10|, s=(d<0), om=1−s
+        // 不得用平方差 a00²−a10² 选主元: 平方把 fp32 可用指数量级压半, a00=0 且
+        // |a10|<~1.2e-19 时双下溢为 0 漏换行除零, 大量级双上溢为 inf 得 NaN (issue #930),
+        // 与标量路径 ProcessN2/DecomposeLu/ProcessLuBig 的 |a00|<|a10| 口径一致
+        Abs(sq0, a00v, G);
+        Abs(sq1, a10v, G);
         pipe_barrier(PIPE_V);
         Sub<float>(y1, sq0, sq1, G, 1, {1, 1, 1, 8, 8, 8});
         pipe_barrier(PIPE_ALL); // V 写 d → S 标量读

@@ -297,6 +297,68 @@ void RunSolveCase(const CaseDesc& cs, bool checkAccuracy, bool measurePerf)
         MeasureSolvePerf(cs, guard.aclA, guard.aclB, guard.aclX, aclStream, stream);
     }
 }
+
+// issue #930 极端量级形态: 平方差选主元在 fp32 双下溢/双上溢时失真, 换行失败后除零 pivot
+// 输出 NaN; 两形态均为 cond=1 可逆矩阵, 精确解 X=[1,1], 向量路径须与标量路径同判
+struct SolveExtremeCase {
+    const char* name;
+    float a00;
+    float a01;
+    float a10;
+    float a11;
+    float b0;
+    float b1;
+};
+
+void RunSolveExtremeCase(const SolveExtremeCase& ec)
+{
+    // batch=4096: 40 核下每核 batchNum≈102, vecNum=64 进入 ProcessN2Vec(对齐既有 n2vec 用例口径)
+    const uint32_t batch = 4096;
+    const uint32_t n = 2;
+    const uint32_t nrhs = 1;
+    const size_t aElems = static_cast<size_t>(batch) * n * n;
+    const size_t bElems = static_cast<size_t>(n) * nrhs;
+    const size_t xElems = static_cast<size_t>(batch) * n * nrhs;
+
+    std::vector<float> aHost(aElems);
+    for (uint32_t m = 0; m < batch; m++) {
+        size_t base = static_cast<size_t>(m) * n * n;
+        aHost[base + 0] = ec.a00;
+        aHost[base + 1] = ec.a01;
+        aHost[base + 2] = ec.a10;
+        aHost[base + 3] = ec.a11;
+    }
+    std::vector<float> bHost = {ec.b0, ec.b1}; // B 广播形态 [1, n, nrhs]
+    std::vector<float> xHost(xElems, 0.0f);
+    std::vector<float> golden;
+    HostSolveGolden(aHost, bHost, n, nrhs, 1, golden);
+
+    int deviceId = 0;
+    MkiRtStream stream = OpTestInit(deviceId);
+    SolveTestGuard guard(deviceId, stream);
+    aclrtStream aclStream = static_cast<aclrtStream>(stream);
+    std::vector<int64_t> aShape = {static_cast<int64_t>(batch), 2, 2};
+    std::vector<int64_t> bShape = {1, 2, 1};
+    std::vector<int64_t> xShape = {static_cast<int64_t>(batch), 2, 1};
+
+    ASSERT_EQ(CreateAclTensor(aHost, aShape, &guard.aDev, aclDataType::ACL_FLOAT, &guard.aclA), 0);
+    ASSERT_EQ(CreateAclTensor(bHost, bShape, &guard.bDev, aclDataType::ACL_FLOAT, &guard.aclB), 0);
+    ASSERT_EQ(CreateAclTensor(xHost, xShape, &guard.xDev, aclDataType::ACL_FLOAT, &guard.aclX), 0);
+    ASSERT_EQ(solve(guard.aclA, guard.aclB, guard.aclX, aclStream, nullptr), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(MkiRtStreamSynchronize(stream), 0);
+    ASSERT_EQ(aclrtMemcpy(xHost.data(), xElems * sizeof(float), guard.xDev, xElems * sizeof(float),
+                          ACL_MEMCPY_DEVICE_TO_HOST),
+              ::ACL_SUCCESS);
+
+    double sumRel = 0.0;
+    for (size_t i = 0; i < xElems; i++) {
+        ASSERT_TRUE(std::isfinite(xHost[i])) << ec.name << ": non-finite X at index " << i;
+        sumRel += std::fabs(static_cast<double>(xHost[i]) - golden[i]);
+    }
+    double mere = sumRel / xElems;
+    std::cout << "[solve][acc] extreme_" << ec.name << ": MERE=" << mere << std::endl;
+    EXPECT_LT(mere, 1e-4);
+}
 } // namespace
 
 TEST(TestOpSolve, SolveAccuracyBasic)
@@ -309,6 +371,17 @@ TEST(TestOpSolve, SolveAccuracyAllShapes)
 {
     for (const auto& cs : g_cases) {
         RunSolveCase(cs, true, false);
+    }
+}
+
+TEST(TestOpSolve, SolveN2VecExtremePivotAccuracy)
+{
+    const SolveExtremeCase cases[] = {
+        {"underflow", 0.0f, 1e-23f, 1e-23f, 0.0f, 1e-23f, 1e-23f}, // |a10|<~2.7e-23: 平方差双下溢为 0
+        {"overflow", 1e20f, 1e29f, 1e30f, 1e30f, 1e29f, 2e30f},    // 大量级: 平方差双上溢为 inf
+    };
+    for (const auto& ec : cases) {
+        RunSolveExtremeCase(ec);
     }
 }
 
