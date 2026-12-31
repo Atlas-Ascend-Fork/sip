@@ -10,6 +10,10 @@
 #ifndef PYTORCH_NPU_HELPER_HPP_
 #define PYTORCH_NPU_HELPER_HPP_
 
+#include <array>
+#include <cstddef>
+#include <tuple>
+
 #include <atomic>
 #include <memory>
 #include <vector>
