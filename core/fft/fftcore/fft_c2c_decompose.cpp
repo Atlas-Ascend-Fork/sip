@@ -110,7 +110,7 @@ private:
 
 // Build FFT(convolution kernel) once using the same device FFT as execution. A private
 // stream keeps plan construction independent of the stream eventually bound by the caller.
-DevicePtr KernelSpectrum(FftOperation& fft, const std::vector<Complex>& chirp, int length)
+DevicePtr KernelSpectrum(std::unique_ptr<FftOperation>& fft, const std::vector<Complex>& chirp, int length)
 {
     std::vector<Complex> mirrored(length);
     mirrored[0] = std::conj(chirp[0]);
@@ -119,20 +119,27 @@ DevicePtr KernelSpectrum(FftOperation& fft, const std::vector<Complex>& chirp, i
     const size_t bytes = mirrored.size() * sizeof(Complex);
     auto input = Upload(mirrored.data(), bytes);
     auto output = Allocate(bytes);
-    const size_t scratchSize = fft.EstimateWorkspaceSize();
+    const size_t scratchSize = fft->EstimateWorkspaceSize();
     auto scratch = Allocate(scratchSize);
     workspace::Workspace workspace(scratch.get(), scratchSize);
     aclrtStream stream = nullptr;
     if (aclrtCreateStream(&stream) != ACL_SUCCESS)
         throw std::runtime_error("Cannot create Bluestein setup stream");
     try {
-        fft.Run(input.get(), output.get(), stream, workspace);
+        fft->Run(input.get(), output.get(), stream, workspace);
         if (aclrtSynchronizeStream(stream) != ACL_SUCCESS)
             throw std::runtime_error("Bluestein kernel FFT failed");
     } catch (...) {
-        aclError syncRet = aclrtSynchronizeStream(stream);
+        const aclError syncRet = aclrtSynchronizeStream(stream);
         if (syncRet != ACL_SUCCESS) {
-            ASDSIP_LOG(ERROR) << "aclrtSynchronizeStream failed during Bluestein cleanup, error: " << syncRet;
+            // In-flight work may still reference both the buffers and the FFT plan's device data.
+            (void)input.release();
+            (void)output.release();
+            (void)scratch.release();
+            (void)fft.release();
+            ASDSIP_LOG(ERROR) << "Bluestein cleanup synchronization failed; setup resources retained, error: "
+                              << syncRet;
+            throw;
         }
         aclError destroyRet = aclrtDestroyStream(stream);
         if (destroyRet != ACL_SUCCESS) {
@@ -272,7 +279,7 @@ struct FftC2CDecomposeCore::Impl {
         // KernelSpectrum transforms exactly one mirrored chirp. Never use a
         // grouped plan on this single-row allocation.
         auto setup = full.rows == 1 ? nullptr : makeChild(inner, 1, true);
-        spectrum = KernelSpectrum(setup ? *setup : *full.first, chirp, inner);
+        spectrum = KernelSpectrum(setup ? setup : full.first, chirp, inner);
         if (shape.RealChirp() && shape.n != n) {
             // Append even-length roots after building the convolution spectrum.
             // EmitBin reads them directly, whereas ExpandBin conjugates them.
