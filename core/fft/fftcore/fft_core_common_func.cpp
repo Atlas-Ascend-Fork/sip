@@ -718,7 +718,7 @@ void InitMixRadixLong(int64_t fftN, std::vector<int64_t>& radixVecRef)
         radixVecRef = radixList;
         return;
     } else if (inputLen == RADIX_LEN_243) {
-        radixList = {27, 9, 81};
+        radixList = {9, 27};
         radixVecRef = radixList;
         return;
     } else if (inputLen == RADIX_LEN_729) {

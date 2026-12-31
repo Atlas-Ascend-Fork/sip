@@ -109,6 +109,10 @@ add_library(test_src_blas_workspace_neg OBJECT
 add_library(test_src_dedispersion_tiling_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/contrib/dedispersion/test_dedispersion_tiling_bounds.cpp)
 
+add_library(test_src_mix_radix_long_neg OBJECT
+            ${CMAKE_CURRENT_LIST_DIR}/fft/mixradix/test_mix_radix_long.cpp)
+target_include_directories(test_src_mix_radix_long_neg PRIVATE $ENV{CODE_ROOT}/core/fft/fftcore/include)
+
 # toAclTensor 默认 stride 分支 int64 溢出防护负向用例（issue #886）
 add_library(test_src_opsbase_neg OBJECT
             ${CMAKE_CURRENT_LIST_DIR}/base/opsbase/test_opsbase_toacltensor_negative.cpp)
@@ -334,6 +338,7 @@ $<TARGET_OBJECTS:test_src_framework>
     # $<TARGET_OBJECTS:test_src_2d>
     $<TARGET_OBJECTS:test_src_interpolation>
     $<TARGET_OBJECTS:test_src_dedispersion_neg>
+    $<TARGET_OBJECTS:test_src_mix_radix_long_neg>
     # $<TARGET_OBJECTS:test_src_cgemm_batched>
     # $<TARGET_OBJECTS:test_src_hcgemm_batched>
     # $<TARGET_OBJECTS:test_src_convolve>
