@@ -10,6 +10,8 @@
 
 #pragma once
 
+#include <vector>
+
 #include "BlasPlan.h"
 namespace AsdSip {
 using namespace Mki;
