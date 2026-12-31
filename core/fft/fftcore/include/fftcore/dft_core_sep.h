@@ -32,7 +32,7 @@ public:
 private:
     void InitRadix() override;
     bool PreAllocateInDevice() override;
-    void DestroyInDevice() const;
+    void DestroyInDevice();
     AsdSip::AspbStatus InitRotationMatrix();
     AsdSip::AspbStatus InitTactic();
 

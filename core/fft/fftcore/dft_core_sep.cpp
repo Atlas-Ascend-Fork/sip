@@ -55,13 +55,14 @@ void DFTCoreSep::Run(void* inputReal, void* inputImag, void* outputReal, void* o
     workspace.recycleLast();
 }
 
-void DFTCoreSep::DestroyInDevice() const
+void DFTCoreSep::DestroyInDevice()
 {
     // destroy tiling data in device
     uint8_t* deviceLaunchBuffer = nullptr;
     deviceLaunchBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceLaunchBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceLaunchBuffer);
+        runInfo.Reset();
     }
 }
 

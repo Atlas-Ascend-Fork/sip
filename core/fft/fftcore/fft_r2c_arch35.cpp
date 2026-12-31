@@ -69,6 +69,7 @@ void FftR2CCoreArch35::DestroyInDevice()
     uint8_t* deviceLaunchBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceLaunchBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceLaunchBuffer);
+        runInfo.Reset();
     }
     if (opsDftMatrix != nullptr) {
         MkiRtMemFreeDevice(opsDftMatrix);

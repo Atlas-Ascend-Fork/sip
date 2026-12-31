@@ -348,10 +348,11 @@ bool FFTCoreBSep::PreAllocateInDevice()
     return true;
 }
 
-void FFTCoreBSep::DestroyInDevice() const
+void FFTCoreBSep::DestroyInDevice()
 {
     uint8_t* deviceBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceBuffer);
+        runInfo.Reset();
     }
 }

@@ -31,7 +31,7 @@ public:
 private:
     void InitRadix() override;
     bool PreAllocateInDevice() override;
-    void DestroyInDevice() const;
+    void DestroyInDevice();
 
     Mki::Any InitParam();
     AsdSip::AspbStatus InitWMatrix(FFTCoreType coreType, std::vector<int64_t>& radixVec, int64_t n, bool forward);

@@ -29,7 +29,7 @@ public:
     bool SupportsSeparatedExec() const override { return true; } // 分离执行核心（issue #161）
 private:
     bool PreAllocateInDevice() override;
-    void DestroyInDevice() const;
+    void DestroyInDevice();
     std::string opName{"DddSepOperation"};
 
     AsdSip::AspbStatus InitTactic();

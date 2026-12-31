@@ -159,6 +159,7 @@ void DFTCore::DestroyInDevice()
     deviceLaunchBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceLaunchBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceLaunchBuffer);
+        runInfo.Reset();
     }
     if (opsRotationMatrix != nullptr) {
         MkiRtMemFreeDevice(opsRotationMatrix);

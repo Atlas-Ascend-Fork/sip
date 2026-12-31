@@ -351,6 +351,7 @@ void FFTCoreB::DestroyInDevice()
     uint8_t* deviceBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceBuffer);
+        runInfo.Reset();
     }
     if (opsWMatrix != nullptr) {
         MkiRtMemFreeDevice(opsWMatrix);

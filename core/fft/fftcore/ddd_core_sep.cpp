@@ -201,10 +201,11 @@ bool DddCoreSep::PreAllocateInDevice()
     return true;
 }
 
-void DddCoreSep::DestroyInDevice() const
+void DddCoreSep::DestroyInDevice()
 {
     uint8_t* deviceBuffer = runInfo.GetTilingDeviceAddr();
     if (deviceBuffer != nullptr) {
         MkiRtMemFreeDevice(deviceBuffer);
+        runInfo.Reset();
     }
 }
