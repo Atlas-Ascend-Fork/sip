@@ -379,8 +379,7 @@ void FFTCoreIstftAny::Run(Tensor& input, Tensor& window, Tensor& output, void* s
 
     // sip fft 不支持 normalize, 需在这先ifft normalize 预处理
     FftNormMode norm = istftAnyDesc.normalized ? FftNormMode::BY_ROOT_N : FftNormMode::BY_N;
-    int64_t normInt = static_cast<int64_t>(norm);
-    IstftApplyNormalization(input, normInt, nFft, stream, deviceBuffer);
+    IstftApplyNormalization(input, static_cast<int64_t>(norm), nFft, stream, deviceBuffer);
 
     Tensor yTemp = input; // size: (channel, n_frames, n_fft)yTemp
 
@@ -435,7 +434,7 @@ void FFTCoreIstftAny::Run(void* input, void* window, void* output, void* stream,
     Tensor outTensor;
     Tensor windowTensor;
     SVector<int64_t> inputShape = {istftAnyDesc.channel, istftAnyDesc.nFrames, istftAnyDesc.nFft};
-    std::vector<int64_t> inputStrides = {istftAnyDesc.nFrames * istftAnyDesc.nFft, istftAnyDesc.nFrames, 1};
+    std::vector<int64_t> inputStrides = {istftAnyDesc.nFrames * istftAnyDesc.nFft, istftAnyDesc.nFft, 1};
     std::vector<int64_t> outputStrides = {istftAnyDesc.outSignalLen, 1};
     SVector<int64_t> outShape = {istftAnyDesc.channel, istftAnyDesc.outSignalLen};
     TensorDType dtype = Mki::TensorDType::TENSOR_DTYPE_COMPLEX64;
