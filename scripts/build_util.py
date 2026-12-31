@@ -123,6 +123,7 @@ def copy_ascendc_code(meta_info, env_cache_dir, target_version, output_path):
     if not os.path.exists(op_kernels_version_dir):
         return 0
     code_file_count = 0
+    destinations = {entry[0] for entry in meta_info.values()}
     for operation in os.listdir(op_kernels_version_dir):
         operation_dir = os.path.join(op_kernels_version_dir, operation)
         output_operation_dir = os.path.join(output_path, operation)
@@ -144,6 +145,14 @@ def copy_ascendc_code(meta_info, env_cache_dir, target_version, output_path):
                     sys.exit(1)
                 object_name = os.path.basename(code_file)
                 relative_to_path = os.path.join(operation, object_name)
+                if tactic in meta_info or relative_to_path in destinations:
+                    logging.error(
+                        "Duplicate AscendC tactic or path: %s, %s",
+                        tactic,
+                        relative_to_path,
+                    )
+                    sys.exit(1)
+                destinations.add(relative_to_path)
                 to_path = os.path.join(output_operation_dir, object_name)
                 shutil.copyfile(code_file, to_path)
                 try:

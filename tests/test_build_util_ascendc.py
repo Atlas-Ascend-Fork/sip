@@ -54,6 +54,23 @@ class BuildUtilAscendCCodeTests(unittest.TestCase):
         )
         (tactic_dir / f"{stem}.o").write_bytes(payload)
 
+    def test_duplicate_tactic_cannot_replace_metadata(self):
+        self._create_ascendc_kernel("fft", "shared", "kernel")
+        self._create_ascendc_kernel("blas", "shared", "other")
+        with self.assertRaises(SystemExit):
+            build_util.copy_ascendc_code(
+                {}, str(self.cache_dir), TARGET_VERSION, str(self.output_dir)
+            )
+
+    def test_duplicate_object_path_is_rejected(self):
+        self._create_ascendc_kernel("fft", "first", "kernel", b"A")
+        self._create_ascendc_kernel("fft", "second", "kernel", b"B")
+        with self.assertRaises(SystemExit) as error:
+            build_util.copy_ascendc_code(
+                {}, str(self.cache_dir), TARGET_VERSION, str(self.output_dir)
+            )
+        self.assertEqual(error.exception.code, 1)
+
     def test_copy_ascendc_code_uses_object_filename_and_meta_path(self):
         payload = b"\x7fELF_ascendc_binary"
         self._create_ascendc_kernel("fft", "fft_tactic", "fft_kernel", payload)
