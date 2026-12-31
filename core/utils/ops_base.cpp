@@ -392,6 +392,31 @@ static bool PadStridesToShape(const SVector<int64_t>& shape, std::vector<int64_t
     return true;
 }
 
+static bool ComputeExplicitStorageSize(const SVector<int64_t>& shape, const std::vector<int64_t>& stride,
+                                       int64_t offset, int64_t& storageSize)
+{
+    if (shape.empty() || stride.size() != shape.size() || offset < 0) {
+        return false;
+    }
+    int64_t maxOffset = 0;
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (shape[i] < 0 || stride[i] < 0) {
+            return false;
+        }
+        if (shape[i] == 0) {
+            storageSize = offset;
+            return true;
+        }
+        int64_t term = 0;
+        if (__builtin_mul_overflow(stride[i], shape[i] - 1, &term) ||
+            __builtin_add_overflow(maxOffset, term, &maxOffset)) {
+            return false;
+        }
+    }
+    return !__builtin_add_overflow(maxOffset, 1, &storageSize) &&
+           !__builtin_add_overflow(storageSize, offset, &storageSize);
+}
+
 Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<int64_t> stride)
 {
     SVector<int64_t> shape = inTensor.desc.dims;
@@ -405,7 +430,10 @@ Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<in
                                     stride.data(), inTensor.desc.offset, static_cast<aclFormat>(inTensor.desc.format),
                                     shape.data(), shape.size(), inTensor.data);
     } else {
-        int64_t max_id = 0;
+        if (shape.empty()) {
+            outTensor = nullptr;
+            return Status::FailStatus(ERROR_INVALID_VALUE, "explicit stride requires non-empty tensor shape");
+        }
         if (stride.size() < shape.size()) {
             ASDSIP_LOG(ERROR) << "tensor stride size is not equal shape size!"
                               << "expected stride size is [ " << shape.size() << " ],"
@@ -415,14 +443,8 @@ Status toAclTensor(const Tensor& inTensor, aclTensor*& outTensor, std::vector<in
                 return Status::FailStatus(ERROR_INVALID_VALUE, "tensor storage size overflows int64");
             }
         }
-        for (int64_t i = 1; i < static_cast<int64_t>(shape.size()); i++) {
-            if (stride[i] > stride[max_id]) {
-                max_id = i;
-            }
-        }
         int64_t storageSize = 0;
-        if (__builtin_mul_overflow(stride[max_id], shape[max_id], &storageSize) ||
-            __builtin_add_overflow(storageSize, inTensor.desc.offset, &storageSize)) {
+        if (!ComputeExplicitStorageSize(shape, stride, inTensor.desc.offset, storageSize)) {
             outTensor = nullptr;
             return Status::FailStatus(ERROR_INVALID_VALUE, "tensor storage size overflows int64");
         }

@@ -93,3 +93,22 @@ TEST_F(TestToAclTensorNegative, DefaultStrideNormalPathOk)
     ASSERT_NE(out, nullptr);
     aclDestroyTensor(out);
 }
+
+TEST_F(TestToAclTensorNegative, ExplicitStrideEmptyShapeRejected)
+{
+    Mki::Tensor tensor = MakeTensor({});
+    aclTensor* out = nullptr;
+    Mki::Status status = toAclTensor(tensor, out, {1});
+    EXPECT_FALSE(status.Ok());
+    EXPECT_EQ(out, nullptr);
+}
+
+TEST_F(TestToAclTensorNegative, ExplicitStrideNonMonotonicStorageSpanOk)
+{
+    Mki::Tensor tensor = MakeTensor({5, 2});
+    aclTensor* out = nullptr;
+    Mki::Status status = toAclTensor(tensor, out, {1, 2});
+    ASSERT_TRUE(status.Ok());
+    ASSERT_NE(out, nullptr);
+    aclDestroyTensor(out);
+}
