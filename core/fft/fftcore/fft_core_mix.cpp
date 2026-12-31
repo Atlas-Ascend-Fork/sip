@@ -19,10 +19,7 @@
 
 using namespace AsdSip;
 
-bool FftCoreMix::PreAllocateInDevice()
-{
-    return FftCoreMixBase::PreAllocateC2CInDevice();
-}
+bool FftCoreMix::PreAllocateInDevice() { return FftCoreMixBase::PreAllocateC2CInDevice(); }
 
 void FftCoreMix::InitParams()
 {
@@ -30,10 +27,7 @@ void FftCoreMix::InitParams()
     workspaceC2cOutputSize = 0;
 }
 
-std::string FftCoreMix::GetOpName()
-{
-    return std::string("FftMixOperation");
-}
+std::string FftCoreMix::GetOpName() { return std::string("FftMixOperation"); }
 
 void FftCoreMix::InitLaunchParam()
 {
@@ -55,8 +49,10 @@ void FftCoreMix::InitLaunchParam()
     // need check if input shape is right
     unsigned inputN = problemDesc.nDoing;
     tensorIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {problemDesc.batch, inputN}, {}, 0};
-    tensorIn.dataSize = problemDesc.batch * inputN * GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-    tensorOut.dataSize = problemDesc.batch * inputN * GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
+    tensorIn.dataSize = static_cast<size_t>(problemDesc.batch) * static_cast<size_t>(inputN) *
+                        GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
+    tensorOut.dataSize = static_cast<size_t>(problemDesc.batch) * static_cast<size_t>(inputN) *
+                         GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
 
     launchParam.SetParam(param);
     launchParam.AddInTensor(tensorIn);
