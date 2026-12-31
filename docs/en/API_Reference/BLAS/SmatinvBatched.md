@@ -192,4 +192,215 @@ AspbStatus asdBlasSmatinvBatched(
 
 ## Calling Example
 
+The example code is as follows. This sample is intended to provide a minimal implementation for quick start, development, and basic verification of the operator. Its core goal is to demonstrate the core functionality of the operator using the simplest code, rather than providing production-grade security assurance. Users are advised not to directly use the example code for business purposes. If users apply the example code in their own real business scenarios and security issues occur, the users shall bear the consequences themselves.
+
 For a complete executable project (including the build script and residual verification), see [example_smatinv_batched](../../../../example/A2/BLAS/smatinv_batched/README.md).
+
+```Cpp
+#include <cstdio>
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+#include "asdsip.h"
+#include "acl/acl.h"
+#include "acl_meta.h"
+
+using namespace AsdSip;
+
+#define ASD_STATUS_CHECK(err)                                                \
+    do {                                                                     \
+        AsdSip::AspbStatus err_ = (err);                                     \
+        if (err_ != AsdSip::ErrorType::ACL_SUCCESS) {                        \
+            std::cout << "Execute failed." << std::endl;                     \
+            exit(-1);                                                        \
+        } else {                                                             \
+            std::cout << "Execute successfully." << std::endl;               \
+        }                                                                    \
+    } while (0)
+
+#define CHECK_RET(cond, return_expr) \
+    do {                             \
+        if (!(cond)) {               \
+            return_expr;             \
+        }                            \
+    } while (0)
+
+#define LOG_PRINT(...) std::printf(__VA_ARGS__)
+
+int64_t GetShapeSize(const std::vector<int64_t> &shape)
+{
+    int64_t size = 1;
+    for (auto dim : shape) {
+        size *= dim;
+    }
+    return size;
+}
+
+void printTensor(const float *tensorData, int64_t batchSize, int64_t rows, int64_t cols)
+{
+    for(int64_t b = 0; b < batchSize; b++) {
+        for (int64_t i = 0; i < rows; i++) {
+            for (int64_t j = 0; j < cols; j++) {
+                std::cout << tensorData[b * rows * cols + i * cols + j] << " ";
+            }
+            std::cout << std::endl;
+        }
+        std::cout << std::endl;
+    }
+}
+
+int Init(int64_t deviceId, aclrtStream *stream)
+{
+    // Boilerplate: Initialize ACL.
+    auto ret = aclInit(nullptr);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclInit failed. ERROR: %d\n", ret); return ret);
+    ret = aclrtSetDevice(deviceId);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtSetDevice failed. ERROR: %d\n", ret); return ret);
+    ret = aclrtCreateStream(stream);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtCreateStream failed. ERROR: %d\n", ret); return ret);
+    return 0;
+}
+
+template <typename T>
+int CreateAclTensor(const std::vector<T> &hostData, const std::vector<int64_t> &shape, void **deviceAddr,
+    aclDataType dataType, aclTensor **tensor)
+{
+    auto size = GetShapeSize(shape) * sizeof(T);
+    // Call `aclrtMalloc` to allocate device-side memory.
+    auto ret = aclrtMalloc(deviceAddr, size, ACL_MEM_MALLOC_HUGE_FIRST);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMalloc failed. ERROR: %d\n", ret); return ret);
+    // Call `aclrtMemcpy` to copy the host-side data to the device-side memory.
+    ret = aclrtMemcpy(*deviceAddr, size, hostData.data(), size, ACL_MEMCPY_HOST_TO_DEVICE);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("aclrtMemcpy failed. ERROR: %d\n", ret); return ret);
+
+    // Compute the strides of the contiguous tensor.
+    std::vector<int64_t> strides(shape.size(), 1);
+    for (int64_t i = shape.size() - 2; i >= 0; i--) {
+        strides[i] = shape[i + 1] * strides[i + 1];
+    }
+
+    // Call the `aclCreateTensor` API to create an `aclTensor`.
+    *tensor = aclCreateTensor(shape.data(),
+        shape.size(),
+        dataType,
+        strides.data(),
+        0,
+        aclFormat::ACL_FORMAT_ND,
+        shape.data(),
+        shape.size(),
+        *deviceAddr);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    int deviceId = 0;
+
+    aclrtStream stream;
+    auto ret = Init(deviceId, &stream);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("Init acl failed. ERROR: %d\n", ret); return ret);
+
+    int64_t batchSize = 3;
+    int64_t n = 4;
+
+    int64_t tensorASize = batchSize * n * n;
+    std::vector<float> tensorInAData;
+    std::vector<float> tensorInAinvData;
+    std::vector<int32_t> tensorInInfoData;
+    tensorInAData.resize(tensorASize);
+    tensorInAinvData.resize(tensorASize);
+    tensorInInfoData.resize(batchSize);
+
+    for (int32_t batchIdx = 0; batchIdx < batchSize; batchIdx++) {
+        for (int32_t i = 0; i < n; i++) {
+            for (int32_t j = 0; j < n; j++) {
+                if (i == j) {
+                    tensorInAData[n * n * batchIdx + n * i + j] = 2.0f + batchIdx;
+                } else {
+                    tensorInAData[n * n * batchIdx + n * i + j] = 1.0f;
+                }
+            }
+        }
+    }
+
+    for (int32_t batchIdx = 0; batchIdx < batchSize; batchIdx++) {
+        for (int32_t i = 0; i < n; i++) {
+            for (int32_t j = 0; j < n; j++) {
+                tensorInAinvData[n * n * batchIdx + n * i + j] = -1.0f;
+            }
+        }
+    }
+
+    for (int32_t batchIdx = 0; batchIdx < batchSize; batchIdx++) {
+        tensorInInfoData[batchIdx] = 0;
+    }
+
+    std::cout << "------- input TensorInA -------" << std::endl;
+    printTensor(tensorInAData.data(), batchSize, n, n);
+    std::cout << "------- input TensorInAinv -------" << std::endl;
+    printTensor(tensorInAinvData.data(), batchSize, n, n);
+
+    std::vector<int64_t> aShape = {batchSize, n, n};
+    std::vector<int64_t> ainvShape = {batchSize, n, n};
+    std::vector<int64_t> infoShape = {batchSize};
+    aclTensor *inputA = nullptr;
+    aclTensor *inputAinv = nullptr;
+    aclTensor *inputInfo = nullptr;
+    void *inputADeviceAddr = nullptr;
+    void *inputAinvDeviceAddr = nullptr;
+    void *inputInfoDeviceAddr = nullptr;
+    ret = CreateAclTensor(tensorInAData, aShape, &inputADeviceAddr, aclDataType::ACL_FLOAT, &inputA);
+    CHECK_RET(ret == ::ACL_SUCCESS, return ret);
+    ret = CreateAclTensor(tensorInAinvData, ainvShape, &inputAinvDeviceAddr, aclDataType::ACL_FLOAT, &inputAinv);
+    CHECK_RET(ret == ::ACL_SUCCESS, return ret);
+    ret = CreateAclTensor(tensorInInfoData, infoShape, &inputInfoDeviceAddr, aclDataType::ACL_INT32, &inputInfo);
+    CHECK_RET(ret == ::ACL_SUCCESS, return ret);
+
+    asdBlasHandle handle;
+    asdBlasCreate(handle);
+
+    size_t lwork = 0;
+    void *buffer = nullptr;
+    asdBlasMakeSmatinvBatchedPlan(handle, n, batchSize);
+    asdBlasGetWorkspaceSize(handle, lwork);
+    std::cout << "lwork = " << lwork << std::endl;
+    if (lwork > 0) {
+        ret = aclrtMalloc(&buffer, static_cast<int64_t>(lwork), ACL_MEM_MALLOC_HUGE_FIRST);
+        CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("allocate workspace failed. ERROR: %d\n", ret); return ret);
+    }
+    asdBlasSetWorkspace(handle, buffer);
+    asdBlasSetStream(handle, stream);
+    asdBlasSynchronize(handle);
+
+    ASD_STATUS_CHECK(asdBlasSmatinvBatched(handle, n, inputA, n, inputAinv, n, inputInfo, batchSize));
+
+    asdBlasSynchronize(handle);
+    asdBlasDestroy(handle);
+    if (buffer != nullptr) {
+        aclrtFree(buffer);
+    }
+
+    ret = aclrtMemcpy(tensorInAinvData.data(),
+        tensorASize * sizeof(float),
+        inputAinvDeviceAddr,
+        tensorASize * sizeof(float),
+        ACL_MEMCPY_DEVICE_TO_HOST);
+    CHECK_RET(ret == ::ACL_SUCCESS, LOG_PRINT("copy Ainv from device to host failed. ERROR: %d\n", ret); return ret);
+
+    std::cout << "------- output TensorInAinv -------" << std::endl;
+    printTensor(tensorInAinvData.data(), batchSize, n, n);
+
+    aclDestroyTensor(inputA);
+    aclDestroyTensor(inputAinv);
+    aclDestroyTensor(inputInfo);
+    aclrtFree(inputADeviceAddr);
+    aclrtFree(inputAinvDeviceAddr);
+    aclrtFree(inputInfoDeviceAddr);
+
+    aclrtDestroyStream(stream);
+    aclrtResetDevice(deviceId);
+    aclFinalize();
+
+    return 0;
+}
+```
