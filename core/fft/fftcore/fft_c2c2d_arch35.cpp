@@ -266,6 +266,246 @@ size_t FftC2C2DCoreArch35::EstimateWorkspaceSize()
     return static_cast<size_t>(workspaceSize);
 }
 
+// pass 发射公共步骤（自 Run 内 lambda 拆出）：tiling H2D（可选）→ 绑定 tiling 地址 →
+// 打包 in/out 张量与额外输入 → 内核下发；失败经返回码由调用方抛出（issue #944 口径）
+bool FftC2C2DCoreArch35::LaunchPassKernel(const char* passName, Mki::Kernel* passKernel, uint8_t* tilingAddr,
+                                          const void* tilingHostData, size_t tilingSize, void* stageSrc, void* stageDst,
+                                          const OpParam::FftC2CArch35& passParam, int64_t rows, int64_t cols,
+                                          bool swapOutDims, const std::vector<AsdSip::FFTensor*>& extraInTensors)
+{
+    if (passKernel == nullptr || tilingAddr == nullptr) {
+        ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 " << passName << " pass kernel or tiling buffer is not initialized.";
+        return false;
+    }
+    if (tilingHostData != nullptr) {
+        int st = MkiRtMemCopy(tilingAddr, tilingSize, tilingHostData, tilingSize, MKIRT_MEMCOPY_HOST_TO_DEVICE);
+        if (st != MKIRT_SUCCESS) {
+            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 copy " << passName << " pass tiling failed.";
+            return false;
+        }
+    }
+
+    Tensor passIn;
+    Tensor passOut;
+    passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {rows, cols}, {}, 0};
+    passIn.dataSize = static_cast<size_t>(rows) * static_cast<size_t>(cols) *
+                      GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
+    passIn.data = stageSrc;
+    const int64_t outDim0 = swapOutDims ? cols : rows;
+    const int64_t outDim1 = swapOutDims ? rows : cols;
+    passOut.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {outDim0, outDim1}, {}, 0};
+    passOut.dataSize = passIn.dataSize;
+    passOut.data = stageDst;
+
+    Mki::LaunchParam passLaunchParam;
+    passLaunchParam.SetParam(passParam);
+    passLaunchParam.AddInTensor(passIn);
+    for (AsdSip::FFTensor* extraIn : extraInTensors) {
+        passLaunchParam.AddInTensor(*extraIn);
+    }
+    passLaunchParam.AddOutTensor(passOut);
+    runInfo.SetTilingDeviceAddr(tilingAddr);
+
+    auto status = passKernel->Run(passLaunchParam, runInfo);
+    if (!status.Ok()) {
+        ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 " << passName << " pass launch failed.";
+        return false;
+    }
+    return true;
+}
+
+// 混合核分支（自 Run 内 useHybrid 分支拆出，含计划级首射同步+重发射，语句逐字保留）
+void FftC2C2DCoreArch35::RunHybridArm(void* input, void* output, void* stream, workspace::Workspace& workspace,
+                                      int64_t batch, int32_t isInverse)
+{
+    // 混合核(终态):AIC GEMM→UB 瓦片 + AIV 融合 N 变换直写 GM——一个 mix 核做完整个 2d
+    // 无 TRANS、无 N pass、中间结果零 GM 往返
+    const OpParam::FftC2CArch35 hybridParam = {fftM, batch * fftN, fftN, isInverse, false, false, false, true};
+    if (!LaunchPassKernel("hybrid", kernelHybrid.get(), tilingHybridDeviceAddrs[0], nullptr, 0, input, output,
+                          hybridParam, batch * fftN, fftM, false, {hybridCoeff.get()})) {
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2C2DCoreArch35 hybrid pass launch failed.");
+    }
+    // 计划级首射同步+重发射:mix 核同含 cube 通道,沿 GEMM 惯例缓解 271 首射
+    if (!hybridWarmupDone) {
+        hybridWarmupDone = true;
+        if (MkiRtStreamSynchronize(stream) != MKIRT_SUCCESS) {
+            if (!LaunchPassKernel("hybrid", kernelHybrid.get(), tilingHybridDeviceAddrs[0], nullptr, 0, input, output,
+                                  hybridParam, batch * fftN, fftM, false, {hybridCoeff.get()})) {
+                workspace.recycleLast();
+                throw std::runtime_error("FftC2C2DCoreArch35 hybrid warmup re-launch failed.");
+            }
+        }
+    }
+}
+
+// GEMM→warmup→转置 分支（自 Run 内 useGemmM 分支拆出，语句逐字保留）
+void FftC2C2DCoreArch35::RunGemmMArm(void* input, void* output, void* stream, workspace::Workspace& workspace,
+                                     float* intermediate, float* scratch, int64_t batch, int32_t isInverse)
+{
+    // GEMM1: input → scratch(fftM/连续维变换,A 行连续)
+    const OpParam::FftC2CArch35 gemmParam = {fftM, batch * fftN, 0, isInverse, false, true};
+    if (!LaunchPassKernel("gemm", kernelGemm.get(), tilingGemmDeviceAddrs[0], nullptr, 0, input, scratch, gemmParam,
+                          batch * fftN, fftM, false, {dftMatrixM.get()})) {
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2C2DCoreArch35 gemm pass launch failed.");
+    }
+    // 计划级首射同步+重发射:cube 通道首射偶发 271 越界,同流重试即恢复
+    if (!gemmWarmupDone) {
+        gemmWarmupDone = true;
+        if (MkiRtStreamSynchronize(stream) != MKIRT_SUCCESS) {
+            if (!LaunchPassKernel("gemm", kernelGemm.get(), tilingGemmDeviceAddrs[0], nullptr, 0, input, scratch,
+                                  gemmParam, batch * fftN, fftM, false, {dftMatrixM.get()})) {
+                workspace.recycleLast();
+                throw std::runtime_error("FftC2C2DCoreArch35 gemm warmup re-launch failed.");
+            }
+        }
+    }
+    // 转置: scratch [b][x][ỹ] → intermediate [b][ỹ][x](N pass 的输入布局)
+    const OpParam::FftC2CArch35 transParam = {fftN, batch, fftM, isInverse, false, true};
+    if (!LaunchPassKernel("trans", kernelTrans.get(), tilingTransDeviceAddrs[0], nullptr, 0, scratch, intermediate,
+                          transParam, batch * fftN, fftM, true, {})) {
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2C2DCoreArch35 trans pass launch failed.");
+    }
+}
+
+// M 维 radix-2 stage 循环（自 Run 内 else 分支拆出，stage 排布与 tiling 填充语句逐字保留）
+void FftC2C2DCoreArch35::RunRadix2MStages(void* input, workspace::Workspace& workspace, float* intermediate,
+                                          float* scratch, int64_t batch, int32_t isInverse)
+{
+    int32_t cntStagesM = Log2PowerOfTwo(fftM);
+    if (tilingMDeviceAddrs.size() < static_cast<size_t>(cntStagesM)) {
+        ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 M radix-2 stage tiling buffers are not initialized.";
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2C2DCoreArch35 M radix-2 stage tiling buffers are not initialized.");
+    }
+    bool firstMDstScratch = (cntStagesM % 2 == 0);
+    for (int32_t stage = 0; stage < cntStagesM; ++stage) {
+        bool isLast = (stage == cntStagesM - 1);
+        void* stageSrc = nullptr;
+        void* stageDst = nullptr;
+        if (stage == 0) {
+            stageSrc = input;
+        } else {
+            bool prevDstScratch = firstMDstScratch ? (((stage - 1) & 1) == 0) : (((stage - 1) & 1) != 0);
+            stageSrc = prevDstScratch ? static_cast<void*>(scratch) : static_cast<void*>(intermediate);
+        }
+        if (isLast) {
+            stageDst = intermediate;
+        } else {
+            bool dstScratch = firstMDstScratch ? ((stage & 1) == 0) : ((stage & 1) != 0);
+            stageDst = dstScratch ? static_cast<void*>(scratch) : static_cast<void*>(intermediate);
+        }
+
+        FftC2CArch35StageTilingData stageTiling{};
+        FillRadix2StageTiling(stageTiling, batch * fftN, fftM, stage, static_cast<int32_t>(fftN), isInverse, isLast);
+        const OpParam::FftC2CArch35 stageParam = {stageTiling.n, stageTiling.batch,
+                                                  static_cast<int64_t>(radixListMHost.size()), stageTiling.isInverse,
+                                                  false};
+        if (!LaunchPassKernel("stage", kernelM.get(), tilingMDeviceAddrs[stage], &stageTiling, sizeof(stageTiling),
+                              stageSrc, stageDst, stageParam, stageTiling.batch, stageTiling.n, false,
+                              {dftMatrixM.get(), twMatrixM.get(), radixListM.get()})) {
+            workspace.recycleLast();
+            throw std::runtime_error("FftC2C2DCoreArch35 M radix-2 stage launch failed.");
+        }
+    }
+}
+
+// N 维 radix-2 stage 循环（自 Run 内 else 分支拆出，stage 排布与 tiling 填充语句逐字保留）
+void FftC2C2DCoreArch35::RunRadix2NStages(void* output, workspace::Workspace& workspace, float* intermediate,
+                                          float* scratch, int64_t batch, int32_t isInverse)
+{
+    int32_t cntStagesN = Log2PowerOfTwo(fftN);
+    if (tilingNDeviceAddrs.size() < static_cast<size_t>(cntStagesN)) {
+        ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 N radix-2 stage tiling buffers are not initialized.";
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2C2DCoreArch35 N radix-2 stage tiling buffers are not initialized.");
+    }
+    void* currentN = intermediate;
+    for (int32_t stage = 0; stage < cntStagesN; ++stage) {
+        bool isLast = (stage == cntStagesN - 1);
+        void* stageDst = isLast ? output :
+                                  ((stage & 1) == 0 ? static_cast<void*>(scratch) : static_cast<void*>(intermediate));
+
+        FftC2CArch35StageTilingData stageTiling{};
+        FillRadix2StageTiling(stageTiling, batch * fftM, fftN, stage, static_cast<int32_t>(fftM), isInverse, isLast);
+        const OpParam::FftC2CArch35 stageParam = {stageTiling.n, stageTiling.batch,
+                                                  static_cast<int64_t>(radixListNHost.size()), stageTiling.isInverse,
+                                                  false};
+        if (!LaunchPassKernel("stage", kernelN.get(), tilingNDeviceAddrs[stage], &stageTiling, sizeof(stageTiling),
+                              currentN, stageDst, stageParam, stageTiling.batch, stageTiling.n, false,
+                              {dftMatrixN.get(), twMatrixN.get(), radixListN.get()})) {
+            workspace.recycleLast();
+            throw std::runtime_error("FftC2C2DCoreArch35 N radix-2 stage launch failed.");
+        }
+        currentN = stageDst;
+    }
+}
+
+// M 维调度（自 Run 拆出，分支顺序与原执行体一致：hybrid → gemm → mixed → radix-2）
+void FftC2C2DCoreArch35::RunMDimensionPasses(void* input, void* output, void* stream, workspace::Workspace& workspace,
+                                             float* intermediate, float* scratch, int64_t batch, int32_t isInverse)
+{
+    if (useHybrid) {
+        RunHybridArm(input, output, stream, workspace, batch, isInverse);
+    } else if (useGemmM) {
+        RunGemmMArm(input, output, stream, workspace, intermediate, scratch, batch, isInverse);
+    } else if (useMixedM) {
+        FftAllMixTilingData passM = {};
+        FillMixed1DPassTiling(passM, batch * fftN, fftM, static_cast<int32_t>(radixListMHost.size()), isInverse,
+                              static_cast<int32_t>(fftN), 1);
+        const OpParam::FftC2CArch35 mixedParam = {passM.fftN, passM.batchSize, passM.radixListLen, passM.isInverse,
+                                                  true};
+        uint8_t* mixedTilingAddr = tilingMDeviceAddrs.empty() ? nullptr : tilingMDeviceAddrs[0];
+        if (!LaunchPassKernel("mixed", kernelM.get(), mixedTilingAddr, &passM, sizeof(passM), input, intermediate,
+                              mixedParam, passM.batchSize, passM.fftN, false,
+                              {dftMatrixM.get(), twMatrixM.get(), radixListM.get()})) {
+            workspace.recycleLast();
+            throw std::runtime_error("FftC2C2DCoreArch35 mixed M pass launch failed.");
+        }
+    } else {
+        RunRadix2MStages(input, workspace, intermediate, scratch, batch, isInverse);
+    }
+}
+
+// N 维调度（自 Run 拆出，分支顺序与原执行体一致：混合核无 N pass → fused → mixed → radix-2）
+void FftC2C2DCoreArch35::RunNDimensionPasses(void* output, void* stream, workspace::Workspace& workspace,
+                                             float* intermediate, float* scratch, int64_t batch, int32_t isInverse)
+{
+    if (useHybrid) {
+        // 混合核已直写 output——无 N pass
+        return;
+    }
+    if (useFusedN) {
+        // N 维融合 pass:intermediate [b][ỹ][x] → output [b][x̃][ỹ],级间不落 GM
+        const OpParam::FftC2CArch35 nfusedParam = {fftN, batch, fftM, isInverse, false, false, true};
+        if (!LaunchPassKernel("nfused", kernelNFused.get(), tilingNFusedDeviceAddrs[0], nullptr, 0, intermediate,
+                              output, nfusedParam, batch * fftM, fftN, true, {twNFused.get()})) {
+            workspace.recycleLast();
+            throw std::runtime_error("FftC2C2DCoreArch35 nfused pass launch failed.");
+        }
+    } else if (useMixedN) {
+        FftAllMixTilingData passN = {};
+        FillMixed1DPassTiling(passN, batch * fftM, fftN, static_cast<int32_t>(radixListNHost.size()), isInverse,
+                              static_cast<int32_t>(fftM), 1);
+        const OpParam::FftC2CArch35 mixedParam = {passN.fftN, passN.batchSize, passN.radixListLen, passN.isInverse,
+                                                  true};
+        uint8_t* mixedTilingAddr = tilingNDeviceAddrs.empty() ? nullptr : tilingNDeviceAddrs[0];
+        if (!LaunchPassKernel("mixed", kernelN.get(), mixedTilingAddr, &passN, sizeof(passN), intermediate, output,
+                              mixedParam, passN.batchSize, passN.fftN, false,
+                              {dftMatrixN.get(), twMatrixN.get(), radixListN.get()})) {
+            workspace.recycleLast();
+            throw std::runtime_error("FftC2C2DCoreArch35 mixed N pass launch failed.");
+        }
+    } else {
+        RunRadix2NStages(output, workspace, intermediate, scratch, batch, isInverse);
+    }
+}
+
+// 失败分支统一抛出由 asdFftExecV2 边界 catch 转错误码（issue #944，对齐同文件 ops-fft
+// 直调路径 #242 与 FftOperation::Run 默认实现 #568 口径）：裸 return 会让 exec 在输出
+// 未写/部分写时仍返回 ACL_SUCCESS
 void FftC2C2DCoreArch35::Run(void* input, void* output, void* stream, workspace::Workspace& workspace)
 {
     int64_t batch = static_cast<int64_t>(problemDesc.batch);
@@ -280,358 +520,8 @@ void FftC2C2DCoreArch35::Run(void* input, void* output, void* stream, workspace:
     runInfo.SetStream(stream);
 
     int32_t isInverse = 1 - static_cast<int32_t>(problemDesc.forward);
-    auto launchMixedPass = [&](std::unique_ptr<Mki::Kernel>& passKernel, const std::vector<uint8_t*>& tilingAddrs,
-                               void* stageSrc, void* stageDst, const std::shared_ptr<AsdSip::FFTensor>& twTensor,
-                               const std::shared_ptr<AsdSip::FFTensor>& radixTensor,
-                               const std::shared_ptr<AsdSip::FFTensor>& dftTensor,
-                               const FftAllMixTilingData& passTiling) -> bool {
-        if (passKernel == nullptr || tilingAddrs.empty()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 mixed-radix pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        uint8_t* tilingDeviceAddr = tilingAddrs[0];
-        int st = MkiRtMemCopy(tilingDeviceAddr, sizeof(passTiling), &passTiling, sizeof(passTiling),
-                              MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        if (st != MKIRT_SUCCESS) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 copy mixed pass tiling failed.";
-            return false;
-        }
-
-        OpParam::FftC2CArch35 passParam = {passTiling.fftN, passTiling.batchSize, passTiling.radixListLen,
-                                           passTiling.isInverse, true};
-
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {passTiling.batchSize, passTiling.fftN}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(passTiling.batchSize) * static_cast<size_t>(passTiling.fftN) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = passIn.desc;
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddInTensor(*dftTensor);
-        passLaunchParam.AddInTensor(*twTensor);
-        passLaunchParam.AddInTensor(*radixTensor);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(tilingDeviceAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 mixed pass launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    auto launchRadix2Stage = [&](std::unique_ptr<Mki::Kernel>& passKernel, uint8_t* stageTilingDeviceAddr,
-                                 void* stageSrc, void* stageDst, const std::shared_ptr<AsdSip::FFTensor>& twTensor,
-                                 const std::shared_ptr<AsdSip::FFTensor>& radixTensor,
-                                 const std::shared_ptr<AsdSip::FFTensor>& dftTensor, int64_t radixListLen,
-                                 const FftC2CArch35StageTilingData& stageTiling) -> bool {
-        if (passKernel == nullptr || stageTilingDeviceAddr == nullptr) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 radix-2 pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        int st = MkiRtMemCopy(stageTilingDeviceAddr, sizeof(stageTiling), &stageTiling, sizeof(stageTiling),
-                              MKIRT_MEMCOPY_HOST_TO_DEVICE);
-        if (st != MKIRT_SUCCESS) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 copy stage tiling failed.";
-            return false;
-        }
-
-        OpParam::FftC2CArch35 passParam = {stageTiling.n, stageTiling.batch, radixListLen, stageTiling.isInverse,
-                                           false};
-
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {stageTiling.batch, stageTiling.n}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(stageTiling.batch) * static_cast<size_t>(stageTiling.n) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = passIn.desc;
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddInTensor(*dftTensor);
-        passLaunchParam.AddInTensor(*twTensor);
-        passLaunchParam.AddInTensor(*radixTensor);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(stageTilingDeviceAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 radix-2 stage launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    auto launchHybridPass = [&](std::unique_ptr<Mki::Kernel>& passKernel, uint8_t* tilingAddr, void* stageSrc,
-                                void* stageDst, const std::shared_ptr<AsdSip::FFTensor>& wTensor) -> bool {
-        if (passKernel == nullptr || tilingAddr == nullptr) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 hybrid pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        // 参数打包(脚手架约定):fftN=2D fftM(短维 L),batchSize=rows,radixListLen=2D fftN(瓦片行数)
-        OpParam::FftC2CArch35 passParam = {fftM, batch * fftN, fftN, isInverse, false, false, false, true};
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftN, fftM}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(batch * fftN) * static_cast<size_t>(fftM) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = passIn.desc;
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddInTensor(*wTensor);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(tilingAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 hybrid pass launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    auto launchGemmPass = [&](std::unique_ptr<Mki::Kernel>& passKernel, uint8_t* tilingAddr, void* stageSrc,
-                              void* stageDst, const std::shared_ptr<AsdSip::FFTensor>& wTensor) -> bool {
-        if (passKernel == nullptr || tilingAddr == nullptr) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 gemm pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        OpParam::FftC2CArch35 passParam = {fftM, batch * fftN, 0, isInverse, false, true};
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftN, fftM}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(batch * fftN) * static_cast<size_t>(fftM) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = passIn.desc;
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddInTensor(*wTensor);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(tilingAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 gemm pass launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    auto launchTransPass = [&](std::unique_ptr<Mki::Kernel>& passKernel, uint8_t* tilingAddr, void* stageSrc,
-                               void* stageDst) -> bool {
-        if (passKernel == nullptr || tilingAddr == nullptr) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 trans pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        OpParam::FftC2CArch35 passParam = {fftN, batch, fftM, isInverse, false, true};
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftN, fftM}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(batch * fftN) * static_cast<size_t>(fftM) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftM, fftN}, {}, 0};
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(tilingAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 trans pass launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    auto launchNFusedPass = [&](std::unique_ptr<Mki::Kernel>& passKernel, uint8_t* tilingAddr, void* stageSrc,
-                                void* stageDst, const std::shared_ptr<AsdSip::FFTensor>& twTensor) -> bool {
-        if (passKernel == nullptr || tilingAddr == nullptr) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 nfused pass kernel or tiling buffer is not initialized.";
-            return false;
-        }
-
-        OpParam::FftC2CArch35 passParam = {fftN, batch, fftM, isInverse, false, false, true};
-        Tensor passIn;
-        Tensor passOut;
-        passIn.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftM, fftN}, {}, 0};
-        passIn.dataSize = static_cast<size_t>(batch * fftM) * static_cast<size_t>(fftN) *
-                          GetTensorElementSize(Mki::TensorDType::TENSOR_DTYPE_COMPLEX64);
-        passIn.data = stageSrc;
-        passOut.desc = {TENSOR_DTYPE_COMPLEX64, TENSOR_FORMAT_ND, {batch * fftN, fftM}, {}, 0};
-        passOut.dataSize = passIn.dataSize;
-        passOut.data = stageDst;
-
-        Mki::LaunchParam passLaunchParam;
-        passLaunchParam.SetParam(passParam);
-        passLaunchParam.AddInTensor(passIn);
-        passLaunchParam.AddInTensor(*twTensor);
-        passLaunchParam.AddOutTensor(passOut);
-        runInfo.SetTilingDeviceAddr(tilingAddr);
-
-        auto status = passKernel->Run(passLaunchParam, runInfo);
-        if (!status.Ok()) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 nfused pass launch failed.";
-            return false;
-        }
-        return true;
-    };
-
-    if (useHybrid) {
-        // 混合核(终态):AIC GEMM→UB 瓦片 + AIV 融合 N 变换直写 GM——一个 mix 核做完整个 2d
-        // 无 TRANS、无 N pass、中间结果零 GM 往返
-        if (!launchHybridPass(kernelHybrid, tilingHybridDeviceAddrs[0], input, output, hybridCoeff)) {
-            workspace.recycleLast();
-            return;
-        }
-        // 计划级首射同步+重发射:mix 核同含 cube 通道,沿 GEMM 惯例缓解 271 首射
-        if (!hybridWarmupDone) {
-            hybridWarmupDone = true;
-            if (MkiRtStreamSynchronize(stream) != MKIRT_SUCCESS) {
-                if (!launchHybridPass(kernelHybrid, tilingHybridDeviceAddrs[0], input, output, hybridCoeff)) {
-                    workspace.recycleLast();
-                    return;
-                }
-            }
-        }
-    } else if (useGemmM) {
-        // GEMM1: input → scratch(fftM/连续维变换,A 行连续)
-        if (!launchGemmPass(kernelGemm, tilingGemmDeviceAddrs[0], input, scratch, dftMatrixM)) {
-            workspace.recycleLast();
-            return;
-        }
-        // 计划级首射同步+重发射:cube 通道首射偶发 271 越界,同流重试即恢复
-        if (!gemmWarmupDone) {
-            gemmWarmupDone = true;
-            if (MkiRtStreamSynchronize(stream) != MKIRT_SUCCESS) {
-                if (!launchGemmPass(kernelGemm, tilingGemmDeviceAddrs[0], input, scratch, dftMatrixM)) {
-                    workspace.recycleLast();
-                    return;
-                }
-            }
-        }
-        // 转置: scratch [b][x][ỹ] → intermediate [b][ỹ][x](N pass 的输入布局)
-        if (!launchTransPass(kernelTrans, tilingTransDeviceAddrs[0], scratch, intermediate)) {
-            workspace.recycleLast();
-            return;
-        }
-    } else if (useMixedM) {
-        FftAllMixTilingData passM = {};
-        FillMixed1DPassTiling(passM, batch * fftN, fftM, static_cast<int32_t>(radixListMHost.size()), isInverse,
-                              static_cast<int32_t>(fftN), 1);
-        if (!launchMixedPass(kernelM, tilingMDeviceAddrs, input, intermediate, twMatrixM, radixListM, dftMatrixM,
-                             passM)) {
-            workspace.recycleLast();
-            return;
-        }
-    } else {
-        int32_t cntStagesM = Log2PowerOfTwo(fftM);
-        if (tilingMDeviceAddrs.size() < static_cast<size_t>(cntStagesM)) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 M radix-2 stage tiling buffers are not initialized.";
-            workspace.recycleLast();
-            return;
-        }
-        bool firstMDstScratch = (cntStagesM % 2 == 0);
-        for (int32_t stage = 0; stage < cntStagesM; ++stage) {
-            bool isLast = (stage == cntStagesM - 1);
-            void* stageSrc = nullptr;
-            void* stageDst = nullptr;
-            if (stage == 0) {
-                stageSrc = input;
-            } else {
-                bool prevDstScratch = firstMDstScratch ? (((stage - 1) & 1) == 0) : (((stage - 1) & 1) != 0);
-                stageSrc = prevDstScratch ? static_cast<void*>(scratch) : static_cast<void*>(intermediate);
-            }
-            if (isLast) {
-                stageDst = intermediate;
-            } else {
-                bool dstScratch = firstMDstScratch ? ((stage & 1) == 0) : ((stage & 1) != 0);
-                stageDst = dstScratch ? static_cast<void*>(scratch) : static_cast<void*>(intermediate);
-            }
-
-            FftC2CArch35StageTilingData stageTiling{};
-            FillRadix2StageTiling(stageTiling, batch * fftN, fftM, stage, static_cast<int32_t>(fftN), isInverse,
-                                  isLast);
-            if (!launchRadix2Stage(kernelM, tilingMDeviceAddrs[stage], stageSrc, stageDst, twMatrixM, radixListM,
-                                   dftMatrixM, static_cast<int64_t>(radixListMHost.size()), stageTiling)) {
-                workspace.recycleLast();
-                return;
-            }
-        }
-    }
-
-    if (useHybrid) {
-        // 混合核已直写 output——无 N pass
-    } else if (useFusedN) {
-        // N 维融合 pass:intermediate [b][ỹ][x] → output [b][x̃][ỹ],级间不落 GM
-        if (!launchNFusedPass(kernelNFused, tilingNFusedDeviceAddrs[0], intermediate, output, twNFused)) {
-            workspace.recycleLast();
-            return;
-        }
-    } else if (useMixedN) {
-        FftAllMixTilingData passN = {};
-        FillMixed1DPassTiling(passN, batch * fftM, fftN, static_cast<int32_t>(radixListNHost.size()), isInverse,
-                              static_cast<int32_t>(fftM), 1);
-        if (!launchMixedPass(kernelN, tilingNDeviceAddrs, intermediate, output, twMatrixN, radixListN, dftMatrixN,
-                             passN)) {
-            workspace.recycleLast();
-            return;
-        }
-    } else {
-        int32_t cntStagesN = Log2PowerOfTwo(fftN);
-        if (tilingNDeviceAddrs.size() < static_cast<size_t>(cntStagesN)) {
-            ASDSIP_LOG(ERROR) << "FftC2C2DCoreArch35 N radix-2 stage tiling buffers are not initialized.";
-            workspace.recycleLast();
-            return;
-        }
-        void* currentN = intermediate;
-        for (int32_t stage = 0; stage < cntStagesN; ++stage) {
-            bool isLast = (stage == cntStagesN - 1);
-            void* stageDst = isLast ?
-                                 output :
-                                 ((stage & 1) == 0 ? static_cast<void*>(scratch) : static_cast<void*>(intermediate));
-
-            FftC2CArch35StageTilingData stageTiling{};
-            FillRadix2StageTiling(stageTiling, batch * fftM, fftN, stage, static_cast<int32_t>(fftM), isInverse,
-                                  isLast);
-            if (!launchRadix2Stage(kernelN, tilingNDeviceAddrs[stage], currentN, stageDst, twMatrixN, radixListN,
-                                   dftMatrixN, static_cast<int64_t>(radixListNHost.size()), stageTiling)) {
-                workspace.recycleLast();
-                return;
-            }
-            currentN = stageDst;
-        }
-    }
+    RunMDimensionPasses(input, output, stream, workspace, intermediate, scratch, batch, isInverse);
+    RunNDimensionPasses(output, stream, workspace, intermediate, scratch, batch, isInverse);
 
     workspace.recycleLast();
     ASDSIP_LOG(INFO) << "ASCEND_950 FftC2C2DCoreArch35 run success.";

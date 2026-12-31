@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <vector>
 #include "ops.h"
+#include "params/fft_c2c_arch35.h"
 #include "fftcore/fft_core_base.h"
 #include "utils/aspb_status.h"
 
@@ -37,6 +38,24 @@ private:
     void DestroyInDevice();
     AsdSip::AspbStatus BuildFftPlan();
     AsdSip::AspbStatus InitTactic();
+    // cleancode #944：Run 拆分——pass 发射公共步骤与 M/N 维度调度各为独立函数，
+    // 语义与原 lambda 内联写法逐字等价
+    bool LaunchPassKernel(const char* passName, Mki::Kernel* passKernel, uint8_t* tilingAddr,
+                          const void* tilingHostData, size_t tilingSize, void* stageSrc, void* stageDst,
+                          const AsdSip::OpParam::FftC2CArch35& passParam, int64_t rows, int64_t cols, bool swapOutDims,
+                          const std::vector<AsdSip::FFTensor*>& extraInTensors);
+    void RunHybridArm(void* input, void* output, void* stream, workspace::Workspace& workspace, int64_t batch,
+                      int32_t isInverse);
+    void RunGemmMArm(void* input, void* output, void* stream, workspace::Workspace& workspace, float* intermediate,
+                     float* scratch, int64_t batch, int32_t isInverse);
+    void RunRadix2MStages(void* input, workspace::Workspace& workspace, float* intermediate, float* scratch,
+                          int64_t batch, int32_t isInverse);
+    void RunRadix2NStages(void* output, workspace::Workspace& workspace, float* intermediate, float* scratch,
+                          int64_t batch, int32_t isInverse);
+    void RunMDimensionPasses(void* input, void* output, void* stream, workspace::Workspace& workspace,
+                             float* intermediate, float* scratch, int64_t batch, int32_t isInverse);
+    void RunNDimensionPasses(void* output, void* stream, workspace::Workspace& workspace, float* intermediate,
+                             float* scratch, int64_t batch, int32_t isInverse);
 
     int64_t fftN;
     int64_t fftM;

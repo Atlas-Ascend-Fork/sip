@@ -63,6 +63,42 @@ struct OpsFftC2CRadix2TilingData {
     int64_t currentBatchArr[32];
 };
 static_assert(sizeof(OpsFftC2CRadix2TilingData) == 1216, "ops-fft radix2 tiling layout mismatch");
+// 1D radix-2 单 stage tiling 填充（自 Run 内联展开拆出，字段取值与原内联写法逐项等价）
+void FillC2CArch35StageTiling(FftC2CArch35StageTilingData& stageTiling, int64_t stageBatch, int64_t stageN,
+                              int32_t stage, int32_t isInverse)
+{
+    stageTiling = {};
+    stageTiling.batch = stageBatch;
+    stageTiling.n = stageN;
+    stageTiling.totalButterflies = stageBatch * (stageN >> 1);
+    stageTiling.nHalf = static_cast<int32_t>(stageN >> 1);
+    stageTiling.len = 1 << (stage + 1);
+    stageTiling.half = 1 << stage;
+    stageTiling.logNhalf = Log2PowerOfTwo(stageN >> 1);
+    stageTiling.logHalf = stage;
+    stageTiling.twOffset = (1 << stage) - 1;
+    stageTiling.outer = 1;
+    stageTiling.isInverse = isInverse;
+    stageTiling.scaleOut = 0;
+    stageTiling.transpose = 0;
+}
+
+// radix-2 stage 源/目的缓冲选择（ping-pong：奇偶 stage 在 tmp0/tmp1 间交替，末 stage 直写 output）
+void SelectC2CRadix2StageBuffers(int32_t stage, bool isLast, void* input, void* output, float* tmp0, float* tmp1,
+                                 void** stageSrc, void** stageDst)
+{
+    if (stage == 0) {
+        *stageSrc = input;
+    } else {
+        *stageSrc = (stage & 1) ? static_cast<void*>(tmp0) : static_cast<void*>(tmp1);
+    }
+    if (isLast) {
+        *stageDst = output;
+    } else {
+        *stageDst = (stage & 1) ? static_cast<void*>(tmp1) : static_cast<void*>(tmp0);
+    }
+}
+
 } // namespace
 
 size_t FftC2CCoreArch35::EstimateWorkspaceSize()
@@ -80,125 +116,117 @@ size_t FftC2CCoreArch35::EstimateWorkspaceSize()
 
 void FftC2CCoreArch35::Run(void* input, void* output, void* stream, workspace::Workspace& workspace)
 {
-    if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
-        if (isMixedRadix) {
-            // stub 判空仅防护绕过 exec 的直接调用(缺失时走 internal)
-            if (AsdSip::UseOpsFftKernelBackend() && AsdSip::OpsFftArch35MixStubAvailable()) {
-                RunViaOpsFft(input, output, stream, workspace);
-                return;
-            }
-            int64_t batch = static_cast<int64_t>(problemDesc.batch);
-            int64_t n = static_cast<int64_t>(problemDesc.nDoing);
-            int64_t fullComplexFloats = batch * n * 2;
-            int64_t workspaceBytes = 2 * fullComplexFloats * static_cast<int64_t>(sizeof(float));
-            void* scratch = workspace.allocate(static_cast<size_t>(workspaceBytes));
-
-            runInfo.SetScratchDeviceAddr(reinterpret_cast<uint8_t*>(scratch));
-            runInfo.SetStream(stream);
-            launchParam.GetInTensor(0).data = input;
-            launchParam.GetOutTensor(0).data = output;
-
-            if (kernel == nullptr) {
-                ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 mixed-radix kernel pointer is null before Run.";
-                workspace.recycleLast();
-                return;
-            }
-
-            auto status = kernel->Run(launchParam, runInfo);
-            if (!status.Ok()) {
-                ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 mixed-radix kernel Run failed.";
-                workspace.recycleLast();
-                return;
-            }
-            workspace.recycleLast();
-            ASDSIP_LOG(INFO) << "ASCEND_950 FftC2CCoreArch35 mixed-radix run success.";
-            return;
-        }
-
-        int64_t batch = static_cast<int64_t>(problemDesc.batch);
-        int64_t n = static_cast<int64_t>(problemDesc.nDoing);
-        int64_t nHalf = n >> 1;
-        int32_t cntStages = Log2PowerOfTwo(n);
-        int32_t logNhalf = Log2PowerOfTwo(nHalf);
-        int32_t isInverse = 1 - int(problemDesc.forward);
-
-        // stub 判空防护绕过统一拦截的直接调用(缺失走 internal); radix-2 直调制品旧版 kernel
-        if (AsdSip::UseOpsFftKernelBackend() && AsdSip::OpsFftArch35Radix2StubAvailable()) {
-            RunViaOpsFftRadix2(input, output, stream, workspace);
-            return;
-        }
-
-        int64_t fullComplexFloats = batch * n * 2;
-        int64_t workspaceBytes = 2 * fullComplexFloats * static_cast<int64_t>(sizeof(float));
-        float* tmp0 = static_cast<float*>(workspace.allocate(static_cast<size_t>(workspaceBytes)));
-        float* tmp1 = tmp0 + fullComplexFloats;
-
-        runInfo.SetScratchDeviceAddr(reinterpret_cast<uint8_t*>(tmp0));
-        runInfo.SetStream(stream);
-
-        if (stageTilingDeviceAddrs.size() < static_cast<size_t>(cntStages)) {
-            ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 radix-2 stage tiling buffers are not initialized.";
-            workspace.recycleLast();
-            return;
-        }
-
-        for (int32_t stage = 0; stage < cntStages; ++stage) {
-            bool isLast = (stage == cntStages - 1);
-            int32_t len = 1 << (stage + 1);
-            int32_t half = len >> 1;
-
-            void* stageSrc = nullptr;
-            void* stageDst = nullptr;
-            if (stage == 0) {
-                stageSrc = input;
-            } else {
-                stageSrc = (stage & 1) ? static_cast<void*>(tmp0) : static_cast<void*>(tmp1);
-            }
-            if (isLast) {
-                stageDst = output;
-            } else {
-                stageDst = (stage & 1) ? static_cast<void*>(tmp1) : static_cast<void*>(tmp0);
-            }
-
-            FftC2CArch35StageTilingData stageTiling = {};
-            stageTiling.batch = batch;
-            stageTiling.n = n;
-            stageTiling.totalButterflies = batch * nHalf;
-            stageTiling.nHalf = static_cast<int32_t>(nHalf);
-            stageTiling.len = len;
-            stageTiling.half = half;
-            stageTiling.logNhalf = logNhalf;
-            stageTiling.logHalf = stage;
-            stageTiling.twOffset = half - 1;
-            stageTiling.outer = 1;
-            stageTiling.isInverse = isInverse;
-            stageTiling.scaleOut = 0;
-            stageTiling.transpose = 0;
-
-            uint8_t* stageTilingDeviceAddr = stageTilingDeviceAddrs[stage];
-            int st = MkiRtMemCopy(stageTilingDeviceAddr, sizeof(stageTiling), &stageTiling, sizeof(stageTiling),
-                                  MKIRT_MEMCOPY_HOST_TO_DEVICE);
-            if (st != MKIRT_SUCCESS) {
-                ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 copy stage tiling failed.";
-                workspace.recycleLast();
-                return;
-            }
-            runInfo.SetTilingDeviceAddr(stageTilingDeviceAddr);
-
-            launchParam.GetInTensor(0).data = stageSrc;
-            launchParam.GetOutTensor(0).data = stageDst;
-
-            auto status = kernel->Run(launchParam, runInfo);
-            if (!status.Ok()) {
-                ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 radix-2 stage launch failed at stage " << stage;
-                workspace.recycleLast();
-                return;
-            }
-        }
-
-        workspace.recycleLast();
-        ASDSIP_LOG(INFO) << "ASCEND_950 FftC2CCoreArch35 run success.";
+    if (Mki::PlatformInfo::Instance().GetPlatformType() != Mki::PlatformType::ASCEND_950) {
+        return;
     }
+    if (isMixedRadix) {
+        // stub 判空仅防护绕过 exec 的直接调用(缺失时走 internal)
+        if (AsdSip::UseOpsFftKernelBackend() && AsdSip::OpsFftArch35MixStubAvailable()) {
+            RunViaOpsFft(input, output, stream, workspace);
+            return;
+        }
+        RunMixedRadixInternal(input, output, stream, workspace);
+        return;
+    }
+
+    // stub 判空防护绕过统一拦截的直接调用(缺失走 internal); radix-2 直调制品旧版 kernel
+    if (AsdSip::UseOpsFftKernelBackend() && AsdSip::OpsFftArch35Radix2StubAvailable()) {
+        RunViaOpsFftRadix2(input, output, stream, workspace);
+        return;
+    }
+    RunRadix2Internal(input, output, stream, workspace);
+}
+
+// mixed-radix internal 路径（自 Run 拆出，执行语句逐字保留）
+void FftC2CCoreArch35::RunMixedRadixInternal(void* input, void* output, void* stream, workspace::Workspace& workspace)
+{
+    int64_t batch = static_cast<int64_t>(problemDesc.batch);
+    int64_t n = static_cast<int64_t>(problemDesc.nDoing);
+    int64_t fullComplexFloats = batch * n * 2;
+    int64_t workspaceBytes = 2 * fullComplexFloats * static_cast<int64_t>(sizeof(float));
+    void* scratch = workspace.allocate(static_cast<size_t>(workspaceBytes));
+
+    runInfo.SetScratchDeviceAddr(reinterpret_cast<uint8_t*>(scratch));
+    runInfo.SetStream(stream);
+    launchParam.GetInTensor(0).data = input;
+    launchParam.GetOutTensor(0).data = output;
+
+    if (kernel == nullptr) {
+        ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 mixed-radix kernel pointer is null before Run.";
+        workspace.recycleLast();
+        // 内核未就绪属执行失败，抛出由 asdFftExecV2 边界 catch 统一转错误码（issue #944，
+        // 对齐同文件 ops-fft 直调路径 #242 口径）：裸 return 会让 exec 仍返回 ACL_SUCCESS
+        throw std::runtime_error("FftC2CCoreArch35 mixed-radix kernel pointer is null before Run.");
+    }
+
+    auto status = kernel->Run(launchParam, runInfo);
+    if (!status.Ok()) {
+        ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 mixed-radix kernel Run failed.";
+        workspace.recycleLast();
+        throw std::runtime_error("FftC2CCoreArch35 mixed-radix kernel Run failed.");
+    }
+    workspace.recycleLast();
+    ASDSIP_LOG(INFO) << "ASCEND_950 FftC2CCoreArch35 mixed-radix run success.";
+}
+
+// radix-2 internal 路径（自 Run 拆出，stage 循环语句逐字保留，tiling 字段填充移入
+// FillC2CArch35StageTiling）
+void FftC2CCoreArch35::RunRadix2Internal(void* input, void* output, void* stream, workspace::Workspace& workspace)
+{
+    int64_t batch = static_cast<int64_t>(problemDesc.batch);
+    int64_t n = static_cast<int64_t>(problemDesc.nDoing);
+    int32_t cntStages = Log2PowerOfTwo(n);
+    int32_t isInverse = 1 - int(problemDesc.forward);
+
+    int64_t fullComplexFloats = batch * n * 2;
+    int64_t workspaceBytes = 2 * fullComplexFloats * static_cast<int64_t>(sizeof(float));
+    float* tmp0 = static_cast<float*>(workspace.allocate(static_cast<size_t>(workspaceBytes)));
+    float* tmp1 = tmp0 + fullComplexFloats;
+
+    runInfo.SetScratchDeviceAddr(reinterpret_cast<uint8_t*>(tmp0));
+    runInfo.SetStream(stream);
+
+    if (stageTilingDeviceAddrs.size() < static_cast<size_t>(cntStages)) {
+        ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 radix-2 stage tiling buffers are not initialized.";
+        workspace.recycleLast();
+        // 同 issue #944：执行前置校验失败必须上报而非静默成功
+        throw std::runtime_error("FftC2CCoreArch35 radix-2 stage tiling buffers are not initialized.");
+    }
+
+    for (int32_t stage = 0; stage < cntStages; ++stage) {
+        bool isLast = (stage == cntStages - 1);
+        void* stageSrc = nullptr;
+        void* stageDst = nullptr;
+        SelectC2CRadix2StageBuffers(stage, isLast, input, output, tmp0, tmp1, &stageSrc, &stageDst);
+
+        FftC2CArch35StageTilingData stageTiling = {};
+        FillC2CArch35StageTiling(stageTiling, batch, n, stage, isInverse);
+
+        uint8_t* stageTilingDeviceAddr = stageTilingDeviceAddrs[stage];
+        int st = MkiRtMemCopy(stageTilingDeviceAddr, sizeof(stageTiling), &stageTiling, sizeof(stageTiling),
+                              MKIRT_MEMCOPY_HOST_TO_DEVICE);
+        if (st != MKIRT_SUCCESS) {
+            ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 copy stage tiling failed.";
+            workspace.recycleLast();
+            // 同 issue #944：tiling H2D 上传失败必须上报而非静默成功
+            throw std::runtime_error("FftC2CCoreArch35 copy stage tiling failed.");
+        }
+        runInfo.SetTilingDeviceAddr(stageTilingDeviceAddr);
+
+        launchParam.GetInTensor(0).data = stageSrc;
+        launchParam.GetOutTensor(0).data = stageDst;
+
+        auto status = kernel->Run(launchParam, runInfo);
+        if (!status.Ok()) {
+            ASDSIP_LOG(ERROR) << "FftC2CCoreArch35 radix-2 stage launch failed at stage " << stage;
+            workspace.recycleLast();
+            // 同 issue #944：内核下发失败必须上报而非静默成功（对齐 #568 默认实现口径）
+            throw std::runtime_error("FftC2CCoreArch35 radix-2 stage launch failed.");
+        }
+    }
+
+    workspace.recycleLast();
+    ASDSIP_LOG(INFO) << "ASCEND_950 FftC2CCoreArch35 run success.";
 }
 
 void FftC2CCoreArch35::DestroyInDevice()

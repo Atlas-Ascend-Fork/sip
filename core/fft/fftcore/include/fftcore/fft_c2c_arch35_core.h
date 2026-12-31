@@ -52,6 +52,9 @@ private:
     bool UploadOpsFftConstants();
     // radix-2 直调常量: per-stage DFT 矩阵 + 收缩式 twiddle 级联 (旧版契约, 数值等价判据)
     AsdSip::AspbStatus BuildOpsFftRadix2Coeffs();
+    // internal 执行路径（cleancode #944：Run 仅做平台/stub 路由，两条 internal 路径拆出）
+    void RunMixedRadixInternal(void* input, void* output, void* stream, workspace::Workspace& workspace);
+    void RunRadix2Internal(void* input, void* output, void* stream, workspace::Workspace& workspace);
 
     std::vector<FftC2CPlanStage> plan;
     bool isMixedRadix{false};
