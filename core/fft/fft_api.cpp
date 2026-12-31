@@ -2089,8 +2089,10 @@ AsdSip::AspbStatus asdFftExecC2C(asdFftHandle handle, const aclTensor* input, co
     ASDSIP_ECHECK(plan.isInitialized(), "plan is not initialized.", ErrorType::ACL_ERROR_INVALID_PARAM);
     // 变体与 plan 类型一致性校验：match* 仅检查 dtype/形状，C2R plan 可经 C2C 入口
     // 以错误核心静默执行并返回成功（issue #213）
-    if (plan.fftType != asdFftType::ASCEND_FFT_C2C) {
-        ASDSIP_LOG(ERROR) << "plan fftType does not match asdFftExecC2C.";
+    // ISTFT 复用 C2C 逆变换，但还包含转置和需要窗函数的重建步骤。
+    // 只有 ISTFT 计划会设置正的 nFft，普通 FFT 计划的描述保持零初始化。
+    if (plan.fftType != asdFftType::ASCEND_FFT_C2C || plan.istftDesc.nFft > 0) {
+        ASDSIP_LOG(ERROR) << "plan does not match asdFftExecC2C.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
     if (!matchC2C_(plan, input)) {

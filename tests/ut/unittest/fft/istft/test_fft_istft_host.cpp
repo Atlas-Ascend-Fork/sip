@@ -300,6 +300,33 @@ TEST(TestFftIstftHost, PlanWorkspaceDerivable)
     OpTestEnd(0, context, stream);
 }
 
+TEST(TestFftIstftHost, C2CRejectsIstftPlanBeforeWorkspaceCheck)
+{
+    MkiRtStream stream = OpTestInit(0);
+    void* spectrumAddr = nullptr;
+    void* inputAddr = nullptr;
+    void* outputAddr = nullptr;
+    aclTensor* spectrum = MakeInputTensor(2, 128, 6, aclDataType::ACL_COMPLEX64, &spectrumAddr);
+    // Match the internal inverse FFT (batch = channels * frames) on both sides.
+    aclTensor* input = MakeOutputTensor(12, 128, 2, aclDataType::ACL_COMPLEX64, &inputAddr);
+    aclTensor* output = MakeOutputTensor(12, 128, 2, aclDataType::ACL_COMPLEX64, &outputAddr);
+    ASSERT_NE(spectrum, nullptr);
+    ASSERT_NE(input, nullptr);
+    ASSERT_NE(output, nullptr);
+
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdFftIstftMakePlan(handle, spectrum, 128, 32, 128, true, false, false, 0, true),
+              AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdFftExecC2C(handle, input, output), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+    DestroyAclTensorWithAddr(spectrum, spectrumAddr);
+    DestroyAclTensorWithAddr(input, inputAddr);
+    DestroyAclTensorWithAddr(output, outputAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
 TEST(TestFftIstftHost, ExecRejectWindowDtype)
 {
     MkiRtStream stream = OpTestInit(0);
