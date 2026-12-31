@@ -262,6 +262,30 @@ TEST(TestFftPlanNegative, RepeatedInitRejected)
     OpTestEnd(deviceId, context, stream);
 }
 
+TEST(TestFftPlanNegative, RetryAfterUnsupportedSeparatedPlan)
+{
+    constexpr auto forward = asdFftDirection::ASCEND_FFT_FORWARD;
+    constexpr auto separated = asdFftType::ASCEND_FFT_C2C_SEP;
+    MkiRtStream stream = OpTestInit(0);
+    asdFftHandle handle;
+    ASSERT_EQ(asdFftCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    // On 950 the 3D core fails during construction. Other platforms support it,
+    // so exercise the rejected 2D separated request before retrying instead.
+    if (Mki::PlatformInfo::Instance().GetPlatformType() == Mki::PlatformType::ASCEND_950) {
+        EXPECT_EQ(asdFftMakePlan3D(handle, 8, 8, 8, separated, forward, 1), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    } else {
+        EXPECT_EQ(asdFftMakePlan2D(handle, 8, 8, separated, forward, 1), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    }
+    EXPECT_EQ(asdFftMakePlan1D(handle, 64, asdFftType::ASCEND_FFT_C2C, forward, 1), AsdSip::ErrorType::ACL_SUCCESS);
+    // A successful retry must leave the handle initialized, so a third plan is rejected.
+    EXPECT_EQ(asdFftMakePlan1D(handle, 128, asdFftType::ASCEND_FFT_C2C, forward, 1),
+              AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    asdFftDestroy(handle);
+
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
 // 2D 派生 batch 乘积（batchSize * fftSizeX）超过 INT32_MAX 时应返回参数错误，
 // 而非截断为负/错值静默产出错误 plan（issue #214）
 TEST(TestFftPlanNegative, MakePlan2DDerivedBatchOverflowRejected)

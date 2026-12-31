@@ -60,6 +60,7 @@ public:
     size_t workspaceSize = 0; // make 后由 GetWorkspaceSize 记录的需求量，用于 SetWorkspace 后的越界防护（issue #195）
 
     FFTPlan();
+    bool beginInitialization();
     void markInitialized();
     void markFailed();
     bool isInitialized() const;

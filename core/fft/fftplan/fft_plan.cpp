@@ -14,6 +14,19 @@ namespace AsdSip {
 
 FFTPlan::FFTPlan() {}
 
+bool FFTPlan::beginInitialization()
+{
+    if (isInitialized()) {
+        return false;
+    }
+    // Discard the previous attempt's state but keep the caller's stream and workspace bindings.
+    steps.clear();
+    workspaceSize = 0;
+    istftDesc = {};
+    fftStatus = asdFftPlanStatus::PLAN_UNINITIALIZED;
+    return true;
+}
+
 void FFTPlan::markInitialized()
 {
     // 初始化失败（PLAN_FAILED）的 plan 不允许被尾部 markInitialized 无条件

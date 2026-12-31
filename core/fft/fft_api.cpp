@@ -1415,7 +1415,7 @@ AspbStatus asdFftMakePlan1D(asdFftHandle handle, int64_t fftSize, asdFftType fft
     }
 
     // 重复初始化守卫：与头文件"Any given handle can only be initialized once"契约对齐（issue #137）
-    if (plan.isInitialized()) {
+    if (!plan.beginInitialization()) {
         ASDSIP_LOG(ERROR) << "plan is already initialized, repeated initialization is not allowed.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
@@ -1576,7 +1576,7 @@ AspbStatus asdFftMakePlan2D(asdFftHandle handle, int64_t fftSizeX, int64_t fftSi
     FFTPlan& plan = FFTPlanCache::getPlan(handle);
 
     // 重复初始化守卫：与头文件"Any given handle can only be initialized once"契约对齐（issue #137）
-    if (plan.isInitialized()) {
+    if (!plan.beginInitialization()) {
         ASDSIP_LOG(ERROR) << "plan is already initialized, repeated initialization is not allowed.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
@@ -1623,7 +1623,7 @@ AspbStatus asdFftMakePlan3D(asdFftHandle handle, int64_t fftSizeX, int64_t fftSi
     FFTPlan& plan = FFTPlanCache::getPlan(handle);
 
     // 重复初始化守卫：与头文件"Any given handle can only be initialized once"契约对齐（issue #137）
-    if (plan.isInitialized()) {
+    if (!plan.beginInitialization()) {
         ASDSIP_LOG(ERROR) << "plan is already initialized, repeated initialization is not allowed.";
         return ErrorType::ACL_ERROR_INVALID_PARAM;
     }
