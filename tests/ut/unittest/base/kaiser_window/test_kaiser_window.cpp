@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <vector>
 #include "test_common.h"
 #include "mki/utils/status/status.h"
@@ -79,7 +80,7 @@ bool CompareClose(const std::vector<float>& actual, const std::vector<double>& e
         return false;
     }
     for (size_t i = 0; i < actual.size(); ++i) {
-        if (std::fabs(actual[i] - expected[i]) > atol + rtol * std::fabs(expected[i])) {
+        if (!(std::fabs(actual[i] - expected[i]) <= atol + rtol * std::fabs(expected[i]))) {
             LOG_PRINT("kaiser mismatch at %zu: actual=%.9f expected=%.9f\n", i, actual[i], expected[i]);
             return false;
         }
@@ -451,6 +452,18 @@ TEST(TestKaiserWindowValues, ZeroBetaIsRectangular)
     DestroyAclTensorWithAddr(out, outAddr);
     TensorContext context;
     OpTestEnd(0, context, stream);
+}
+
+TEST(TestKaiserWindowValues, CompareCloseRejectsNaN)
+{
+    const float fNan = std::numeric_limits<float>::quiet_NaN();
+    const double dNan = std::numeric_limits<double>::quiet_NaN();
+    EXPECT_FALSE(CompareClose({fNan}, {1.0}, 2e-4, 2e-4));
+    EXPECT_FALSE(CompareClose({1.0f, fNan}, {1.0, 1.0}, 2e-4, 2e-4));
+    EXPECT_FALSE(CompareClose({1.0f}, {dNan}, 2e-4, 2e-4));
+    EXPECT_FALSE(CompareClose({fNan}, {dNan}, 2e-4, 2e-4));
+    EXPECT_TRUE(CompareClose({1.0f, 0.5f}, {1.0, 0.5}, 2e-4, 2e-4));
+    EXPECT_FALSE(CompareClose({1.0f}, {1.01}, 2e-4, 2e-4));
 }
 
 // 缓存命中路径与首跑路径输出一致（同 param 第二次调用走 thread_local 缓存命中）
