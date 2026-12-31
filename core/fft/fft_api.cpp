@@ -1945,6 +1945,15 @@ bool matchC2C_(const FFTPlan& plan, const aclTensor* input)
     return true;
 }
 
+// A single vertical transform has the same unit stride as a horizontal
+// one. Only a rank-two column with the exact signal or spectrum length
+// is interchangeable with the corresponding row.
+bool IsSingleBatchColumn(const FFTPlan& plan, const int64_t* dims, uint64_t rank, int64_t length)
+{
+    return rank == 2 && plan.fftSizes.size() == 1 && plan.batchSize == 1 && plan.fftStrides[0] == 1 &&
+           dims[0] == length && dims[1] == 1;
+}
+
 bool matchC2R_(const FFTPlan& plan, const aclTensor* input)
 {
     if (input == nullptr || plan.fftStrides.empty() || plan.fftSizes.empty()) {
@@ -1966,6 +1975,10 @@ bool matchC2R_(const FFTPlan& plan, const aclTensor* input)
         return false;
     }
 
+    if (IsSingleBatchColumn(plan, numOfDims, dimSize, plan.fftSizes[0] / K_FACTOR_2 + 1)) {
+        delete[] numOfDims;
+        return true;
+    }
     int64_t lastDim = static_cast<int64_t>(dimSize) - 1;
     // 防护: 输入张量维度数小于 plan 的 fftSizes 维度数时, 循环索引会变为负值导致越界读
     if (static_cast<int64_t>(plan.fftSizes.size()) > lastDim + 1) {
@@ -2022,6 +2035,10 @@ bool matchR2C_(const FFTPlan& plan, const aclTensor* input)
         return false;
     }
 
+    if (IsSingleBatchColumn(plan, dims, dimsNum, plan.fftSizes[0])) {
+        delete[] dims;
+        return true;
+    }
     int64_t last = static_cast<int64_t>(dimsNum) - 1;
     // 防护: 输入张量维度数小于 plan 的 fftSizes 维度数时, 循环索引会变为负值导致越界读
     if (static_cast<int64_t>(plan.fftSizes.size()) > last + 1) {

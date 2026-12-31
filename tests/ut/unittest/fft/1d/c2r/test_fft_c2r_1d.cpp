@@ -40,7 +40,8 @@ std::string GetC2ROutputDirectory()
 }
 
 void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD,
-                   const std::vector<std::complex<float>>& spectrum = {})
+                   const std::vector<std::complex<float>>& spectrum = {},
+                   asdFft1dDimType dimType = asdFft1dDimType::ASCEND_FFT_HORIZONTAL)
 {
     // suite 级一次性目录准备（替代原每用例 3 次 system，UT 提效）
     static std::string destPath = PrepareDataDirOnce(GetC2ROutputDirectory(), "fft/1d/c2r", "c2r_data");
@@ -96,6 +97,11 @@ void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
     std::vector<float> outputHostData(batch * outSignal, 0.0f);
     std::vector<int64_t> inShape = {batch, inSignal};
     std::vector<int64_t> outShape = {batch, outSignal};
+    if (dimType == asdFft1dDimType::ASCEND_FFT_VERTICAL) {
+        ASSERT_EQ(batch, 1);
+        inShape = {inSignal, batch};
+        outShape = {outSignal, batch};
+    }
 
     auto ret = CreateAclTensor(inputHostData, inShape, &inputDeviceAddr, aclDataType::ACL_COMPLEX64, &aclInput);
     ASSERT_EQ(ret, 0);
@@ -106,7 +112,7 @@ void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
     AspbStatus fftStatus = asdFftCreate(handle);
     ASSERT_EQ(fftStatus, AsdSip::ErrorType::ACL_SUCCESS);
 
-    fftStatus = asdFftMakePlan1D(handle, nfft, asdFftType::ASCEND_FFT_C2R, direction, batch);
+    fftStatus = asdFftMakePlan1D(handle, nfft, asdFftType::ASCEND_FFT_C2R, direction, batch, dimType);
     ASSERT_EQ(fftStatus, AsdSip::ErrorType::ACL_SUCCESS);
 
     size_t workSize = 0;
@@ -162,6 +168,11 @@ void RunFftC2RTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
 }
 
 } // namespace
+
+TEST(TestFftC2R1d, VerticalSingleBatchColumn)
+{
+    RunFftC2RTest(1, 256, asdFftDirection::ASCEND_FFT_INVERSE, {}, asdFft1dDimType::ASCEND_FFT_VERTICAL);
+}
 
 // Pure radix tests (forward)
 TEST(TestFftC2R1d, TestC2RForwardRadix2) { RunFftC2RTest(1, 16); }

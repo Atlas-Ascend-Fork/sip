@@ -40,7 +40,8 @@ std::string GetR2COutputDirectory()
 }
 
 void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdFftDirection::ASCEND_FFT_FORWARD,
-                   const std::vector<float>& signal = {}, std::vector<std::complex<float>>* result = nullptr)
+                   const std::vector<float>& signal = {}, std::vector<std::complex<float>>* result = nullptr,
+                   asdFft1dDimType dimType = asdFft1dDimType::ASCEND_FFT_HORIZONTAL)
 {
     // suite 级一次性目录准备（替代原每用例 3 次 system，UT 提效）
     static std::string destPath = PrepareDataDirOnce(GetR2COutputDirectory(), "fft/1d/r2c", "r2c_data");
@@ -97,6 +98,11 @@ void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
     std::vector<std::complex<float>> outputHostData(batch * outSignal, std::complex<float>(0.0f, 0.0f));
     std::vector<int64_t> inShape = {batch, inSignal};
     std::vector<int64_t> outShape = {batch, outSignal};
+    if (dimType == asdFft1dDimType::ASCEND_FFT_VERTICAL) {
+        ASSERT_EQ(batch, 1);
+        inShape = {inSignal, batch};
+        outShape = {outSignal, batch};
+    }
 
     auto ret = CreateAclTensor(inputHostData, inShape, &inputDeviceAddr, aclDataType::ACL_FLOAT, &aclInput);
     ASSERT_EQ(ret, 0);
@@ -107,7 +113,7 @@ void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
     AspbStatus fftStatus = asdFftCreate(handle);
     ASSERT_EQ(fftStatus, AsdSip::ErrorType::ACL_SUCCESS);
 
-    fftStatus = asdFftMakePlan1D(handle, nfft, asdFftType::ASCEND_FFT_R2C, direction, batch);
+    fftStatus = asdFftMakePlan1D(handle, nfft, asdFftType::ASCEND_FFT_R2C, direction, batch, dimType);
     ASSERT_EQ(fftStatus, AsdSip::ErrorType::ACL_SUCCESS);
 
     size_t workSize = 0;
@@ -167,6 +173,11 @@ void RunFftR2CTest(int64_t batch, int64_t nfft, asdFftDirection direction = asdF
 }
 
 } // namespace
+
+TEST(TestFftR2C1d, VerticalSingleBatchColumn)
+{
+    RunFftR2CTest(1, 256, asdFftDirection::ASCEND_FFT_FORWARD, {}, nullptr, asdFft1dDimType::ASCEND_FFT_VERTICAL);
+}
 
 // Pure radix tests (forward)
 TEST(TestFftR2C1d, TestR2CForwardRadix2) { RunFftR2CTest(1, 16); }
