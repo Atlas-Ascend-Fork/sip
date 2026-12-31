@@ -56,9 +56,10 @@ AsdSip::AspbStatus StrmvTiling(const LaunchParam& launchParam, KernelInfo& kerne
     tilingDataPtr->incx = incx;
     tilingDataPtr->m0 = m0;
 
-    int64_t defaultWorkspaceSize = 1024;
+    constexpr uint64_t bytes1k = 1024;
+    uint64_t workspaceSize = static_cast<uint64_t>(matSizeN) * static_cast<uint64_t>(sizeof(float)) + bytes1k;
     kernelInfo.SetBlockDim(usedCubeCoreNum); // 16 * 16 matmul
-    kernelInfo.GetScratchSizes().push_back(defaultWorkspaceSize);
+    kernelInfo.GetScratchSizes().push_back(workspaceSize);
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
 
     return AsdSip::ErrorType::ACL_SUCCESS;
