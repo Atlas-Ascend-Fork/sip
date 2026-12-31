@@ -10,7 +10,9 @@
 
 #pragma once
 
+#include <memory>
 #include <unordered_map>
+#include <vector>
 #include "fftoperation/fft_operation.h"
 
 #include "fft_api.h"
