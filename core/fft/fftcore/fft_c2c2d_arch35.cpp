@@ -8,6 +8,9 @@
  * See LICENSE in the root of the software repository for the full text of the License.
  */
 
+#include <cctype>
+#include <cerrno>
+#include <climits>
 #include <cmath>
 #include <cstdlib>
 #include <vector>
@@ -537,13 +540,25 @@ void FftC2C2DCoreArch35::DestroyInDevice()
     FreeDeviceAddrs(tilingHybridDeviceAddrs);
 }
 
+static int ParseEnvSwitchLevel(const char* envName)
+{
+    const char* env = std::getenv(envName);
+    if (env == nullptr || env[0] == '\0' || std::isspace(static_cast<unsigned char>(env[0])) != 0) {
+        return 0;
+    }
+    errno = 0;
+    char* end = nullptr;
+    const long parsed = std::strtol(env, &end, 10);
+    if (errno != 0 || end == env || *end != '\0' || parsed < INT_MIN || parsed > INT_MAX) {
+        return 0;
+    }
+    return static_cast<int>(parsed);
+}
+
 // GEMM 短维 pass 准入,默认关;档位与开关(ASDSIP_DENSE_GEMM_PASS)
 static bool ShouldUseDenseGemmPass(int64_t fftLen, int64_t mTotal)
 {
-    static const int switchLevel = []() {
-        const char* env = std::getenv("ASDSIP_DENSE_GEMM_PASS");
-        return env != nullptr ? std::atoi(env) : 0;
-    }();
+    static const int switchLevel = ParseEnvSwitchLevel("ASDSIP_DENSE_GEMM_PASS");
     (void)mTotal; // A/B 实测:batch=4 亏损 4us 可忽略,无需下限
     if (switchLevel <= 0) {
         return false;
@@ -555,10 +570,7 @@ static bool ShouldUseDenseGemmPass(int64_t fftLen, int64_t mTotal)
 // N 维融合 pass 准入:开关(默认关)+ UB 瓦片预算 + 内核实例覆盖表;扩实例=新内核模板特化+加表项
 static bool ShouldUseFusedNPass(int64_t fftN, int64_t fftM)
 {
-    static const int switchLevel = []() {
-        const char* env = std::getenv("ASDSIP_FUSED_NPASS");
-        return env != nullptr ? std::atoi(env) : 0;
-    }();
+    static const int switchLevel = ParseEnvSwitchLevel("ASDSIP_FUSED_NPASS");
     if (switchLevel <= 0) {
         return false;
     }
@@ -572,10 +584,7 @@ static bool ShouldUseFusedNPass(int64_t fftN, int64_t fftM)
 // UB 瓦片预算在 tiling 侧复核;混合核替代 GEMM pass,下游 TRANS/NFused 不变
 static bool ShouldUseHybridPass(int64_t fftLen, int64_t tileRows)
 {
-    static const int switchLevel = []() {
-        const char* env = std::getenv("ASDSIP_HYBRID_PASS");
-        return env != nullptr ? std::atoi(env) : 0;
-    }();
+    static const int switchLevel = ParseEnvSwitchLevel("ASDSIP_HYBRID_PASS");
     if (switchLevel <= 0) {
         return false;
     }
