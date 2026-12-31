@@ -22,15 +22,15 @@ static constexpr int64_t COMPLEX64_PER_BLOCK = 4; // one block = 32B
 static constexpr int64_t COMPLEX32_PER_BLOCK = 8; // one block = 32B
 
 // Set tiling data value
-static void SetTilingData(CMulTilingData& tilingDataPtr, CMulTilingData tilingData, int64_t vecCoreNum)
+static void SetTilingData(CMulTilingData& tilingDataPtr, CMulTilingData tilingData)
 {
     tilingDataPtr.n = tilingData.n;
     tilingDataPtr.useCoreNum = tilingData.useCoreNum;
 
     auto ret = memcpy_s(tilingDataPtr.startOffset, sizeof(tilingDataPtr.startOffset), tilingData.startOffset,
-                        vecCoreNum * sizeof(int64_t));
+                        sizeof(tilingData.startOffset));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "startOffset memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
-    ret = memcpy_s(tilingDataPtr.calNum, sizeof(tilingDataPtr.calNum), tilingData.calNum, vecCoreNum * sizeof(int64_t));
+    ret = memcpy_s(tilingDataPtr.calNum, sizeof(tilingDataPtr.calNum), tilingData.calNum, sizeof(tilingData.calNum));
     ASDSIP_CHECK_WITH_NO_RETURN(ret == EOK, "calNum memcpy_s failed.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
 }
 
@@ -57,6 +57,7 @@ static CMulTilingData CalTilingData(int64_t totalEleNum, int64_t vecCoreNum, int
     if (totalBlockNum == 0) {
         // Use only 1 AIV core.
         tilingData.calNum[0] = remainNum;
+        tilingData.useCoreNum = 1;
     } else if (totalBlockNum < vecCoreNum) {
         for (int64_t i = 0; i < totalBlockNum; i++) {
             tilingData.startOffset[i] = complexPerBlock * i;
@@ -95,7 +96,7 @@ static int64_t ConfigCMulTilingData(CMulTilingData* tilingDataPtr, int64_t total
                                     int64_t complexPerBlock)
 {
     CMulTilingData tilingData = CalTilingData(totalEleNum, vecCoreNum, complexPerBlock);
-    SetTilingData(*tilingDataPtr, tilingData, vecCoreNum);
+    SetTilingData(*tilingDataPtr, tilingData);
     return tilingData.useCoreNum;
 }
 
