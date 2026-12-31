@@ -153,6 +153,8 @@ def inputs_outputs_matched_or_not(data_defs, data_num, data_dtypes, data_formats
                     return False
         else:
             for i, dformat in enumerate(data_formats):
+                if dformat == "" and data_defs[i] is None:
+                    continue
                 if data_defs[i]["format"] != dformat:
                     return False
     except IndexError:
@@ -174,6 +176,13 @@ def attrs_matched_or_not(json_attrs, tactic_attrs):
         except TypeError:
             return False
     return True
+
+
+def soc_support_matched_or_not(target_version, soc_support):
+    if not soc_support:
+        return True
+    supported_targets = set(filter(None, map(str.strip, soc_support.split(","))))
+    return target_version in supported_targets
 
 
 def deterministic_matched_or_not(json_deterministic):
@@ -305,9 +314,8 @@ def get_tbe_tactic_json(tbe_config_ini):
                     attrs=attr_arr,
                     soc_support=soc_support,
                 )
-                if (
-                    tactic_info.soc_support
-                    and target_version not in tactic_info.soc_support
+                if not soc_support_matched_or_not(
+                    target_version, tactic_info.soc_support
                 ):
                     continue
                 json_info_dir = os.path.join(tbe_kernel_path, target_version, ops)
