@@ -88,7 +88,12 @@ AspbStatus asdBlasSasumImpl(asdBlasHandle handle, const int64_t n, aclTensor* x,
     storageDims = nullptr;
 
     // 非正步长显式拒绝（issue #260，统一口径）：原静默改写为 1 返回成功，实际计算另一组连续元素，结果静默错误
-    ASDSIP_ECHECK(incx > 0, "blas asdBlasSasumImpl get incx <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 非约定步长显式拒绝（issue #959，对齐 copy.cpp #484 口径）：incx 虽写入 OpParam::Asum，
+    // 但 SasumTiling 仅经 ConfigCommonTilingData 下发 n，CommonTilingData 无步长字段，
+    // kernel 对 incx 零引用，恒按连续内存求和前 n 个元素，incx=2 等合法语义但非约定步长
+    // 静默算错（docs Asum.md incx 当前约束为 1）
+    ASDSIP_ECHECK(incx == 1, "blas asdBlasSasumImpl get incx <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
 
     try {
         AsdSip::BlasAsumPlan& plan = dynamic_cast<AsdSip::BlasAsumPlan&>(BlasPlanCache::getPlan(handle));

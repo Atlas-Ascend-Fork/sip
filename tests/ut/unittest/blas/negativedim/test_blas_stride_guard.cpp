@@ -1043,3 +1043,107 @@ TEST(TestBlasStrideGuard, CaxpyRejectStridedIncy)
     TensorContext context;
     OpTestEnd(0, context, stream);
 }
+
+// asum（Sasum/Scasum）：非约定步长（incx=2）应返回 ACL_ERROR_INVALID_PARAM（issue #959）：
+// incx 虽写入 OpParam::Asum，但 SasumTiling 仅经 ConfigCommonTilingData 下发 n，
+// CommonTilingData 无步长字段，kernel 对 incx 零引用，恒按连续内存求和前 n 个元素
+
+TEST(TestBlasStrideGuard, SasumRejectStridedIncx)
+{
+    MkiRtStream stream = OpTestInit(0);
+    aclTensor* x = nullptr;
+    aclTensor* result = nullptr;
+    void* xAddr = nullptr;
+    void* resultAddr = nullptr;
+    std::vector<float> xHost(4, 1.0f);
+    std::vector<float> resultHost(1, 0.0f);
+    ASSERT_EQ(CreateAclTensor(xHost, {4}, &xAddr, aclDataType::ACL_FLOAT, &x), 0);
+    ASSERT_EQ(CreateAclTensor(resultHost, {1}, &resultAddr, aclDataType::ACL_FLOAT, &result), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasMakeAsumPlan(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasSasum(handle, 4, x, 2, result), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    asdBlasDestroy(handle);
+    DestroyAclTensorWithAddr(x, xAddr);
+    DestroyAclTensorWithAddr(result, resultAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestBlasStrideGuard, ScasumRejectStridedIncx)
+{
+    MkiRtStream stream = OpTestInit(0);
+    aclTensor* x = nullptr;
+    aclTensor* result = nullptr;
+    void* xAddr = nullptr;
+    void* resultAddr = nullptr;
+    std::vector<std::complex<float>> xHost(4, {1.0f, 0.0f});
+    std::vector<float> resultHost(1, 0.0f);
+    ASSERT_EQ(CreateAclTensor(xHost, {4}, &xAddr, aclDataType::ACL_COMPLEX64, &x), 0);
+    ASSERT_EQ(CreateAclTensor(resultHost, {1}, &resultAddr, aclDataType::ACL_FLOAT, &result), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasMakeAsumPlan(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasScasum(handle, 4, x, 2, result), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    asdBlasDestroy(handle);
+    DestroyAclTensorWithAddr(x, xAddr);
+    DestroyAclTensorWithAddr(result, resultAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+// nrm2（Snrm2/Scnrm2）：非约定步长（incx=2）应返回 ACL_ERROR_INVALID_PARAM（issue #960）：
+// incx 虽写入 OpParam::Nrm2，但 Nrm2Tiling 仅经 ConfigCommonTilingData 下发 n，
+// CommonTilingData 无步长字段，kernel 对 incx 零引用，恒按连续内存对前 n 个元素平方求和归约
+
+TEST(TestBlasStrideGuard, Snrm2RejectStridedIncx)
+{
+    MkiRtStream stream = OpTestInit(0);
+    aclTensor* x = nullptr;
+    aclTensor* result = nullptr;
+    void* xAddr = nullptr;
+    void* resultAddr = nullptr;
+    std::vector<float> xHost(4, 1.0f);
+    std::vector<float> resultHost(1, 0.0f);
+    ASSERT_EQ(CreateAclTensor(xHost, {4}, &xAddr, aclDataType::ACL_FLOAT, &x), 0);
+    ASSERT_EQ(CreateAclTensor(resultHost, {1}, &resultAddr, aclDataType::ACL_FLOAT, &result), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasMakeNrm2Plan(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasSnrm2(handle, 4, x, 2, result), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    asdBlasDestroy(handle);
+    DestroyAclTensorWithAddr(x, xAddr);
+    DestroyAclTensorWithAddr(result, resultAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}
+
+TEST(TestBlasStrideGuard, Scnrm2RejectStridedIncx)
+{
+    MkiRtStream stream = OpTestInit(0);
+    aclTensor* x = nullptr;
+    aclTensor* result = nullptr;
+    void* xAddr = nullptr;
+    void* resultAddr = nullptr;
+    std::vector<std::complex<float>> xHost(4, {1.0f, 0.0f});
+    std::vector<float> resultHost(1, 0.0f);
+    ASSERT_EQ(CreateAclTensor(xHost, {4}, &xAddr, aclDataType::ACL_COMPLEX64, &x), 0);
+    ASSERT_EQ(CreateAclTensor(resultHost, {1}, &resultAddr, aclDataType::ACL_FLOAT, &result), 0);
+
+    asdBlasHandle handle;
+    ASSERT_EQ(asdBlasCreate(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    ASSERT_EQ(asdBlasMakeNrm2Plan(handle), AsdSip::ErrorType::ACL_SUCCESS);
+    EXPECT_EQ(asdBlasScnrm2(handle, 4, x, 2, result), AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+
+    asdBlasDestroy(handle);
+    DestroyAclTensorWithAddr(x, xAddr);
+    DestroyAclTensorWithAddr(result, resultAddr);
+    TensorContext context;
+    OpTestEnd(0, context, stream);
+}

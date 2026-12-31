@@ -72,7 +72,12 @@ AspbStatus asdBlasNrm2Impl(asdBlasHandle handle, const int64_t n, aclTensor* x, 
     ASDSIP_ECHECK(n > 0, "blas asdBlasNrm2Impl get n <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
 
     // 非正步长显式拒绝（issue #260，统一口径）：原静默改写为 1 返回成功，实际计算另一组连续元素，结果静默错误
-    ASDSIP_ECHECK(incx > 0, "blas asdBlasNrm2Impl get incx <= 0.", ErrorType::ACL_ERROR_INVALID_PARAM);
+    // 非约定步长显式拒绝（issue #960，对齐 copy.cpp #484 口径）：incx 虽写入 OpParam::Nrm2，
+    // 但 Nrm2Tiling 仅经 ConfigCommonTilingData 下发 n，CommonTilingData 无步长字段，
+    // kernel 对 incx 零引用，恒按连续内存对前 n 个元素平方求和归约，incx=2 等合法语义但
+    // 非约定步长静默算错（docs Nrm2.md incx 当前约束为 1）
+    ASDSIP_ECHECK(incx == 1, "blas asdBlasNrm2Impl get incx <= 0 or != 1 (strided access not supported).",
+                  ErrorType::ACL_ERROR_INVALID_PARAM);
     try {
         AsdSip::BlasPlan& plan = dynamic_cast<AsdSip::BlasPlan&>(BlasPlanCache::getPlan(handle));
         ASDSIP_ECHECK(plan.IsInitialized(), "Nrm2 plan init Error!.", ErrorType::ACL_ERROR_INTERNAL_ERROR);
