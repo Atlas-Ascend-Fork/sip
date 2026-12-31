@@ -11,6 +11,7 @@
 #include "hcgemm_batched_tiling.h"
 
 #include <iostream>
+#include <limits>
 
 #include "utils/assert.h"
 #include "log/log.h"
@@ -32,11 +33,10 @@ AsdSip::AspbStatus HCgemmBatchedTiling(const LaunchParam& launchParam, KernelInf
 {
     auto dtype = launchParam.GetInTensor(0).desc.dtype;
     int64_t complexSize = static_cast<int64_t>(GetTensorElementSize(dtype));
+    ASDSIP_CHECK(complexSize > 0, "complexSize must be positive", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int64_t maxCubeCores = PlatformInfo::Instance().GetCoreNum(CoreType::CORE_TYPE_CUBE);
-    if (maxCubeCores == 0) {
-        maxCubeCores = 1;
-    }
+    maxCubeCores = maxCubeCores <= 0 ? 1 : maxCubeCores;
 
     OpParam::HCgemmBatched param = AnyCast<OpParam::HCgemmBatched>(launchParam.GetParam());
 
@@ -44,16 +44,23 @@ AsdSip::AspbStatus HCgemmBatchedTiling(const LaunchParam& launchParam, KernelInf
     int64_t k = param.k;
     int64_t n = param.n;
     int64_t batch = param.batch;
+    ASDSIP_CHECK(m > 0 && k > 0 && n > 0 && batch > 0, "dims and batch must be positive",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int64_t useCubeCores = batch < maxCubeCores ? batch : maxCubeCores;
 
     int64_t remainUb = UB_SIZE - GATHER_OFFSET_SIZE * static_cast<int64_t>(sizeof(uint32_t));
+    ASDSIP_CHECK(k <= std::numeric_limits<int64_t>::max() / n, "k * n overflow",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     int64_t rightSize = k * n;
+    ASDSIP_CHECK(rightSize <= std::numeric_limits<int64_t>::max() / complexSize, "rightSize * complexSize overflow",
+                 return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     int64_t subBatch = ceilDiv(batch, useCubeCores);
     // there are 2 buffers
     // there are 2 inter-spaces
     int64_t miniBatch = remainUb / NUM_TWO / NUM_TWO / (rightSize * complexSize);
+    ASDSIP_CHECK(miniBatch > 0, "miniBatch must be positive", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
 
     void* tilingData = kernelInfo.GetTilingHostAddr();
     HCgemmBatchedTilingData* tilingDataPtr = reinterpret_cast<HCgemmBatchedTilingData*>(tilingData);
@@ -73,8 +80,11 @@ AsdSip::AspbStatus HCgemmBatchedTiling(const LaunchParam& launchParam, KernelInf
 
     // there are 2 vectors
     // there are 2 buffers
-    uint64_t workspaceSize = static_cast<uint64_t>(NUM_TWO * NUM_TWO * miniBatch * rightSize * complexSize *
-                                                   useCubeCores);
+    uint64_t perCoreWorkspace = static_cast<uint64_t>(NUM_TWO * NUM_TWO) * static_cast<uint64_t>(miniBatch) *
+                                static_cast<uint64_t>(rightSize) * static_cast<uint64_t>(complexSize);
+    ASDSIP_CHECK(perCoreWorkspace <= std::numeric_limits<uint64_t>::max() / static_cast<uint64_t>(useCubeCores),
+                 "workspaceSize overflow", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
+    uint64_t workspaceSize = perCoreWorkspace * static_cast<uint64_t>(useCubeCores);
     kernelInfo.SetBlockDim(useCubeCores);
     kernelInfo.GetScratchSizes() = {workspaceSize};
     ASDSIP_LOG(DEBUG) << "KernelInfo:\n" << kernelInfo.ToString();
