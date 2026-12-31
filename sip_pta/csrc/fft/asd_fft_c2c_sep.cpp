@@ -21,6 +21,9 @@ namespace sip_pta {
 // -----------------------------------------------------------------------------------
 std::tuple<at::Tensor, at::Tensor> asdFftC2CSep(const at::Tensor& in_real, const at::Tensor& in_imag, bool isForward)
 {
+    TORCH_CHECK(in_real.device() == in_imag.device(),
+                "asd_fft_c2c_sep: in_real and in_imag must be on the same device.");
+
     c10_npu::NPUGuard guard(in_real.device());
 
     // dtype 校验与同族入口口径对齐（issue #371）：分离实虚部契约为 float32，
