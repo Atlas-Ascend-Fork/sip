@@ -38,6 +38,8 @@ at::Tensor solve(const at::Tensor& A, const at::Tensor& B)
     TORCH_CHECK(B.dim() == 3 && (B.size(0) == A.size(0) || B.size(0) == 1) && B.size(1) == A.size(1),
                 "solve: B must be [batch, n, nrhs] with same batch/n as A (B batch=1 broadcast is supported).");
 
+    TORCH_CHECK(A.device() == B.device(), "solve: A and B must be on the same device.");
+
     c10_npu::NPUGuard guard(A.device());
 
     // X 的 batch 跟随 A: B 为广播形态 [1, n, nrhs] 时, 输出仍为 [batch, n, nrhs]
@@ -86,6 +88,14 @@ std::tuple<at::Tensor, at::Tensor> solve_backward(const at::Tensor& A, const at:
     TORCH_CHECK(A.scalar_type() == at::kFloat && X.scalar_type() == at::kFloat && gX.scalar_type() == at::kFloat,
                 "solve_backward: only float32 supported in current version.");
 
+    TORCH_CHECK(A.dim() == 3 && A.size(1) == A.size(2), "solve_backward: A must be [batch, n, n], got dim ", A.dim());
+    TORCH_CHECK(X.dim() == 3 && X.size(0) == A.size(0) && X.size(1) == A.size(1),
+                "solve_backward: X must be [batch, n, nrhs] with same batch/n as A.");
+    TORCH_CHECK(gX.dim() == 3 && gX.size(0) == A.size(0) && gX.size(1) == A.size(1) && gX.size(2) == X.size(2),
+                "solve_backward: gX must match X shape [batch, n, nrhs].");
+    TORCH_CHECK(A.device() == X.device() && A.device() == gX.device(),
+                "solve_backward: A, X, and gX must be on the same device.");
+
     c10_npu::NPUGuard guard(A.device());
 
     // gB = solve(Aᵀ, gX)
@@ -100,7 +110,8 @@ std::tuple<at::Tensor, at::Tensor> solve_backward(const at::Tensor& A, const at:
     const int64_t n = A.size(1);
     const int64_t nrhs = X.size(2);
     at::Tensor gA;
-    if (n <= MULSUM_MAX_N && nrhs >= 2 && batch * n * n * nrhs <= MULSUM_MAX_ELEMS) {
+    if (n > 0 && n <= MULSUM_MAX_N && nrhs >= 2 && nrhs <= MULSUM_MAX_ELEMS / (n * n) &&
+        batch <= MULSUM_MAX_ELEMS / (n * n * nrhs)) {
         // 向量路径: [b,n,1,nrhs] × [b,1,n,nrhs] 广播乘 → 末维 Sum 归约
         at::Tensor prod = at::mul(gB.unsqueeze(2), X.unsqueeze(1));
         gA = at::sum(prod, std::vector<int64_t>{-1});
