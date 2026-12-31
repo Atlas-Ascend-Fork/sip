@@ -158,7 +158,7 @@ AsdSip::AspbStatus InterpByCoeffTiling(const LaunchParam& launchParam, KernelInf
     }
     ASDSIP_CHECK(maxBaseN > 0, "maxBaseN must be > 0!", return AsdSip::ErrorType::ACL_ERROR_INVALID_PARAM);
     int32_t splitN = (param.totalSubcarrier + maxBaseN - 1) / maxBaseN;
-    int32_t splitLength = (param.totalSubcarrier / splitN + repeatNum - 1) / repeatNum * repeatNum;
+    int32_t splitLength = ((param.totalSubcarrier + splitN - 1) / splitN + repeatNum - 1) / repeatNum * repeatNum;
 
     int32_t batchPerCore = param.batch >= cubeCoreNum ? param.batch / cubeCoreNum : 0;
     int32_t tailBatch = param.batch >= cubeCoreNum ? param.batch % cubeCoreNum : param.batch;
