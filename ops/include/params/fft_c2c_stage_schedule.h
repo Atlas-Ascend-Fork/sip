@@ -138,7 +138,7 @@ inline void ScheduleR2CRows(MixedCommonTiling& t, int aiv)
     const int aligned = floats % 8 == 0 ? 1 : floats % 4 == 0 ? 2 : 4;
     const int tile = t.tail ? t.rowsPerAivTile : 1;
     t.rowGroup = std::max(tile, aligned);
-    const bool phased = t.rows > tile && (t.rows - 1) / tile < aiv && aligned > tile;
+    const bool phased = floats >= 4 && t.rows > tile && (t.rows - 1) / tile < aiv && aligned > tile;
     if (phased)
         t.rowGroup = tile;
     // A nonzero pitch identifies a scheduled forward real transform.
