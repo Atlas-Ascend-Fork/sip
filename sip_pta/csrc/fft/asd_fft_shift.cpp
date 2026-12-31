@@ -70,10 +70,11 @@ at::Tensor asdFftShift(const at::Tensor& input, int64_t row, int64_t col, int64_
                     "] must match explicit batch=", batch, " row=", row, " col=", col);
     }
 
-    at::Tensor output = at::empty({batch, row, col}, input.options());
+    at::Tensor input_contig = input.is_contiguous() ? input : input.contiguous();
+    at::Tensor output = at::empty({batch, row, col}, input_contig.options());
 
     auto sip_stream = c10_npu::getCurrentNPUStream().stream(false);
-    aclTensor* acl_in = CreateAclTensorFromAtTensor(input);
+    aclTensor* acl_in = CreateAclTensorFromAtTensor(input_contig);
     aclTensor* acl_out = CreateAclTensorFromAtTensor(output);
     void* workspace_addr = nullptr;
     EXEC_FUNC(AsdSip::asdFftShift, row, col, batch, distVal, acl_in, acl_out, sip_stream, workspace_addr);
